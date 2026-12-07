@@ -85,6 +85,40 @@ export function readUserWorkbuddyAnalyticsMeta(userId: number): WorkbuddyAnalyti
   };
 }
 
+/**
+ * 回填快照展示用的聚合行。
+ *
+ * 上报时 `usage` 不写进 `report_json`（避免快照随天数线性膨胀、也避免重复存储），
+ * 而是落到 `workbuddy_usage_daily`；读取快照时按同一 31 天窗口取回，
+ * 保证「账户与用量」页与「用量分析」页看到的是同一份数据。
+ */
+export function readWorkbuddySnapshotRows(userId: number, windowDays = 31, limit = 400): WorkbuddyUsageRow[] {
+  const db = getIdentityDb();
+  const since = shiftUsageDate(dateInTimezone(new Date(), ANALYTICS_TIMEZONE), -(windowDays - 1));
+  const rows = db.prepare(`
+    SELECT usage_date, model, requests, input_tokens, cached_input_tokens,
+           output_tokens, reasoning_output_tokens, total_tokens, credits
+      FROM workbuddy_usage_daily
+     WHERE user_id = ?
+       AND usage_date >= ?
+       AND (requests > 0 OR total_tokens > 0)
+     ORDER BY usage_date DESC, total_tokens DESC
+     LIMIT ?
+  `).all(userId, since, limit);
+
+  return rows.map((row) => ({
+    date: String(row.usage_date),
+    model: String(row.model),
+    requests: Number(row.requests ?? 0),
+    inputTokens: Number(row.input_tokens ?? 0),
+    cachedInputTokens: Number(row.cached_input_tokens ?? 0),
+    outputTokens: Number(row.output_tokens ?? 0),
+    reasoningOutputTokens: Number(row.reasoning_output_tokens ?? 0),
+    totalTokens: Number(row.total_tokens ?? 0),
+    credits: row.credits == null ? null : Number(row.credits),
+  }));
+}
+
 export function readUserWorkbuddyAnalyticsDays(userId: number, start: string, end: string): AnalyticsDay[] {
   if (!start || !end || end < start) return [];
   const db = getIdentityDb();

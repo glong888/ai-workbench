@@ -4,6 +4,8 @@
 
 Workbench 的「账户与用量 → WorkBuddy 本机同步」展示个人快照；「用量分析」里会出现一个独立的「WorkBuddy（本机同步）」账户，可按今日 / 本周 / 本月查看模型排行与 Token 趋势。快照超过 24 小时或窗口过期后，页面标注为过期。上传密钥有效期为 30 天，换发会让旧密钥立即失效，撤销后保留上次快照。
 
+![WorkBuddy 本机同步页，展示最近采样、覆盖天数、窗口积分、按模型排行的请求与 Tokens、上传密钥与本机配置步骤](screenshots/workbuddy-connector.png)
+
 ## 1. 启用接收端
 
 接收端由 Web 进程的 `AIW_WORKBUDDY_CONNECTOR_ENABLED=true` 启用，默认关闭。模拟上报另外需要 `AIW_WORKBUDDY_CONNECTOR_ALLOW_MOCK=true`，生产环境保持关闭。

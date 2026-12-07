@@ -13,7 +13,7 @@ import {
   type WorkbuddyReport,
 } from "@/lib/workbuddy-connector";
 import { upsertCodexUsageRows } from "@/db/codex-usage";
-import { upsertWorkbuddyUsageRows } from "@/db/workbuddy-usage";
+import { readWorkbuddySnapshotRows, upsertWorkbuddyUsageRows } from "@/db/workbuddy-usage";
 import { formatRetryWait, USERNAME_PATTERN, validateUsernameInput } from "@/lib/username-policy";
 
 const dummySalt = randomBytes(16);
@@ -305,12 +305,23 @@ export function recordCodexReport(token: string, report: QuotaReport, now: numbe
 export function readWorkbuddyConnectors(userId: number): WorkbuddyConnectorState[] {
   const rows = identity().prepare("SELECT mode, expires_at, report_json FROM workbuddy_connectors WHERE user_id = ?").all(userId);
   const modes: WorkbuddyConnectorMode[] = workbuddyMockEnabled() ? ["local", "mock"] : ["local"];
+  // 用量行单独落在 workbuddy_usage_daily，快照里只存元信息；读取时按 31 天窗口回填，
+  // 避免把整份聚合行重复写进 report_json。
+  const usage = readWorkbuddySnapshotRows(userId);
   return modes.map((mode) => {
     const row = rows.find((item) => item.mode === mode);
+    let report: WorkbuddyReport | null = null;
+    if (typeof row?.report_json === "string") {
+      try {
+        report = { ...workbuddyReportSchema.parse(JSON.parse(row.report_json)), usage };
+      } catch {
+        report = null;
+      }
+    }
     return {
       mode,
       expiresAt: typeof row?.expires_at === "number" ? new Date(row.expires_at).toISOString() : null,
-      report: typeof row?.report_json === "string" ? workbuddyReportSchema.parse(JSON.parse(row.report_json)) : null,
+      report,
     };
   });
 }
