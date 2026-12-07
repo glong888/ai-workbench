@@ -54,8 +54,17 @@ export default function CodexConnectorPage() {
     setMessage("");
     try {
       const result = await apiRequest<{ token?: string }>(endpoint, { method: "POST", body: JSON.stringify({ action, mode }) });
-      if (result.token) setIssued({ mode, token: result.token });
-      setMessage(action === "issue" ? "上传密钥已生成。请复制后，在 Windows 安装程序的隐藏输入提示中使用。" : "上传密钥已撤销。");
+      if (result.token) {
+        setIssued({ mode, token: result.token });
+        try {
+          await navigator.clipboard.writeText(result.token);
+          setMessage("上传密钥已生成并自动复制到剪贴板，切回 PowerShell 右键粘贴回车即可。");
+        } catch {
+          setMessage("上传密钥已生成。请点击「复制上传密钥」后，粘贴到 PowerShell 的隐藏输入提示中回车。");
+        }
+      } else {
+        setMessage("上传密钥已撤销。");
+      }
       await state.refresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "操作失败");
@@ -118,48 +127,74 @@ export default function CodexConnectorPage() {
           <p className="resource-sub">{mode === "local" ? "从本机 Codex 定时读取额度窗口，并汇总最近 8 天本地会话的请求数与 Tokens。" : "用于验证安装和上传流程。"}</p>
           {report ? <CodexQuota report={report} now={now} /> : <p className="resource-sub">等待电脑首次上传额度</p>}
           <p className="resource-footer">{expiresAt ? `上传密钥${active ? "有效至" : "已过期于"} ${formatQuotaTime(expiresAt)}` : "尚未生成上传密钥"}</p>
-          <div className="detail-actions">
-            <button className="button small primary" disabled={busy || !state.data.enabled} onClick={() => {
-              if (!active || window.confirm("生成新上传密钥会立即使旧密钥失效。旧密钥还没配置到电脑时，可以继续。是否生成？")) void manage(mode, "issue");
-            }}>{active ? "生成新的上传密钥" : "生成上传密钥"}</button>
-            {expiresAt && <button className="button small danger" disabled={busy} onClick={() => void manage(mode, "revoke")}>撤销上传密钥</button>}
-          </div>
-          {issued?.mode === mode && <div className="field resource-detail-body">
-            <label htmlFor={`token-${mode}`}>一次性显示的上传密钥，请复制到 PowerShell 的隐藏输入提示</label>
-            <input id={`token-${mode}`} readOnly autoComplete="off" spellCheck={false} value={issued.token} onFocus={(event) => event.target.select()} />
-            <div className="detail-actions">
-              <button className="button small" onClick={() => void copyToken(mode, issued.token)}>复制上传密钥</button>
-              <button className="button small" onClick={() => setIssued(null)}>隐藏密钥</button>
-            </div>
-          </div>}
-          {state.data.enabled && <div className="notice connector-guide">
-            <h3>Windows 配置步骤</h3>
+          {state.data.enabled ? <div className="notice connector-guide">
+            <h3>Windows 3 步快速配置</h3>
             <div className="connector-guide-body">
-            <a className="button small" href={`${endpoint}/download`}>下载 Windows 配置程序</a>
-            <ol>
-              <li><strong>下载脚本</strong>：点击上方「下载 Windows 配置程序」（重复下载带 <code>(1)</code> 也无需改名，命令会自动挑最新文件，并兼容默认下载目录、<code>D/E:\Download(s)</code> 与桌面）。</li>
-              <li><strong>运行下方唯一命令</strong>：打开 Windows PowerShell，复制粘贴下方整段命令回车（需先安装官方 <a className="text-link" href="https://developers.openai.com/codex/cli" target="_blank" rel="noreferrer">Codex CLI</a>）。</li>
-              <li><strong>自动识别新装 / 升级</strong>：首次配对时，按提示点上方「生成上传密钥」并粘贴回车；<strong>本机若已配对过会自动免密钥原地升级</strong>，并自动注册每 15 分钟后台计划任务（同步 5h/周额度与近 8 天用量，不消耗模型额度）。</li>
-            </ol>
-            <div className="field">
-              <label htmlFor={`codex-workbench-url-${mode}`}>Windows 可访问的爱之家站点地址</label>
-              <input id={`codex-workbench-url-${mode}`} type="url" spellCheck={false} value={setupUrl} onChange={(event) => { setSetupAddress(event.target.value); setCopied(null); }} />
-            </div>
-            {!validOrigin && <p className="secondary-text">请输入 HTTPS 根地址或本机 SSH 隧道地址。</p>}
-            <label className="secondary-text" htmlFor={`codex-windows-setup-${mode}`}>Windows PowerShell 一键配置 / 升级命令</label>
-            <textarea id={`codex-windows-setup-${mode}`} className="connector-command" rows={6} readOnly value={setupCommand(mode)} onFocus={(event) => event.currentTarget.select()} />
-            <button className="button small primary" disabled={!validOrigin} onClick={() => void copyCommand(mode)}>{copied === mode ? "已复制命令" : "复制 PowerShell 命令"}</button>
-            <details className="connector-tunnel">
-              <summary>通过 Windows SSH 隧道连接</summary>
-              <p className="secondary-text">Linux 电脑上的 localhost 隧道不能给 Windows 使用。在运行 Codex 的 Windows 电脑上，使用自己的 SSH 登录权限创建隧道；不要复制其他电脑的私钥。</p>
-              <div className="field">
-                <label htmlFor={`codex-ssh-target-${mode}`}>有权访问爱之家服务器的 SSH 用户和主机</label>
-                <input id={`codex-ssh-target-${mode}`} value={sshTarget} onChange={(event) => setSshTarget(event.target.value)} placeholder="ubuntu@server.example.com" autoComplete="off" />
+              <div className="connector-steps">
+                <div className="connector-step">
+                  <div className="connector-step-head">
+                    <span className="connector-step-num" aria-hidden="true">1</span>
+                    <span className="connector-step-title">下载配置程序</span>
+                  </div>
+                  <p className="connector-step-desc">需本机已安装官方 <a className="text-link" href="https://developers.openai.com/codex/cli" target="_blank" rel="noreferrer">Codex CLI</a>；重复下载带 <code>(1)</code> 也无需改名，命令会自动挑最新文件。</p>
+                  <div className="detail-actions">
+                    <a className="button small primary" href={`${endpoint}/download`}>下载 Windows 配置程序</a>
+                  </div>
+                </div>
+
+                <div className="connector-step">
+                  <div className="connector-step-head">
+                    <span className="connector-step-num" aria-hidden="true">2</span>
+                    <span className="connector-step-title">打开 Windows PowerShell 运行命令</span>
+                  </div>
+                  <p className="connector-step-desc">点击下方复制按钮，粘贴到 PowerShell 窗口回车。本机若已配对过会自动免密钥原地升级并注册每 15 分钟后台计划任务，直接完成。</p>
+                  {!validOrigin && <p className="secondary-text" style={{ margin: 0 }}>请在下方「高级选项」中填写有效的 HTTPS 根地址或本机 SSH 隧道地址。</p>}
+                  <textarea id={`codex-windows-setup-${mode}`} className="connector-command" rows={4} readOnly value={setupCommand(mode)} onFocus={(event) => event.currentTarget.select()} />
+                  <div className="detail-actions">
+                    <button className="button small primary" disabled={!validOrigin} onClick={() => void copyCommand(mode)}>{copied === mode ? "已复制命令" : "复制 PowerShell 命令"}</button>
+                  </div>
+                </div>
+
+                <div className="connector-step">
+                  <div className="connector-step-head">
+                    <span className="connector-step-num" aria-hidden="true">3</span>
+                    <span className="connector-step-title">粘贴上传密钥完成配对</span>
+                    <span className="connector-step-tag">仅首次配对需要 · 升级跳过</span>
+                  </div>
+                  <p className="connector-step-desc">当 PowerShell 提示输入上传密钥时，点下方按钮生成（自动复制到剪贴板），切回窗口右键粘贴回车（输入时隐藏不回显）。</p>
+                  <div className="detail-actions">
+                    <button className="button small primary" disabled={busy || !state.data.enabled} onClick={() => {
+                      if (!active || window.confirm("生成新上传密钥会立即使旧密钥失效。旧密钥还没配置到电脑时，可以继续。是否生成？")) void manage(mode, "issue");
+                    }}>{active ? "重新生成上传密钥" : "生成上传密钥"}</button>
+                    {expiresAt && <button className="button small danger" disabled={busy} onClick={() => void manage(mode, "revoke")}>撤销上传密钥</button>}
+                  </div>
+                  {issued?.mode === mode && <div className="field" style={{ marginTop: 4 }}>
+                    <label htmlFor={`token-${mode}`}>一次性显示的上传密钥，粘贴到 PowerShell 后回车即可</label>
+                    <input id={`token-${mode}`} readOnly autoComplete="off" spellCheck={false} value={issued.token} onFocus={(event) => event.target.select()} />
+                    <div className="detail-actions">
+                      <button className="button small" onClick={() => void copyToken(mode, issued.token)}>复制上传密钥</button>
+                      <button className="button small" onClick={() => setIssued(null)}>隐藏密钥</button>
+                    </div>
+                  </div>}
+                </div>
               </div>
-              <button className="button small" disabled={!sshTarget.trim()} onClick={() => void copyWindowsTunnel()}>复制 Windows 隧道命令</button>
-              <p className="secondary-text">在 Windows 的另一 PowerShell 窗口运行并保持命令开启。网站地址会设置为 <code>http://127.0.0.1:13100</code>。</p>
-            </details>
+
+              <details className="connector-tunnel">
+                <summary>高级选项（站点地址与内网 SSH 隧道）</summary>
+                <div className="field">
+                  <label htmlFor={`codex-workbench-url-${mode}`}>Windows 可访问的爱之家站点地址（默认当前站点）</label>
+                  <input id={`codex-workbench-url-${mode}`} type="url" spellCheck={false} value={setupUrl} onChange={(event) => { setSetupAddress(event.target.value); setCopied(null); }} />
+                </div>
+                <p className="secondary-text" style={{ margin: 0 }}>正式站 HTTPS 访问无需隧道；仅内网测试时在运行 Codex 的 Windows 电脑创建 SSH 隧道（地址会切至 <code>http://127.0.0.1:13100</code>）。</p>
+                <div className="field">
+                  <label htmlFor={`codex-ssh-target-${mode}`}>有权访问爱之家服务器的 SSH 用户和主机</label>
+                  <input id={`codex-ssh-target-${mode}`} value={sshTarget} onChange={(event) => setSshTarget(event.target.value)} placeholder="ubuntu@server.example.com" autoComplete="off" />
+                </div>
+                <button className="button small" disabled={!sshTarget.trim()} onClick={() => void copyWindowsTunnel()}>复制 Windows 隧道命令</button>
+              </details>
             </div>
+          </div> : expiresAt && <div className="detail-actions">
+            <button className="button small danger" disabled={busy} onClick={() => void manage(mode, "revoke")}>撤销上传密钥</button>
           </div>}
         </section>;
       })}

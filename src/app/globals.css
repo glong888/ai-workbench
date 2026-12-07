@@ -267,7 +267,14 @@ h3 { font-size: 16.5px; line-height: 1.4; font-weight: 600; }
 .codex-quota-group dd > .resource-sub { font-weight: 400; }
 .connector-guide { margin-top: 14px; line-height: 1.6; }
 .connector-guide summary { cursor: pointer; font-weight: 600; }
-.connector-guide-body { display: grid; gap: 10px; margin-top: 10px; }
+.connector-guide-body { display: grid; gap: 12px; margin-top: 10px; }
+.connector-steps { display: grid; gap: 12px; }
+.connector-step { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); }
+.connector-step-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.connector-step-num { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 999px; background: var(--cyan); color: var(--on-accent); font-size: 13px; font-weight: 700; flex-shrink: 0; }
+.connector-step-title { font-weight: 600; font-size: 15px; color: var(--text); }
+.connector-step-tag { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--panel-soft); color: var(--muted); border: 1px solid var(--line); }
+.connector-step-desc { margin: 0; font-size: 13.5px; color: var(--muted); }
 .connector-tunnel > :not(summary) { margin-top: 10px; }
 .connector-guide ol { margin: 0; padding-inline-start: 22px; }
 .connector-guide li + li { margin-top: 6px; }

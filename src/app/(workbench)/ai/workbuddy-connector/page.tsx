@@ -56,8 +56,17 @@ export default function WorkbuddyConnectorPage() {
     setMessage("");
     try {
       const result = await apiRequest<{ token?: string }>(endpoint, { method: "POST", body: JSON.stringify({ action, mode }) });
-      if (result.token) setIssued({ mode, token: result.token });
-      setMessage(action === "issue" ? "上传密钥已生成。请复制后，在 Windows 安装程序的隐藏输入提示中使用。" : "上传密钥已撤销，本机需要重新配对。");
+      if (result.token) {
+        setIssued({ mode, token: result.token });
+        try {
+          await navigator.clipboard.writeText(result.token);
+          setMessage("上传密钥已生成并自动复制到剪贴板，切回 PowerShell 右键粘贴回车即可。");
+        } catch {
+          setMessage("上传密钥已生成。请点击「复制上传密钥」后，粘贴到 PowerShell 的隐藏输入提示中回车。");
+        }
+      } else {
+        setMessage("上传密钥已撤销，本机需要重新配对。");
+      }
       await state.refresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "操作失败");
@@ -124,50 +133,76 @@ export default function WorkbuddyConnectorPage() {
           </p>
           {report ? <WorkbuddySnapshot report={report} now={now} /> : <p className="resource-sub">等待电脑首次上传用量快照</p>}
           <p className="resource-footer">{expiresAt ? `上传密钥${active ? "有效至" : "已过期于"} ${formatWorkbuddyTime(expiresAt)}` : "尚未生成上传密钥"}</p>
-          <div className="detail-actions">
-            <button className="button small primary" disabled={busy || !state.data.enabled} onClick={() => {
-              if (!active || window.confirm("生成新上传密钥会立即使旧密钥失效。旧密钥还没配置到电脑时，可以继续。是否生成？")) void manage(mode, "issue");
-            }}>{active ? "生成新的上传密钥" : "生成上传密钥"}</button>
-            {expiresAt && <button className="button small danger" disabled={busy} onClick={() => void manage(mode, "revoke")}>撤销上传密钥</button>}
-          </div>
-          {issued?.mode === mode && <div className="field resource-detail-body">
-            <label htmlFor={`wb-token-${mode}`}>一次性显示的上传密钥，请复制到 PowerShell 的隐藏输入提示</label>
-            <input id={`wb-token-${mode}`} readOnly autoComplete="off" spellCheck={false} value={issued.token} onFocus={(event) => event.target.select()} />
-            <div className="detail-actions">
-              <button className="button small" onClick={() => void copyToken(mode, issued.token)}>复制上传密钥</button>
-              <button className="button small" onClick={() => setIssued(null)}>隐藏密钥</button>
-            </div>
-          </div>}
-          {state.data.enabled && <div className="notice connector-guide">
-            <h3>Windows 一键配置步骤（零依赖）</h3>
+          {state.data.enabled ? <div className="notice connector-guide">
+            <h3>Windows 3 步快速配置（零依赖）</h3>
             <div className="connector-guide-body">
-              <a className="button small" href={`${endpoint}/download`}>下载 Windows 同步程序</a>
-              <ol>
-                <li><strong>下载脚本</strong>：点击上方「下载 Windows 同步程序」（无需安装 Git 或 Node.js；重复下载带 <code>(1)</code> 也无需改名，命令会自动挑最新文件并兼容默认下载目录、<code>D/E:\Download(s)</code> 与桌面）。</li>
-                <li><strong>运行下方唯一命令</strong>：打开 Windows PowerShell，复制粘贴下方整段命令回车。</li>
-                <li><strong>自动识别新装 / 升级</strong>：首次配对时，按提示点上方「生成上传密钥」并粘贴回车；<strong>本机若已配对过会自动免密钥原地升级</strong>，并自动注册每 30 分钟后台静默计划任务（不消耗模型额度，同步后自动汇入首页总览、用量分析、团队排行与全站模型调用榜）。</li>
-              </ol>
-              <div className="field">
-                <label htmlFor={`wb-workbench-url-${mode}`}>Windows 可访问的爱之家站点地址</label>
-                <input id={`wb-workbench-url-${mode}`} type="url" spellCheck={false} value={setupUrl} onChange={(event) => { setSetupAddress(event.target.value); setCopied(null); }} />
+              <div className="connector-steps">
+                <div className="connector-step">
+                  <div className="connector-step-head">
+                    <span className="connector-step-num" aria-hidden="true">1</span>
+                    <span className="connector-step-title">下载同步脚本</span>
+                  </div>
+                  <p className="connector-step-desc">无需安装 Git 或 Node.js；重复下载带 <code>(1)</code> 也无需改名，命令会自动挑选最新文件。</p>
+                  <div className="detail-actions">
+                    <a className="button small primary" href={`${endpoint}/download`}>下载 Windows 同步程序</a>
+                  </div>
+                </div>
+
+                <div className="connector-step">
+                  <div className="connector-step-head">
+                    <span className="connector-step-num" aria-hidden="true">2</span>
+                    <span className="connector-step-title">打开 Windows PowerShell 运行命令</span>
+                  </div>
+                  <p className="connector-step-desc">点击下方复制按钮，粘贴到 PowerShell 窗口回车。本机若已配对过会自动免密钥原地升级并注册每 30 分钟静默同步，直接完成。</p>
+                  {!validOrigin && <p className="secondary-text" style={{ margin: 0 }}>请在下方「高级选项」中填写有效的 HTTPS 根地址或本机 SSH 隧道地址。</p>}
+                  <textarea id={`wb-windows-setup-${mode}`} className="connector-command" rows={4} readOnly value={setupCommand(mode)} onFocus={(event) => event.currentTarget.select()} />
+                  <div className="detail-actions">
+                    <button className="button small primary" disabled={!validOrigin} onClick={() => void copyCommand(mode)}>{copied === mode ? "已复制命令" : "复制 PowerShell 命令"}</button>
+                  </div>
+                </div>
+
+                <div className="connector-step">
+                  <div className="connector-step-head">
+                    <span className="connector-step-num" aria-hidden="true">3</span>
+                    <span className="connector-step-title">粘贴上传密钥完成配对</span>
+                    <span className="connector-step-tag">仅首次配对需要 · 升级跳过</span>
+                  </div>
+                  <p className="connector-step-desc">当 PowerShell 提示输入上传密钥时，点下方按钮生成（自动复制到剪贴板），切回窗口右键粘贴回车（输入时隐藏不回显）。</p>
+                  <div className="detail-actions">
+                    <button className="button small primary" disabled={busy || !state.data.enabled} onClick={() => {
+                      if (!active || window.confirm("生成新上传密钥会立即使旧密钥失效。旧密钥还没配置到电脑时，可以继续。是否生成？")) void manage(mode, "issue");
+                    }}>{active ? "重新生成上传密钥" : "生成上传密钥"}</button>
+                    {expiresAt && <button className="button small danger" disabled={busy} onClick={() => void manage(mode, "revoke")}>撤销上传密钥</button>}
+                  </div>
+                  {issued?.mode === mode && <div className="field" style={{ marginTop: 4 }}>
+                    <label htmlFor={`wb-token-${mode}`}>一次性显示的上传密钥，粘贴到 PowerShell 后回车即可</label>
+                    <input id={`wb-token-${mode}`} readOnly autoComplete="off" spellCheck={false} value={issued.token} onFocus={(event) => event.target.select()} />
+                    <div className="detail-actions">
+                      <button className="button small" onClick={() => void copyToken(mode, issued.token)}>复制上传密钥</button>
+                      <button className="button small" onClick={() => setIssued(null)}>隐藏密钥</button>
+                    </div>
+                  </div>}
+                </div>
               </div>
-              {!validOrigin && <p className="secondary-text">请输入 HTTPS 根地址或本机 SSH 隧道地址。</p>}
-              <label className="secondary-text" htmlFor={`wb-windows-setup-${mode}`}>Windows PowerShell 一键配置 / 升级命令</label>
-              <textarea id={`wb-windows-setup-${mode}`} className="connector-command" rows={6} readOnly value={setupCommand(mode)} onFocus={(event) => event.currentTarget.select()} />
-              <button className="button small primary" disabled={!validOrigin} onClick={() => void copyCommand(mode)}>{copied === mode ? "已复制命令" : "复制 PowerShell 命令"}</button>
-              <p className="secondary-text" style={{ margin: 0 }}>
-                只读扫描 <code>~/.workbuddy/projects/*/*.jsonl</code> 中的 <code>model-usage</code>、<code>credit-usage</code>、<code>context-usage</code> 事件；如需仅本地预览，可运行脚本时追加 <code>-Action status</code> 或 <code>-Action sync -DryRun</code>。
-              </p>
+
               <details className="connector-tunnel">
-                <summary>通过 Windows SSH 隧道连接（仅内网测试需要）</summary>
-                <p className="secondary-text">在运行 WorkBuddy 的 Windows 电脑上使用自己的 SSH 权限创建隧道；正式站 HTTPS 访问无需隧道。</p>
+                <summary>高级选项（站点地址、本地预览与内网 SSH 隧道）</summary>
                 <div className="field">
-                  <label htmlFor={`wb-ssh-target-${mode}`}>有权访问爱之家服务器的 SSH 用户和主机</label>
+                  <label htmlFor={`wb-workbench-url-${mode}`}>Windows 可访问的爱之家站点地址（默认当前站点）</label>
+                  <input id={`wb-workbench-url-${mode}`} type="url" spellCheck={false} value={setupUrl} onChange={(event) => { setSetupAddress(event.target.value); setCopied(null); }} />
+                </div>
+                <p className="secondary-text" style={{ margin: 0 }}>
+                  只读扫描 <code>~/.workbuddy/projects/*/*.jsonl</code> 中的 <code>model-usage</code>、<code>credit-usage</code>、<code>context-usage</code> 事件（不上传正文与凭据）；本地预览可追加 <code>-Action status</code> 或 <code>-Action sync -DryRun</code>。
+                </p>
+                <div className="field">
+                  <label htmlFor={`wb-ssh-target-${mode}`}>内网测试用 SSH 隧道主机（正式站 HTTPS 无需填写）</label>
                   <input id={`wb-ssh-target-${mode}`} value={sshTarget} onChange={(event) => setSshTarget(event.target.value)} placeholder="ubuntu@server.example.com" autoComplete="off" />
                 </div>
                 <button className="button small" disabled={!sshTarget.trim()} onClick={() => void copyWindowsTunnel()}>复制 Windows 隧道命令</button>
               </details>
             </div>
+          </div> : expiresAt && <div className="detail-actions">
+            <button className="button small danger" disabled={busy} onClick={() => void manage(mode, "revoke")}>撤销上传密钥</button>
           </div>}
         </section>;
       })}

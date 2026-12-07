@@ -70,8 +70,17 @@ export default function DshConnectorPage() {
     setMessage("");
     try {
       const result = await apiRequest<{ token?: string }>(endpoint, { method: "POST", body: JSON.stringify({ action, mode }) });
-      if (result.token) setIssued({ mode, token: result.token });
-      setMessage(action === "issue" ? "上传密钥已生成。请复制后，在 Windows 安装程序的隐藏输入提示中使用。" : "上传密钥已撤销，本机需要重新配对。");
+      if (result.token) {
+        setIssued({ mode, token: result.token });
+        try {
+          await navigator.clipboard.writeText(result.token);
+          setMessage("上传密钥已生成并自动复制到剪贴板，切回 PowerShell 右键粘贴回车即可。");
+        } catch {
+          setMessage("上传密钥已生成。请点击「复制上传密钥」后，粘贴到 PowerShell 的隐藏输入提示中回车。");
+        }
+      } else {
+        setMessage("上传密钥已撤销，本机需要重新配对。");
+      }
       await state.refresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "操作失败");
@@ -141,59 +150,80 @@ export default function DshConnectorPage() {
           </p>
           {report ? <DshSnapshot report={report} now={now} /> : <p className="resource-sub">等待电脑首次上传用量快照</p>}
           <p className="resource-footer">{expiresAt ? `上传密钥${active ? "有效至" : "已过期于"} ${formatDshTime(expiresAt)}` : "尚未生成上传密钥"}</p>
-          <div className="detail-actions">
-            <button className="button small primary" disabled={busy || !state.data.enabled} onClick={() => {
-              if (!active || window.confirm("生成新上传密钥会立即使旧密钥失效。旧密钥还没配置到电脑时，可以继续。是否生成？")) void manage(mode, "issue");
-            }}>{active ? "生成新的上传密钥" : "生成上传密钥"}</button>
-            {expiresAt && <button className="button small danger" disabled={busy} onClick={() => void manage(mode, "revoke")}>撤销上传密钥</button>}
-          </div>
-          {issued?.mode === mode && <div className="field resource-detail-body">
-            <label htmlFor={`dsh-token-${mode}`}>一次性显示的上传密钥，请复制到 PowerShell 的隐藏输入提示</label>
-            <input id={`dsh-token-${mode}`} readOnly autoComplete="off" spellCheck={false} value={issued.token} onFocus={(event) => event.target.select()} />
-            <div className="detail-actions">
-              <button className="button small" onClick={() => void copyToken(mode, issued.token)}>复制上传密钥</button>
-              <button className="button small" onClick={() => setIssued(null)}>隐藏密钥</button>
-            </div>
-          </div>}
-          {state.data.enabled && <div className="notice connector-guide">
-            <h3>Windows 一键配置步骤（零依赖）</h3>
+          {state.data.enabled ? <div className="notice connector-guide">
+            <h3>Windows 3 步快速配置（零依赖）</h3>
             <div className="connector-guide-body">
-              <a className="button small" href={`${endpoint}/download`}>下载 Windows 同步程序</a>
-              <ol>
-                <li><strong>下载脚本</strong>：点击上方「下载 Windows 同步程序」（无需安装 Git、Node.js 或 zstd；自动识别 <code>DSH_HOME</code> 环境变量或默认 <code>~/.dsh</code> 目录）。</li>
-                <li><strong>运行下方唯一命令</strong>：打开 Windows PowerShell，复制粘贴下方整段命令回车。</li>
-                <li><strong>防重算与增量拆分</strong>：默认<strong>仅同步 <code>deepseek-official</code> 官方渠道</strong>，其他中转站会话自动跳过并在回执中列出；本机维护水位表每 30 分钟按天拆分增量，跨天长会话也不会错归日期或重复计费。</li>
-                <li><strong>如需同时看账户剩余余额</strong>：可在「账户额度 → 接入指引」里单独添加「DeepSeek 官方余额（API Key）」，两者互补且零重复计费。</li>
-              </ol>
-              <div className="field">
-                <label htmlFor={`dsh-workbench-url-${mode}`}>Windows 可访问的爱之家站点地址</label>
-                <input id={`dsh-workbench-url-${mode}`} type="url" spellCheck={false} value={setupUrl} onChange={(event) => { setSetupAddress(event.target.value); setCopied(null); }} />
-              </div>
-              {!validOrigin && <p className="secondary-text">请输入 HTTPS 根地址或本机 SSH 隧道地址。</p>}
-              <details className="connector-tunnel">
-                <summary>防重算渠道白名单（默认仅 deepseek-official，可选额外放行）</summary>
-                <p className="secondary-text">如果你在 DeepSeek Harness 里还接入了<strong>未绑定到工作台</strong>的其他渠道，可在此填其 provider 名称（逗号分隔）一并统计；已在「账户额度」里绑过的中转站请勿填入，避免重复统计。</p>
-                <div className="field">
-                  <label htmlFor={`dsh-extra-providers-${mode}`}>额外放行的 provider（留空则仅采集 deepseek-official）</label>
-                  <input id={`dsh-extra-providers-${mode}`} value={extraProviders} onChange={(event) => { setExtraProviders(event.target.value); setCopied(null); }} placeholder="例如：my-untracked-provider" autoComplete="off" spellCheck={false} />
+              <div className="connector-steps">
+                <div className="connector-step">
+                  <div className="connector-step-head">
+                    <span className="connector-step-num" aria-hidden="true">1</span>
+                    <span className="connector-step-title">下载同步脚本</span>
+                  </div>
+                  <p className="connector-step-desc">无需安装 Git、Node.js 或 zstd；自动识别 <code>DSH_HOME</code> 或 <code>~/.dsh</code>，默认仅采集 <code>deepseek-official</code> 官方渠道防重算。</p>
+                  <div className="detail-actions">
+                    <a className="button small primary" href={`${endpoint}/download`}>下载 Windows 同步程序</a>
+                  </div>
                 </div>
-              </details>
-              <label className="secondary-text" htmlFor={`dsh-windows-setup-${mode}`}>Windows PowerShell 一键配置 / 升级命令</label>
-              <textarea id={`dsh-windows-setup-${mode}`} className="connector-command" rows={6} readOnly value={setupCommand(mode)} onFocus={(event) => event.currentTarget.select()} />
-              <button className="button small primary" disabled={!validOrigin} onClick={() => void copyCommand(mode)}>{copied === mode ? "已复制命令" : "复制 PowerShell 命令"}</button>
-              <p className="secondary-text" style={{ margin: 0 }}>
-                只读扫描 <code>$DSH_HOME/storages/session_projcache/sessions/*.json</code> 中的 <code>tokenUsage</code>、<code>sessionStats</code> 与 <code>modelSelection</code>（不传对话正文或凭据）；如需本地预览可加 <code>-Action status</code> 或 <code>-Action sync -DryRun</code>。
-              </p>
+
+                <div className="connector-step">
+                  <div className="connector-step-head">
+                    <span className="connector-step-num" aria-hidden="true">2</span>
+                    <span className="connector-step-title">打开 Windows PowerShell 运行命令</span>
+                  </div>
+                  <p className="connector-step-desc">点击下方复制按钮，粘贴到 PowerShell 窗口回车。本机若已配对过会自动免密钥升级并保持每 30 分钟按天增量同步，直接完成。</p>
+                  {!validOrigin && <p className="secondary-text" style={{ margin: 0 }}>请在下方「高级选项」中填写有效的 HTTPS 根地址或本机 SSH 隧道地址。</p>}
+                  <textarea id={`dsh-windows-setup-${mode}`} className="connector-command" rows={4} readOnly value={setupCommand(mode)} onFocus={(event) => event.currentTarget.select()} />
+                  <div className="detail-actions">
+                    <button className="button small primary" disabled={!validOrigin} onClick={() => void copyCommand(mode)}>{copied === mode ? "已复制命令" : "复制 PowerShell 命令"}</button>
+                  </div>
+                </div>
+
+                <div className="connector-step">
+                  <div className="connector-step-head">
+                    <span className="connector-step-num" aria-hidden="true">3</span>
+                    <span className="connector-step-title">粘贴上传密钥完成配对</span>
+                    <span className="connector-step-tag">仅首次配对需要 · 升级跳过</span>
+                  </div>
+                  <p className="connector-step-desc">当 PowerShell 提示输入上传密钥时，点下方按钮生成（自动复制到剪贴板），切回窗口右键粘贴回车（输入时隐藏不回显）。如需同时看账户剩余余额，可点击右上角「接入官 Key 查余额」互补。</p>
+                  <div className="detail-actions">
+                    <button className="button small primary" disabled={busy || !state.data.enabled} onClick={() => {
+                      if (!active || window.confirm("生成新上传密钥会立即使旧密钥失效。旧密钥还没配置到电脑时，可以继续。是否生成？")) void manage(mode, "issue");
+                    }}>{active ? "重新生成上传密钥" : "生成上传密钥"}</button>
+                    {expiresAt && <button className="button small danger" disabled={busy} onClick={() => void manage(mode, "revoke")}>撤销上传密钥</button>}
+                  </div>
+                  {issued?.mode === mode && <div className="field" style={{ marginTop: 4 }}>
+                    <label htmlFor={`dsh-token-${mode}`}>一次性显示的上传密钥，粘贴到 PowerShell 后回车即可</label>
+                    <input id={`dsh-token-${mode}`} readOnly autoComplete="off" spellCheck={false} value={issued.token} onFocus={(event) => event.target.select()} />
+                    <div className="detail-actions">
+                      <button className="button small" onClick={() => void copyToken(mode, issued.token)}>复制上传密钥</button>
+                      <button className="button small" onClick={() => setIssued(null)}>隐藏密钥</button>
+                    </div>
+                  </div>}
+                </div>
+              </div>
+
               <details className="connector-tunnel">
-                <summary>通过 Windows SSH 隧道连接（仅内网测试需要）</summary>
-                <p className="secondary-text">在运行 DeepSeek Harness 的 Windows 电脑上使用自己的 SSH 权限创建隧道；正式站 HTTPS 访问无需隧道。</p>
+                <summary>高级选项（防重算渠道白名单、站点地址与内网 SSH 隧道）</summary>
                 <div className="field">
-                  <label htmlFor={`dsh-ssh-target-${mode}`}>有权访问爱之家服务器的 SSH 用户和主机</label>
+                  <label htmlFor={`dsh-extra-providers-${mode}`}>额外放行的 provider（默认仅 deepseek-official；已在工作台绑过的中转站请勿填入）</label>
+                  <input id={`dsh-extra-providers-${mode}`} value={extraProviders} onChange={(event) => { setExtraProviders(event.target.value); setCopied(null); }} placeholder="留空仅统计官号，例如：my-untracked-provider" autoComplete="off" spellCheck={false} />
+                </div>
+                <div className="field">
+                  <label htmlFor={`dsh-workbench-url-${mode}`}>Windows 可访问的爱之家站点地址（默认当前站点）</label>
+                  <input id={`dsh-workbench-url-${mode}`} type="url" spellCheck={false} value={setupUrl} onChange={(event) => { setSetupAddress(event.target.value); setCopied(null); }} />
+                </div>
+                <p className="secondary-text" style={{ margin: 0 }}>
+                  只读扫描 <code>$DSH_HOME/storages/session_projcache/sessions/*.json</code> 中的 <code>tokenUsage</code>、<code>sessionStats</code> 与 <code>modelSelection</code>（不上传正文与凭据）；本地预览可追加 <code>-Action status</code> 或 <code>-Action sync -DryRun</code>。
+                </p>
+                <div className="field">
+                  <label htmlFor={`dsh-ssh-target-${mode}`}>内网测试用 SSH 隧道主机（正式站 HTTPS 无需填写）</label>
                   <input id={`dsh-ssh-target-${mode}`} value={sshTarget} onChange={(event) => setSshTarget(event.target.value)} placeholder="ubuntu@server.example.com" autoComplete="off" />
                 </div>
                 <button className="button small" disabled={!sshTarget.trim()} onClick={() => void copyWindowsTunnel()}>复制 Windows 隧道命令</button>
               </details>
             </div>
+          </div> : expiresAt && <div className="detail-actions">
+            <button className="button small danger" disabled={busy} onClick={() => void manage(mode, "revoke")}>撤销上传密钥</button>
           </div>}
         </section>;
       })}
