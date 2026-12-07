@@ -98,6 +98,25 @@ function readCodexRecords(start: string, end: string) {
   }));
 }
 
+function readWorkbuddyRecords(start: string, end: string) {
+  const rows = getIdentityDb().prepare(`
+    SELECT user_id, model, usage_date,
+      SUM(requests) AS requests,
+      SUM(total_tokens) AS tokens
+    FROM workbuddy_usage_daily
+    WHERE usage_date BETWEEN ? AND ?
+    GROUP BY user_id, model, usage_date
+  `).all(start, end) as unknown as CodexRow[];
+  return rows.map((row): SiteModelUsageRecord => ({
+    model: String(row.model),
+    userId: Number(row.user_id),
+    date: String(row.usage_date),
+    requests: row.requests === null ? null : Number(row.requests),
+    tokens: row.tokens === null ? null : Number(row.tokens),
+    source: "workbuddy",
+  }));
+}
+
 function readGeminiRecords(start: string, end: string) {
   const startMs = Date.parse(`${start}T00:00:00+08:00`);
   const endMs = Date.parse(`${end}T00:00:00+08:00`) + 86_400_000;
@@ -141,6 +160,7 @@ export function readSiteModelUsage(period: UsagePeriod, date: string, today: str
   const records = [
     ...relayRecords,
     ...readCodexRecords(ranges.previousStart, ranges.end),
+    ...readWorkbuddyRecords(ranges.previousStart, ranges.end),
     ...readGeminiRecords(ranges.previousStart, ranges.end),
   ];
   const rows = aggregateSiteModelUsage(records, { start: ranges.start, dates: ranges.dates });

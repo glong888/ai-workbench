@@ -20,6 +20,7 @@ const sourceKindLabel: Record<NonNullable<RankedAmount["sourceKind"]>, string> =
   relay: "中转站",
   gemini: "同步",
   codex: "同步",
+  workbuddy: "同步",
   glm: "套餐",
 };
 
@@ -283,7 +284,7 @@ export function UsageOverview({ usage, billing, resources }: { usage: UsageSumma
   const [period, setPeriod] = useState<UsagePeriod>("month");
   const report = usage.periods.find((item) => item.period === period)!;
   const hasSub2Api = usage.accountCount > 0;
-  const hasAnyUsage = hasSub2Api || usage.hasGemini || usage.hasCodex || usage.hasGlm;
+  const hasAnyUsage = hasSub2Api || usage.hasGemini || usage.hasCodex || usage.hasWorkbuddy || usage.hasGlm;
   const apiCostSummary = report.costs.length
     ? report.costs.map(([unit, amount]) => `${unit} ${formatUsageCost(amount)}`).join(" · ")
     : null;

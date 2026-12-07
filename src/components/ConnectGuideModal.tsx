@@ -35,7 +35,8 @@ type GuideTarget =
   | "glmcoding"
   | "opencodego"
   | "subscription"
-  | "local_shared";
+  | "local_shared"
+  | "workbuddy";
 
 interface ConnectGuideModalProps {
   initialTarget?: GuideTarget | null;
@@ -90,6 +91,13 @@ const SCENARIO_CARDS: ReadonlyArray<{
     title: "Gemini / Codex 同步",
     badge: "个人独享 / 合租",
     desc: "个人独享 Gemini（无需家庭共享）、熟人共享额度池，或本机 Codex 额度同步。",
+    icon: "laptop",
+  },
+  {
+    id: "workbuddy",
+    title: "WorkBuddy 本机同步",
+    badge: "单文件脚本 · 自动定时",
+    desc: "下载单文件 Windows 同步脚本，免装 Git/Node 自动定时汇总 WorkBuddy Token 与积分。",
     icon: "laptop",
   },
 ];
@@ -305,9 +313,11 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
     ? "接入指引 · 30 秒接好你的订阅或中转站"
     : target === "subscription"
       ? "接入指引 · 登记常规包月订阅"
-      : target === "local_shared"
-        ? "接入指引 · Gemini（个人独享/共享）与 Codex 本机同步"
-        : `接入指引 · ${activeGuide?.title ?? "接入账户"}`;
+      : target === "workbuddy"
+        ? "接入指引 · WorkBuddy 本机用量同步"
+        : target === "local_shared"
+          ? "接入指引 · Gemini（个人独享/共享）与 Codex 本机同步"
+          : `接入指引 · ${activeGuide?.title ?? "接入账户"}`;
 
   return (
     <Modal title={modalTitle} size="wide" onClose={() => { if (!saving && !probing) onClose(); }}>
@@ -650,6 +660,41 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
             </button>
           </div>
         </form>
+      )}
+
+      {target === "workbuddy" && (
+        <div className={styles.wizardBody}>
+          <div className={styles.card} style={{ boxShadow: "none", background: "var(--accent-soft)", borderColor: "var(--accent-line)", gap: 10 }}>
+            <div className={styles.cardHead}>
+              <strong style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <Laptop size={16} style={{ color: "var(--cyan)" }} aria-hidden="true" />
+                WorkBuddy 本机用量同步（Windows 一键脚本）
+              </strong>
+              <span className="tag cyan">零依赖 · 对话内容不出本机</span>
+            </div>
+            <ol className={styles.stepList} style={{ fontSize: 13.5 }}>
+              <li>前往同步页点击「下载 Windows 同步程序」并「生成上传密钥」。</li>
+              <li>打开 PowerShell，复制粘贴网页上的一键配置命令回车，按隐藏提示粘贴密钥。</li>
+              <li>脚本自动完成首次上报并注册每 30 分钟后台静默计划任务（免管理员权限），数据同步汇入总览、用量分析与全站模型榜。</li>
+            </ol>
+            <p className={styles.itemMuted}>
+              只读扫描 <code>~/.workbuddy/projects/*/*.jsonl</code> 中的用量计数事件，不上传对话正文、代码或凭据；密钥 30 天有效，可随时撤销。
+            </p>
+            <div>
+              <Link className="button small primary" href="/ai/workbuddy-connector" onClick={onClose}>
+                前往 WorkBuddy 本机同步 <ArrowRight size={14} aria-hidden="true" />
+              </Link>
+            </div>
+          </div>
+
+          <div className={styles.wizardFooter}>
+            <button type="button" className="button" onClick={() => setTarget(null)}>
+              <ArrowLeft size={14} aria-hidden="true" />
+              返回上一页
+            </button>
+            <button type="button" className="button" onClick={onClose}>关闭</button>
+          </div>
+        </div>
       )}
 
       {target === "local_shared" && (

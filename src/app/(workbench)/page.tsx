@@ -7,8 +7,10 @@ import { ClientPage, useApi } from "@/components/ClientPage";
 import { ResourceCard } from "@/components/ResourceCard";
 import { SharedQuotaCard } from "@/components/SharedQuotaCard";
 import { CodexQuota } from "@/components/CodexQuota";
+import { WorkbuddySnapshot } from "@/components/WorkbuddySnapshot";
 import { PageSkeleton } from "@/components/Skeleton";
 import type { QuotaReport } from "@/lib/codex-connector";
+import type { WorkbuddyReport } from "@/lib/workbuddy-connector";
 import type { HomeSharedQuotaSummary } from "@/lib/shared-quota";
 import { FinanceSummary } from "@/components/FinanceSummary";
 import { formatMoneyDisplay, minorToCost, type MonthBill } from "@/lib/finance";
@@ -20,7 +22,7 @@ import type { Account, Subscription } from "@/lib/types";
 import discoverStyles from "@/app/(workbench)/discover/discover.module.css";
 
 interface HomeNewsItem { id: string; sourceName: string; section: string; title: string; titleZh: string; url: string; publishedAt: string; summary: string; }
-interface Overview { today: string; timezone: string; accounts: Account[]; subscriptions: Subscription[]; bill: MonthBill | null; usage: UsageSummary | null; personalCodex: { report: QuotaReport | null } | null; sharedQuotas?: HomeSharedQuotaSummary[]; latestNews?: HomeNewsItem[]; }
+interface Overview { today: string; timezone: string; accounts: Account[]; subscriptions: Subscription[]; bill: MonthBill | null; usage: UsageSummary | null; personalCodex: { report: QuotaReport | null } | null; personalWorkbuddy?: { report: WorkbuddyReport | null } | null; sharedQuotas?: HomeSharedQuotaSummary[]; latestNews?: HomeNewsItem[]; }
 
 function daysUntil(date: string | null, today: string): number | null {
   if (!date) return null;
@@ -105,7 +107,7 @@ export default function HomePage() {
     [data.accounts],
   );
 
-  const hasPlanGroup = planAccounts.length > 0 || (data.sharedQuotas?.length ?? 0) > 0 || Boolean(data.personalCodex);
+  const hasPlanGroup = planAccounts.length > 0 || (data.sharedQuotas?.length ?? 0) > 0 || Boolean(data.personalCodex) || Boolean(data.personalWorkbuddy?.report);
   const hasWalletGroup = walletItems.length > 0;
   const hasAnyResource = hasPlanGroup || hasWalletGroup;
 
@@ -148,6 +150,18 @@ export default function HomePage() {
                     <Link className="text-link" href="/ai/codex-connector">{data.personalCodex.report ? "同步设置" : "配置同步"} <ArrowUpRight size={14} /></Link>
                   </div>
                   {data.personalCodex.report ? <CodexQuota report={data.personalCodex.report} now={now} showWeeklyReset barStyle /> : <p className="resource-sub">等待电脑首次上传额度</p>}
+                </article>
+              )}
+              {data.personalWorkbuddy?.report && (
+                <article className="resource-card" aria-label="个人 WorkBuddy 用量" data-ag-spotlight="">
+                  <div className="resource-top">
+                    <div>
+                      <h3 className="resource-name">个人 WorkBuddy 用量</h3>
+                      <div className="resource-sub">WorkBuddy · 本机同步</div>
+                    </div>
+                    <Link className="text-link" href="/ai/workbuddy-connector">同步设置 <ArrowUpRight size={14} /></Link>
+                  </div>
+                  <WorkbuddySnapshot report={data.personalWorkbuddy.report} now={now} compact />
                 </article>
               )}
             </div>

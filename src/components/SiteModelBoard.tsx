@@ -44,6 +44,7 @@ const SOURCE_LABELS: Record<SiteModelSource, string> = {
   sub2api: "中转站",
   codex: "Codex",
   gemini: "Gemini",
+  workbuddy: "WorkBuddy",
 };
 
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"] as const;
@@ -750,7 +751,7 @@ export function SiteModelBoard({ compactHeader = false }: { compactHeader?: bool
           <div className={styles.headerCopy}>
             <h2><Activity size={18} style={{ color: "var(--cyan)" }} aria-hidden="true" />本站模型调用榜</h2>
             <p>
-              汇总全体成员在中转站、Codex 与 Gemini 上的真实模型调用与每日趋势。GLM 暂无模型级明细，暂未纳入。
+              汇总全体成员在中转站、Codex、Gemini 与 WorkBuddy 上的真实模型调用与每日趋势。GLM 暂无模型级明细，暂未纳入。
             </p>
           </div>
           {data.start && (

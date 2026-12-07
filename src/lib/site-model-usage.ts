@@ -1,7 +1,7 @@
 import { shiftUsageDate, stepUsagePeriod, usageDates, usageRange, type UsagePeriod } from "@/lib/usage-analytics";
 
 export type SiteModelMetric = "requests" | "tokens" | "actualCost";
-export type SiteModelSource = "sub2api" | "codex" | "gemini";
+export type SiteModelSource = "sub2api" | "codex" | "gemini" | "workbuddy";
 
 export interface SiteModelUsageRecord {
   model: string;

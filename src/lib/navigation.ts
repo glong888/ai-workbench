@@ -19,6 +19,7 @@ export const workspaces = {
       { label: "Gemini 额度", href: "/ai/quota" },
       { label: "用量分析", href: "/ai/usage" },
       { label: "Codex 本机同步", href: "/ai/codex-connector" },
+      { label: "WorkBuddy 本机同步", href: "/ai/workbuddy-connector" },
     ] as readonly WorkspaceView[],
   },
   finance: { label: "订阅与账单", href: "/finance", views: [] as readonly WorkspaceView[] },

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { hasWorkspaceDb } from "@/db/client";
 import { listWorkspaceUsers, sessionUser, getUserProfile } from "@/db/identity";
 import { readTeamCodexUsageByUser } from "@/db/codex-usage";
+import { readTeamWorkbuddyUsageByUser } from "@/db/workbuddy-usage";
 import { readTeamGeminiUsageByUser } from "@/db/shared-quota";
 import { readTeamUsage } from "@/db/team-usage";
 import { requestToken } from "@/lib/auth";
@@ -42,6 +43,7 @@ export async function GET(request: Request) {
   const periodDays = usageDates(start, end).length;
   const geminiByUser = readTeamGeminiUsageByUser(start, end);
   const codexByUser = readTeamCodexUsageByUser(start, end);
+  const workbuddyByUser = readTeamWorkbuddyUsageByUser(start, end);
   const users = listWorkspaceUsers().map(({ id, teamAlias }) => inWorkspace(id, () => {
     const { requestDates, tokenDates, ...base } = hasWorkspaceDb() ? readTeamUsage(start, end) : emptySummary;
     const geminiUsage = geminiByUser.get(id);
@@ -49,12 +51,14 @@ export async function GET(request: Request) {
     const geminiDates = geminiUsage?.dates ?? [];
     const codexUsage = codexByUser.get(id);
     const codexDates = codexUsage?.dates ?? [];
-    const mergedRequests = base.requests === null && !gem && !codexUsage
+    const wbUsage = workbuddyByUser.get(id);
+    const wbDates = wbUsage?.dates ?? [];
+    const mergedRequests = base.requests === null && !gem && !codexUsage && !wbUsage
       ? null
-      : (base.requests ?? 0) + (gem?.requests ?? 0) + (codexUsage?.requests ?? 0);
-    const mergedTokens = base.tokens === null && !gem && !codexUsage
+      : (base.requests ?? 0) + (gem?.requests ?? 0) + (codexUsage?.requests ?? 0) + (wbUsage?.requests ?? 0);
+    const mergedTokens = base.tokens === null && !gem && !codexUsage && !wbUsage
       ? null
-      : (base.tokens ?? 0) + (gem?.tokens ?? 0) + (codexUsage?.tokens ?? 0);
+      : (base.tokens ?? 0) + (gem?.tokens ?? 0) + (codexUsage?.tokens ?? 0) + (wbUsage?.tokens ?? 0);
     const profile = getUserProfile(id);
     return {
       label: teamAlias || `成员 ${String(id).padStart(2, "0")}`,
@@ -65,8 +69,8 @@ export async function GET(request: Request) {
       ...(gem ? { apiRequests: base.requests, apiTokens: base.tokens, gemini: gem } : {}),
       requests: mergedRequests,
       tokens: mergedTokens,
-      requestDays: new Set([...requestDates, ...geminiDates, ...codexDates]).size,
-      tokenDays: new Set([...tokenDates, ...geminiDates, ...codexDates]).size,
+      requestDays: new Set([...requestDates, ...geminiDates, ...codexDates, ...wbDates]).size,
+      tokenDays: new Set([...tokenDates, ...geminiDates, ...codexDates, ...wbDates]).size,
     };
   }));
 

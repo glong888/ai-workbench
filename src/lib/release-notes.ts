@@ -8,6 +8,16 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 17,
+    version: "0.1.16",
+    publishedAt: "2026-12-07T19:05:00+08:00",
+    title: "新增「WorkBuddy 本机用量同步」（Windows 一键单文件脚本 + 全站榜单打通）",
+    changes: [
+      { title: "WorkBuddy 本机一键同步（感谢 Qigai111 初始方案贡献）", description: "在「账户与用量 → WorkBuddy 本机同步」（/ai/workbuddy-connector）提供零 Git / 零 Node 依赖的单文件 Windows PowerShell 同步程序一键下载，支持 DPAPI 加密存密钥、免密钥原地升级与原生 COM 注册每 30 分钟后台静默计划任务；只读聚合本地用量事件，对话正文与凭据不出本机。" },
+      { title: "打通全站 5 处统计口径", description: "WorkBuddy 本机同步数据现已全面汇入首页总览与个人模型排行、用量分析独立账户、团队排行、每日昨日冠军评选以及全站模型调用榜（/team/models），支持多台电脑跨设备自动聚合。" },
+    ],
+  },
+  {
     id: 16,
     version: "0.1.15",
     publishedAt: "2026-12-07T16:48:00+08:00",
