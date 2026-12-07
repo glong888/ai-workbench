@@ -39,7 +39,7 @@ afterEach(() => {
 });
 
 describe("login email verification and avatar update", () => {
-  it("issues 6-digit codes with cooldown, anti-enumeration, single-use login, and expiry checks", async () => {
+  it("blocks unverified notification_email from passwordless login, and allows verified email with cooldown/single-use/expiry", async () => {
     const userId = await setLogin("alice", "secret123");
     updateMemberProfile(userId, { notificationEmail: "Alice@Example.com" });
 
@@ -52,37 +52,56 @@ describe("login email verification and avatar update", () => {
       expect(unknownIssued.shouldDeliver).toBe(false);
     }
 
-    // Bound email: issues deliverable 6-digit code
-    const issued = issueEmailVerificationCode({ email: "alice@example.com", purpose: "login", nowMs: t0 });
+    // Unverified notification_email MUST NOT be deliverable or usable for passwordless login!
+    const unverifiedIssued = issueEmailVerificationCode({ email: "alice@example.com", purpose: "login", nowMs: t0 });
+    expect(unverifiedIssued.status).toBe("ok");
+    if (unverifiedIssued.status !== "ok") throw new Error("expected ok");
+    expect(unverifiedIssued.shouldDeliver).toBe(false);
+    expect(verifyEmailLoginCode("alice@example.com", unverifiedIssued.code, t0 + 1_000).status).toBe("invalid");
+
+    // Verify ownership first while signed in (purpose = "verify")
+    const verifyIssued = issueEmailVerificationCode({
+      email: "alice@example.com",
+      purpose: "verify",
+      userId,
+      nowMs: t0 + 2_000,
+    });
+    expect(verifyIssued.status).toBe("ok");
+    if (verifyIssued.status !== "ok") throw new Error("expected verify ok");
+    expect(verifyUserEmailCode(userId, "alice@example.com", verifyIssued.code, t0 + 3_000).status).toBe("ok");
+
+    // Once verified, login code is deliverable after cooldown
+    const tVerified = t0 + EMAIL_CODE_COOLDOWN_MS + 5_000;
+    const issued = issueEmailVerificationCode({ email: "alice@example.com", purpose: "login", nowMs: tVerified });
     expect(issued.status).toBe("ok");
     if (issued.status !== "ok") throw new Error("expected ok");
     expect(issued.shouldDeliver).toBe(true);
     expect(issued.code).toMatch(/^\d{6}$/);
 
     // Cooldown enforced within 60s
-    const tooSoon = issueEmailVerificationCode({ email: "alice@example.com", purpose: "login", nowMs: t0 + 10_000 });
+    const tooSoon = issueEmailVerificationCode({ email: "alice@example.com", purpose: "login", nowMs: tVerified + 10_000 });
     expect(tooSoon.status).toBe("limited");
 
     // Wrong code fails, valid code logs in & consumes single-use record
-    const wrong = verifyEmailLoginCode("alice@example.com", "000000", t0 + 1_000);
+    const wrong = verifyEmailLoginCode("alice@example.com", "000000", tVerified + 1_000);
     expect(wrong.status).toBe("invalid");
 
-    const ok = verifyEmailLoginCode("alice@example.com", issued.code, t0 + 2_000);
+    const ok = verifyEmailLoginCode("alice@example.com", issued.code, tVerified + 2_000);
     expect(ok.status).toBe("ok");
     if (ok.status !== "ok") throw new Error("expected login ok");
     expect(ok.userId).toBe(userId);
     expect(sessionUser(ok.token)?.username).toBe("alice");
 
     // Code cannot be reused
-    const replay = verifyEmailLoginCode("alice@example.com", issued.code, t0 + 3_000);
+    const replay = verifyEmailLoginCode("alice@example.com", issued.code, tVerified + 3_000);
     expect(replay.status).toBe("invalid");
 
-    // Email is now marked verified
+    // Email remains marked verified
     const summary = getLoginAccountSummary(userId);
     expect(summary?.emailVerifiedAt).toBeTruthy();
 
     // Expired code is rejected
-    const tNext = t0 + EMAIL_CODE_COOLDOWN_MS + 5_000;
+    const tNext = tVerified + EMAIL_CODE_COOLDOWN_MS + 5_000;
     const second = issueEmailVerificationCode({ email: "alice@example.com", purpose: "login", nowMs: tNext });
     expect(second.status).toBe("ok");
     if (second.status !== "ok") throw new Error("expected second ok");
@@ -114,9 +133,11 @@ describe("login email verification and avatar update", () => {
     expect(conflict.status).toBe("conflict");
   });
 
-  it("supports updating avatar atomically during password login and email-code login", async () => {
+  it("supports updating avatar atomically during password login and verified email-code login", async () => {
     const userId = await setLogin("alice", "secret123");
-    updateMemberProfile(userId, { notificationEmail: "alice@example.com" });
+    const verifyIssued = issueEmailVerificationCode({ email: "alice@example.com", purpose: "verify", userId });
+    if (verifyIssued.status !== "ok") throw new Error("expected verify ok");
+    expect(verifyUserEmailCode(userId, "alice@example.com", verifyIssued.code).status).toBe("ok");
 
     // Invalid avatar during password login rejects cleanly without saving bad avatar
     const badReq = new Request("http://127.0.0.1:3100/api/auth/login", {
@@ -152,6 +173,7 @@ describe("login email verification and avatar update", () => {
     const issued = issueEmailVerificationCode({ email: "alice@example.com", purpose: "login" });
     expect(issued.status).toBe("ok");
     if (issued.status !== "ok") throw new Error("expected ok");
+    expect(issued.shouldDeliver).toBe(true);
 
     const emailReq = new Request("http://127.0.0.1:3100/api/auth/email-login", {
       method: "POST",

@@ -14,6 +14,7 @@ Description=AI Workbench web
 After=network-online.target
 
 [Service]
+UMask=0077
 WorkingDirectory=$root
 EnvironmentFile=-$root/.env.local
 Environment=PATH=$runtime_path
@@ -30,6 +31,7 @@ Description=AI Workbench worker
 After=network-online.target
 
 [Service]
+UMask=0077
 WorkingDirectory=$root
 EnvironmentFile=-$root/.env.local
 Environment=PATH=$runtime_path
@@ -46,6 +48,7 @@ Description=AI Workbench SQLite backup
 
 [Service]
 Type=oneshot
+UMask=0077
 WorkingDirectory=$root
 Environment=PATH=$runtime_path
 EnvironmentFile=-$root/.env.local

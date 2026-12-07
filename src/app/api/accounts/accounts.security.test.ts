@@ -25,6 +25,7 @@ import { lastUsageScan, readAnalyticsDays, saveUsageScan } from "@/db/usage-anal
 import { fetchJson } from "@/lib/adapters/http";
 import { sanitizeAdapterError } from "@/lib/adapters/newapi";
 import { syncAccount } from "@/lib/sync/runner";
+import { inWorkspace } from "@/lib/workspace";
 
 vi.mock("@/lib/adapters/http", { spy: true });
 const fetchMock = vi.mocked(fetchJson);
@@ -90,44 +91,46 @@ describe("Account credential boundaries, switching, locks, and API hardening", (
     const id = (await created.json()).account.id as number;
     const ctx = { params: Promise.resolve({ id: String(id) }) };
 
-    addUsageSample(id, 100_000, 10_000);
-    upsertDailyUsage({
-      accountId: id, usageDate: "2026-11-20", consumedQuota: 500, balanceQuota: 99_500,
-      planRemainingQuota: null, planResetAt: null, rollingPercent: null, rollingResetAt: null,
-      weeklyPercent: null, weeklyResetAt: null, planTier: null, source: "stat", status: "ok",
+    inWorkspace(1, () => {
+      addUsageSample(id, 100_000, 10_000);
+      upsertDailyUsage({
+        accountId: id, usageDate: "2026-11-20", consumedQuota: 500, balanceQuota: 99_500,
+        planRemainingQuota: null, planResetAt: null, rollingPercent: null, rollingResetAt: null,
+        weeklyPercent: null, weeklyResetAt: null, planTier: null, source: "stat", status: "ok",
+      });
     });
 
     // Updating credentialKind alone persists without requiring re-entering secret.
     const kindChange = await editAccount(req(`/api/accounts/${id}`, "PATCH", { credentialKind: "model_key" }), ctx);
     expect(kindChange.status).toBe(200);
-    expect(getCredential(id)?.kind).toBe("model_key");
+    expect(inWorkspace(1, () => getCredential(id)?.kind)).toBe("model_key");
 
     // Changing baseUrl WITHOUT a new credential MUST be rejected (prevents key exfiltration).
     const exfilAttempt = await editAccount(req(`/api/accounts/${id}`, "PATCH", { baseUrl: "https://attacker.example" }), ctx);
     expect(exfilAttempt.status).toBe(400);
-    expect(getAccount(id)?.baseUrl).toBe("https://old.example");
-    expect(getCredential(id)?.secret).toBe("newapi-secret-old");
+    expect(inWorkspace(1, () => getAccount(id)?.baseUrl)).toBe("https://old.example");
+    expect(inWorkspace(1, () => getCredential(id)?.secret)).toBe("newapi-secret-old");
 
     // Changing baseUrl WITH a new credential succeeds and wipes old baseline samples/daily usage.
     const moved = await editAccount(req(`/api/accounts/${id}`, "PATCH", { baseUrl: "https://new.example", credential: "newapi-secret-new" }), ctx);
     expect(moved.status).toBe(200);
-    expect(getAccount(id)?.baseUrl).toBe("https://new.example");
-    expect(getCredential(id)?.secret).toBe("newapi-secret-new");
-    expect(getDb().prepare("SELECT COUNT(*) AS n FROM usage_samples WHERE account_id = ?").get(id)?.n).toBe(0);
-    expect(getDb().prepare("SELECT COUNT(*) AS n FROM usage_daily WHERE account_id = ?").get(id)?.n).toBe(0);
+    expect(inWorkspace(1, () => getAccount(id)?.baseUrl)).toBe("https://new.example");
+    expect(inWorkspace(1, () => getCredential(id)?.secret)).toBe("newapi-secret-new");
+    expect(inWorkspace(1, () => getDb().prepare("SELECT COUNT(*) AS n FROM usage_samples WHERE account_id = ?").get(id)?.n)).toBe(0);
+    expect(inWorkspace(1, () => getDb().prepare("SELECT COUNT(*) AS n FROM usage_daily WHERE account_id = ?").get(id)?.n)).toBe(0);
 
     // Switching to glmcoding with a stale baseUrl is rejected; without baseUrl succeeds and clears baseUrl.
     expect((await editAccount(req(`/api/accounts/${id}`, "PATCH", { adapter: "glmcoding", baseUrl: "https://evil.example", credential: "glm-secret-1111" }), ctx)).status).toBe(400);
     const toGlm = await editAccount(req(`/api/accounts/${id}`, "PATCH", { adapter: "glmcoding", credential: "glm-secret-1111" }), ctx);
     expect(toGlm.status).toBe(200);
-    expect(getAccount(id)).toMatchObject({ adapter: "glmcoding", baseUrl: null, credentialHint: "1111" });
+    expect(inWorkspace(1, () => getAccount(id))).toMatchObject({ adapter: "glmcoding", baseUrl: null, credentialHint: "1111" });
 
     // Switching glmcoding -> manual succeeds and purges encrypted credentials!
     const toManual = await editAccount(req(`/api/accounts/${id}`, "PATCH", { adapter: "manual" }), ctx);
     expect(toManual.status).toBe(200);
-    expect(getAccount(id)).toMatchObject({ adapter: "manual", baseUrl: null, credentialHint: null });
-    expect(getCredential(id)).toBeNull();
-    expect(getDb().prepare("SELECT COUNT(*) AS n FROM credentials WHERE account_id = ?").get(id)?.n).toBe(0);
+    expect(inWorkspace(1, () => getAccount(id))).toMatchObject({ adapter: "manual", baseUrl: null, credentialHint: null });
+    expect(inWorkspace(1, () => getCredential(id))).toBeNull();
+    expect(inWorkspace(1, () => getDb().prepare("SELECT COUNT(*) AS n FROM credentials WHERE account_id = ?").get(id)?.n)).toBe(0);
   });
 
   it("resets Sub2API sync cursor on key rotation, isolates history on baseUrl change, and allows switching Sub2API to manual", async () => {
@@ -142,27 +145,35 @@ describe("Account credential boundaries, switching, locks, and API hardening", (
     const id = (await created.json()).account.id as number;
     const ctx = { params: Promise.resolve({ id: String(id) }) };
 
-    saveUsageScan(id, [{ date: "2026-11-19", requests: 5, tokens: 100, actualCost: 500, currency: "USD" }], "2026-11-20", "2026-11-20T00:00:00Z");
-    expect(lastUsageScan(id)).toBe("2026-11-20");
+    inWorkspace(1, () => {
+      saveUsageScan(id, [{ date: "2026-11-19", requests: 5, tokens: 100, actualCost: 500, currency: "USD" }], "2026-11-20", "2026-11-20T00:00:00Z");
+      expect(lastUsageScan(id)).toBe("2026-11-20");
+    });
 
     // Rotating key on SAME site clears sync cursor (triggers 90-day rescan) while keeping older history.
     const rotated = await editAccount(req(`/api/accounts/${id}`, "PATCH", { credential: "sk-site-a-5678" }), ctx);
     expect(rotated.status).toBe(200);
-    expect(lastUsageScan(id)).toBeUndefined();
-    expect(readAnalyticsDays(id, "2026-11-01", "2026-11-30")).toHaveLength(1);
+    inWorkspace(1, () => {
+      expect(lastUsageScan(id)).toBeUndefined();
+      expect(readAnalyticsDays(id, "2026-11-01", "2026-11-30")).toHaveLength(1);
+    });
 
     // Changing baseUrl to a different Sub2API site clears old site history so sites don't mix.
-    saveUsageScan(id, [{ date: "2026-11-19", requests: 5, tokens: 100, actualCost: 500, currency: "USD" }], "2026-11-20", "2026-11-20T00:00:00Z");
+    inWorkspace(1, () => {
+      saveUsageScan(id, [{ date: "2026-11-19", requests: 5, tokens: 100, actualCost: 500, currency: "USD" }], "2026-11-20", "2026-11-20T00:00:00Z");
+    });
     const switchedSite = await editAccount(req(`/api/accounts/${id}`, "PATCH", { baseUrl: "https://site-b.example/v1", credential: "sk-site-b-9999" }), ctx);
     expect(switchedSite.status).toBe(200);
-    expect(lastUsageScan(id)).toBeUndefined();
-    expect(readAnalyticsDays(id, "2026-11-01", "2026-11-30")).toEqual([]);
+    inWorkspace(1, () => {
+      expect(lastUsageScan(id)).toBeUndefined();
+      expect(readAnalyticsDays(id, "2026-11-01", "2026-11-30")).toEqual([]);
+    });
 
     // Switching Sub2API -> manual succeeds (was previously rejected with 400) and purges secret.
     const toManual = await editAccount(req(`/api/accounts/${id}`, "PATCH", { adapter: "manual" }), ctx);
     expect(toManual.status).toBe(200);
-    expect(getAccount(id)).toMatchObject({ adapter: "manual", baseUrl: null, credentialHint: null });
-    expect(getCredential(id)).toBeNull();
+    expect(inWorkspace(1, () => getAccount(id))).toMatchObject({ adapter: "manual", baseUrl: null, credentialHint: null });
+    expect(inWorkspace(1, () => getCredential(id))).toBeNull();
   });
 
   it("protects sync locks by owner token, redacts secrets on probe errors, deduplicates refreshes, and blocks manual refresh", async () => {
@@ -177,11 +188,11 @@ describe("Account credential boundaries, switching, locks, and API hardening", (
     const ctx = { params: Promise.resolve({ id: String(id) }) };
 
     // Lock owner isolation: wrong owner cannot release another owner's lock!
-    expect(acquireSyncLock(id, 90, "owner-a")).toBe(true);
-    expect(acquireSyncLock(id, 90, "owner-b")).toBe(false);
-    releaseSyncLock(id, "owner-b");
+    expect(inWorkspace(1, () => acquireSyncLock(id, 90, "owner-a"))).toBe(true);
+    expect(inWorkspace(1, () => acquireSyncLock(id, 90, "owner-b"))).toBe(false);
+    inWorkspace(1, () => releaseSyncLock(id, "owner-b"));
     expect((await editAccount(req(`/api/accounts/${id}`, "PATCH", { credential: "sk-new-secret-8888" }), ctx)).status).toBe(409);
-    releaseSyncLock(id, "owner-a");
+    inWorkspace(1, () => releaseSyncLock(id, "owner-a"));
 
     // Probe error redaction: secret and Bearer/sk- tokens are never returned to client.
     fetchMock.mockRejectedValueOnce(new Error("Upstream rejected Bearer sk-super-secret-value-9999 on https://relay.example"));
@@ -199,7 +210,7 @@ describe("Account credential boundaries, switching, locks, and API hardening", (
     const firstId = (await firstRefresh.json()).requestId as number;
     const secondId = (await secondRefresh.json()).requestId as number;
     expect(secondId).toBe(firstId);
-    expect(pendingSyncRequests(10).filter((row) => Number(row.account_id) === id)).toHaveLength(1);
+    expect(inWorkspace(1, () => pendingSyncRequests(10)).filter((row) => Number(row.account_id) === id)).toHaveLength(1);
 
     // Manual account rejects both refresh and probe; cross-origin DELETE returns 403.
     const manualRes = await createAccount(req("/api/accounts", "POST", { name: "Manual", kind: "relay", adapter: "manual" }));
@@ -237,21 +248,23 @@ describe("Account credential boundaries, switching, locks, and API hardening", (
     }));
     const id = (await created.json()).account.id as number;
     const ctx = { params: Promise.resolve({ id: String(id) }) };
-    expect(pendingSyncRequests(10).filter((r) => Number(r.account_id) === id)).toHaveLength(1);
+    expect(inWorkspace(1, () => pendingSyncRequests(10)).filter((r) => Number(r.account_id) === id)).toHaveLength(1);
 
     // Switch to manual: pending sync request is cancelled.
     expect((await editAccount(req(`/api/accounts/${id}`, "PATCH", { adapter: "manual" }), ctx)).status).toBe(200);
-    expect(pendingSyncRequests(10).filter((r) => Number(r.account_id) === id)).toHaveLength(0);
+    expect(inWorkspace(1, () => pendingSyncRequests(10)).filter((r) => Number(r.account_id) === id)).toHaveLength(0);
 
     // Record manual usage, then invoke syncAccount directly: must refuse without marking usage_daily as error!
-    upsertDailyUsage({
-      accountId: id, usageDate: new Date().toISOString().slice(0, 10), consumedQuota: 100, balanceQuota: 900,
-      planRemainingQuota: null, planResetAt: null, rollingPercent: null, rollingResetAt: null,
-      weeklyPercent: null, weeklyResetAt: null, planTier: null, source: "manual", status: "ok",
+    inWorkspace(1, () => {
+      upsertDailyUsage({
+        accountId: id, usageDate: new Date().toISOString().slice(0, 10), consumedQuota: 100, balanceQuota: 900,
+        planRemainingQuota: null, planResetAt: null, rollingPercent: null, rollingResetAt: null,
+        weeklyPercent: null, weeklyResetAt: null, planTier: null, source: "manual", status: "ok",
+      });
     });
-    const outcome = await syncAccount(id, "manual");
+    const outcome = await inWorkspace(1, () => syncAccount(id, "manual"));
     expect(outcome.status).toBe("error");
-    expect(getAccount(id)?.usage?.status).not.toBe("error");
+    expect(inWorkspace(1, () => getAccount(id)?.usage?.status)).not.toBe("error");
 
     // Secret straddling the 300-char truncation boundary must be fully redacted before truncation.
     const longSecret = "zhipu-secret-part1.part2-9999999999";

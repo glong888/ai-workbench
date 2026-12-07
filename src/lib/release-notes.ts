@@ -8,6 +8,17 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 18,
+    version: "0.1.17",
+    publishedAt: "2026-12-07T22:18:00+08:00",
+    title: "全站数据安全与加密全面加固，新增团队花费隐藏与个人设置邮箱验证",
+    changes: [
+      { title: "数据库备份全量 AES-256-GCM 加密与客户端密钥加固", description: "手动备份与服务器每日定时备份全面升级为随机盐 HKDF + AES-256-GCM 加密归档（.db.enc），数据与备份文件收紧为 0600/0700 仅属主权限并支持主密钥平滑轮换；Windows 版 Antigravity 同步脚本同步升级为系统 DPAPI 加密存密钥。" },
+      { title: "邮箱验证码登录强校验与个人设置原地验证", description: "登录页邮箱验证码免密登录现仅对已完成验证绑定的邮箱生效，并在「个人设置 → 邮件通知」新增验证状态与原地 6 位验证码验证入口；登录限流同步升级为按 IP 隔离，防止异常流量锁死正常成员。" },
+      { title: "团队花费隐私开关与全链路安全边界收紧", description: "在「个人设置 → 团队资料」新增「在团队榜中隐藏我的花费金额」开关（仍正常参与请求数与 Token 排行）；同步落实工作区 Fail-Closed 强隔离、公网中转站与站点 AI 强制 HTTPS、外发 AI 前本地密钥脱敏、代理抓取防 SSRF 以及停用/删号历史备份彻底清理。" },
+    ],
+  },
+  {
     id: 17,
     version: "0.1.16",
     publishedAt: "2026-12-07T19:05:00+08:00",

@@ -58,7 +58,8 @@ readline.createInterface({input: process.stdin}).on('line', (line) => {
   vi.stubEnv("AIW_CODEX_BIN", fixture);
   vi.stubEnv("OPENAI_API_KEY", "not-for-this-adapter");
   try {
-    await expect(readCodexUsage(3)).rejects.toThrow("完成 Codex 设备授权");
+    await expect(readCodexUsage(3)).rejects.toThrow("缺少工作区上下文");
+    await expect(inWorkspace(1, () => readCodexUsage(3))).rejects.toThrow("完成 Codex 设备授权");
     await expect(inWorkspace(2, () => readCodexUsage(3))).resolves.toEqual({
       tier: "pro", credits: null, limits: [{ id: "codex", name: null, primary: { usedPercent: 0, durationMinutes: 300, resetAt: new Date(primary.resetsAt * 1000).toISOString() }, secondary: null }],
     });

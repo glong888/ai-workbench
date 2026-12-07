@@ -149,15 +149,17 @@ export function readTeamCodexUsageByUser(start: string, end: string): Map<number
   const db = getIdentityDb();
   const rows = db.prepare(`
     SELECT
-      user_id,
-      SUM(requests) AS requests,
-      SUM(total_tokens) AS tokens,
-      GROUP_CONCAT(DISTINCT usage_date) AS dates
-    FROM codex_usage_daily
-    WHERE usage_date >= ?
-      AND usage_date <= ?
-    GROUP BY user_id
-    HAVING SUM(requests) > 0 OR SUM(total_tokens) > 0
+      c.user_id,
+      SUM(c.requests) AS requests,
+      SUM(c.total_tokens) AS tokens,
+      GROUP_CONCAT(DISTINCT c.usage_date) AS dates
+    FROM codex_usage_daily c
+    JOIN users u ON u.id = c.user_id
+    WHERE u.disabled_at IS NULL
+      AND c.usage_date >= ?
+      AND c.usage_date <= ?
+    GROUP BY c.user_id
+    HAVING SUM(c.requests) > 0 OR SUM(c.total_tokens) > 0
   `).all(start, end);
 
   for (const row of rows) {

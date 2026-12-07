@@ -11,6 +11,7 @@ import {
 import { withWorkspace } from "@/lib/auth";
 import { readAuthBody } from "@/lib/auth-body";
 import { callSiteAiJson, hashAiCacheKey, SiteAiError } from "@/lib/site-ai";
+import { scrubSensitiveForAi } from "@/lib/redact";
 import { assertSameOrigin, formatClientError, SameOriginError } from "@/lib/validation";
 import { workspaceId } from "@/lib/workspace";
 
@@ -36,16 +37,19 @@ export const POST = withWorkspace(async (request) => {
       return NextResponse.json({ baseline, aiPlan: null, aiError: null, aiMeta });
     }
 
-    const { systemPrompt, userPrompt } = buildAdvisorAiPrompts(input, baseline, teamEntries);
-    const cacheKey = input.customNote
+    const safeInput = input.customNote
+      ? { ...input, customNote: scrubSensitiveForAi(input.customNote).text }
+      : input;
+    const { systemPrompt, userPrompt } = buildAdvisorAiPrompts(safeInput, baseline, teamEntries);
+    const cacheKey = safeInput.customNote
       ? hashAiCacheKey({
           userId,
-          goals: [...input.goals].sort(),
-          subScenarios: [...input.subScenarios].sort(),
-          budget: input.budget,
-          environment: input.environment,
-          concerns: [...input.concerns].sort(),
-          customNote: input.customNote,
+          goals: [...safeInput.goals].sort(),
+          subScenarios: [...safeInput.subScenarios].sort(),
+          budget: safeInput.budget,
+          environment: safeInput.environment,
+          concerns: [...safeInput.concerns].sort(),
+          customNote: safeInput.customNote,
           v: 5,
         })
       : hashAiCacheKey({

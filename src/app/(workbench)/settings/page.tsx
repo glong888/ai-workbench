@@ -21,6 +21,8 @@ interface Profile {
   teamAlias: string;
   avatarData: string | null;
   notificationEmail: string;
+  emailVerifiedAt: string | null;
+  hideTeamSpend: boolean;
 }
 
 interface ProfileResponse {
@@ -83,12 +85,26 @@ function ProfileAvatar({ profile, refresh }: { profile: Profile; refresh: () => 
   </form>;
 }
 
-function NotificationEmailForm({ email, refresh }: { email: string; refresh: () => Promise<void> }) {
+function NotificationEmailForm({
+  email,
+  verifiedAt,
+  refresh,
+}: {
+  email: string;
+  verifiedAt: string | null;
+  refresh: () => Promise<void>;
+}) {
   const toast = useToast();
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [sendingCode, setSendingCode] = useState(false);
+  const [verifyingCode, setVerifyingCode] = useState(false);
+  const [verifyCode, setVerifyCode] = useState("");
+  const [verifyMessage, setVerifyMessage] = useState("");
   const [error, setError] = useState("");
   const value = draft ?? email;
+  const trimmed = value.trim();
+  const isVerified = Boolean(verifiedAt && trimmed && trimmed.toLowerCase() === email.trim().toLowerCase());
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -96,11 +112,13 @@ function NotificationEmailForm({ email, refresh }: { email: string; refresh: () 
     if (saving || notificationEmail === email) return;
     setSaving(true);
     setError("");
+    setVerifyMessage("");
     try {
       await apiRequest("/api/profile", { method: "PATCH", body: JSON.stringify({ notificationEmail }) });
       await refresh();
       setDraft(null);
-      toast.success(notificationEmail ? "收件邮箱已保存" : "收件邮箱已清除");
+      setVerifyCode("");
+      toast.success(notificationEmail ? "收件邮箱已保存（如需验证码登录请完成邮箱验证）" : "收件邮箱已清除");
     } catch (cause) {
       setError(parseError(cause).message);
     } finally {
@@ -108,12 +126,76 @@ function NotificationEmailForm({ email, refresh }: { email: string; refresh: () 
     }
   }
 
+  async function sendVerifyCode() {
+    if (sendingCode || !trimmed) return;
+    setSendingCode(true);
+    setError("");
+    setVerifyMessage("");
+    try {
+      const res = await apiRequest<{ message?: string }>("/api/me/email-verification/send", {
+        method: "POST",
+        body: JSON.stringify({ email: trimmed }),
+      });
+      setVerifyMessage(res.message || "6 位验证码已发送，请在 10 分钟内完成验证");
+      toast.success("验证邮件已发送");
+    } catch (cause) {
+      setError(parseError(cause).message);
+    } finally {
+      setSendingCode(false);
+    }
+  }
+
+  async function submitVerifyCode() {
+    if (verifyingCode || !trimmed || verifyCode.length !== 6) return;
+    setVerifyingCode(true);
+    setError("");
+    try {
+      await apiRequest("/api/me/email-verification/verify", {
+        method: "POST",
+        body: JSON.stringify({ email: trimmed, code: verifyCode }),
+      });
+      await refresh();
+      setDraft(null);
+      setVerifyCode("");
+      setVerifyMessage("邮箱已完成验证，现可用于邮箱验证码登录。");
+      toast.success("邮箱验证成功");
+    } catch (cause) {
+      setError(parseError(cause).message);
+    } finally {
+      setVerifyingCode(false);
+    }
+  }
+
   return <form className="form" onSubmit={save}>
     <div className="field">
-      <label htmlFor="notification-email">收件邮箱</label>
+      <label htmlFor="notification-email">收件邮箱 {isVerified ? "（已验证）" : trimmed ? "（未验证）" : ""}</label>
       <input id="notification-email" name="notificationEmail" type="email" autoComplete="email" autoCapitalize="none" spellCheck={false} maxLength={254} aria-describedby="notification-email-hint" disabled={saving} value={value} onChange={(event) => setDraft(event.target.value)} />
-      <span className="profile-hint" id="notification-email-hint">仅本人可见，用于接收每日冠军通知。清空并保存即可停止接收。</span>
+      <span className="profile-hint" id="notification-email-hint">仅本人可见，用于接收每日冠军通知。仅完成验证后的邮箱可用于登录页免密验证码登录。</span>
     </div>
+    {trimmed && !isVerified && (
+      <div className="field">
+        <label htmlFor="profile-email-verify-code">邮箱验证（开启免密验证码登录）</label>
+        <div className="form-actions">
+          <input
+            id="profile-email-verify-code"
+            type="text"
+            inputMode="numeric"
+            maxLength={6}
+            placeholder="输入 6 位验证码"
+            value={verifyCode}
+            onChange={(event) => setVerifyCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+            style={{ maxWidth: 160 }}
+          />
+          <button type="button" className="button" disabled={sendingCode} onClick={() => void sendVerifyCode()}>
+            {sendingCode ? "发送中…" : "发送验证码"}
+          </button>
+          <button type="button" className="button primary" disabled={verifyingCode || verifyCode.length !== 6} onClick={() => void submitVerifyCode()}>
+            {verifyingCode ? "验证中…" : "确认验证"}
+          </button>
+        </div>
+      </div>
+    )}
+    {verifyMessage && <div className="notice" role="status">{verifyMessage}</div>}
     {error && <div className="notice" role="alert">{error}</div>}
     <div className="form-actions"><button className="button primary" disabled={saving || value.trim() === email}><Save size={15} aria-hidden="true" />{saving ? "保存中" : "保存收件邮箱"}</button></div>
   </form>;
@@ -176,12 +258,27 @@ export default function SettingsPage() {
   const router = useRouter();
   const toast = useToast();
   const { data, refresh, error } = useApi<ProfileResponse>("/api/profile", {
-    profile: { userId: 0, username: "", teamAlias: "", avatarData: null, notificationEmail: "" },
+    profile: { userId: 0, username: "", teamAlias: "", avatarData: null, notificationEmail: "", emailVerifiedAt: null, hideTeamSpend: false },
     workspace: { accounts: 0, subscriptions: 0 },
   });
   const [alias, setAlias] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [savingPrivacy, setSavingPrivacy] = useState(false);
   const currentAlias = alias ?? data.profile.teamAlias;
+
+  const toggleHideSpend = async (next: boolean) => {
+    if (savingPrivacy) return;
+    setSavingPrivacy(true);
+    try {
+      await apiRequest("/api/profile", { method: "PATCH", body: JSON.stringify({ hideTeamSpend: next }) });
+      await refresh();
+      toast.success(next ? "已在团队榜中对其他成员隐藏你的花费金额" : "已恢复在团队榜中展示花费金额");
+    } catch (cause) {
+      toast.error(parseError(cause).message);
+    } finally {
+      setSavingPrivacy(false);
+    }
+  };
 
   const save = async () => {
     setSaving(true);
@@ -210,10 +307,21 @@ export default function SettingsPage() {
           <div className="field"><label htmlFor="profile-alias">团队代号</label><input id="profile-alias" aria-describedby="profile-alias-hint" maxLength={32} disabled={saving || !data.profile.username} value={currentAlias} onChange={(event) => setAlias(event.target.value)} placeholder="例如：北极星" autoComplete="nickname" /><span className="profile-hint" id="profile-alias-hint">最多 32 个字符，团队内唯一。留空时显示为「成员 NN」。</span></div>
           <div className="form-actions"><button className="button primary" disabled={saving || (alias === null)}><Save size={15} aria-hidden="true" />{saving ? "保存中" : "保存团队代号"}</button></div>
         </form>
+        {data.profile.userId > 0 && (
+          <label className="field" style={{ marginTop: 12, flexDirection: "row", alignItems: "center", gap: 8, cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={data.profile.hideTeamSpend}
+              disabled={savingPrivacy}
+              onChange={(event) => void toggleHideSpend(event.target.checked)}
+            />
+            <span>在团队榜中对其他成员隐藏我的花费金额（仍参与请求数与 Token 排行）</span>
+          </label>
+        )}
       </section>
       <section className="panel" aria-labelledby="notifications-heading">
         <div className="panel-header"><h2 id="notifications-heading">邮件通知</h2><Mail size={21} aria-hidden="true" /></div>
-        {data.profile.userId > 0 && <NotificationEmailForm email={data.profile.notificationEmail} refresh={refresh} />}
+        {data.profile.userId > 0 && <NotificationEmailForm email={data.profile.notificationEmail} verifiedAt={data.profile.emailVerifiedAt} refresh={refresh} />}
       </section>
       <section className="panel" aria-labelledby="workspace-heading">
         <div className="panel-header"><div><h2 id="workspace-heading">我的工作区</h2><p>只有你能管理此工作区的 AI 账户、订阅和预算。</p></div><ShieldCheck size={21} aria-hidden="true" /></div>

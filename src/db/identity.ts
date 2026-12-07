@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from "nod
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { dataRoot } from "@/lib/paths";
+import { dataRoot, hardenSqlitePermissions } from "@/lib/paths";
 import { isNewPasswordLengthValid, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/password-policy";
 import { codexMockEnabled, quotaReportSchema, type ConnectorMode, type ConnectorState, type QuotaReport } from "@/lib/codex-connector";
 import {
@@ -35,7 +35,8 @@ let identityDb: DatabaseSync | undefined;
 
 function identity() {
   if (identityDb) return identityDb;
-  const db = new DatabaseSync(join(dataRoot(), "identity.db"));
+  const dbPath = join(dataRoot(), "identity.db");
+  const db = new DatabaseSync(dbPath);
   db.exec(`PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -78,7 +79,9 @@ function identity() {
   ensureColumn("users", "avatar_data", "TEXT");
   ensureColumn("users", "current_quote", "TEXT");
   ensureColumn("users", "email_verified_at", "TEXT");
+  ensureColumn("users", "hide_team_spend", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn("news_items", "content_json", "TEXT NOT NULL DEFAULT ''");
+  hardenSqlitePermissions(dbPath);
   identityDb = db;
   return db;
 }
@@ -100,12 +103,15 @@ export function normalizeUsername(username: string) {
   return username.trim().toLowerCase();
 }
 
-export function workspaceIds(): number[] {
-  return identity().prepare("SELECT id FROM users ORDER BY id").all().map(({ id }) => Number(id));
+export function workspaceIds(options?: { includeDisabled?: boolean }): number[] {
+  const sql = options?.includeDisabled
+    ? "SELECT id FROM users ORDER BY id"
+    : "SELECT id FROM users WHERE disabled_at IS NULL ORDER BY id";
+  return identity().prepare(sql).all().map(({ id }) => Number(id));
 }
 
 export function findWorkspaceUser(userId: number): { id: number; teamAlias: string } | null {
-  const row = identity().prepare("SELECT id, team_alias FROM users WHERE id = ?").get(userId);
+  const row = identity().prepare("SELECT id, team_alias FROM users WHERE id = ? AND disabled_at IS NULL").get(userId);
   return row ? { id: Number(row.id), teamAlias: String(row.team_alias) } : null;
 }
 
@@ -134,7 +140,10 @@ export function updateTeamAlias(userId: number, alias: string): string {
   return updateMemberProfile(userId, { teamAlias: alias }).teamAlias;
 }
 
-export function updateMemberProfile(userId: number, { teamAlias, notificationEmail }: { teamAlias?: string; notificationEmail?: string }) {
+export function updateMemberProfile(
+  userId: number,
+  { teamAlias, notificationEmail, hideTeamSpend }: { teamAlias?: string; notificationEmail?: string; hideTeamSpend?: boolean },
+) {
   const clean = teamAlias?.trim();
   if (clean !== undefined && (clean.length > 32 || /[\p{Cc}\p{Bidi_Control}]/u.test(clean))) {
     throw new Error("团队代号不能超过 32 个字符，也不能包含控制字符");
@@ -157,18 +166,26 @@ export function updateMemberProfile(userId: number, { teamAlias, notificationEma
         WHEN ? AND lower(trim(COALESCE(notification_email, ''))) != ? THEN NULL
         ELSE email_verified_at
       END,
-      notification_email = CASE WHEN ? THEN ? ELSE notification_email END
-      WHERE id = ? RETURNING team_alias, notification_email`).get(
+      notification_email = CASE WHEN ? THEN ? ELSE notification_email END,
+      hide_team_spend = CASE WHEN ? THEN ? ELSE hide_team_spend END
+      WHERE id = ? RETURNING team_alias, notification_email, email_verified_at, hide_team_spend`).get(
       clean ?? null,
       Number(normalizedEmail !== undefined),
       normalizedEmail ?? "",
       Number(trimmedEmail !== undefined),
       trimmedEmail || null,
+      Number(hideTeamSpend !== undefined),
+      hideTeamSpend ? 1 : 0,
       userId,
     ) as
-      { team_alias: string; notification_email: string | null } | undefined;
+      { team_alias: string; notification_email: string | null; email_verified_at: string | null; hide_team_spend: number | null } | undefined;
     if (!updated) throw new Error("找不到用户");
-    return { teamAlias: updated.team_alias, notificationEmail: updated.notification_email ?? "" };
+    return {
+      teamAlias: updated.team_alias,
+      notificationEmail: updated.notification_email ?? "",
+      emailVerifiedAt: updated.email_verified_at ?? null,
+      hideTeamSpend: Boolean(updated.hide_team_spend),
+    };
   } catch (error) {
     if (error instanceof Error && error.message.includes("UNIQUE constraint failed: users.team_alias")) {
       throw new Error("这个团队代号已经被使用");
@@ -177,9 +194,13 @@ export function updateMemberProfile(userId: number, { teamAlias, notificationEma
   }
 }
 
-export function listWorkspaceUsers(): { id: number; teamAlias: string }[] {
-  return identity().prepare("SELECT id, team_alias FROM users ORDER BY id").all()
-    .map(({ id, team_alias }) => ({ id: Number(id), teamAlias: String(team_alias) }));
+export function listWorkspaceUsers(): { id: number; teamAlias: string; hideTeamSpend: boolean }[] {
+  return identity().prepare("SELECT id, team_alias, hide_team_spend FROM users WHERE disabled_at IS NULL ORDER BY id").all()
+    .map(({ id, team_alias, hide_team_spend }) => ({
+      id: Number(id),
+      teamAlias: String(team_alias),
+      hideTeamSpend: Boolean(hide_team_spend),
+    }));
 }
 
 export function findWorkspaceId(username: string): number | null {
@@ -249,7 +270,12 @@ export function revokeCodexConnector(userId: number, mode: ConnectorMode) {
 }
 
 export function hasActiveCodexToken(token: string, now: number): boolean {
-  return Boolean(identity().prepare("SELECT 1 FROM codex_connectors WHERE token_hash = ? AND expires_at > ?").get(hashToken(token), now));
+  return Boolean(
+    identity()
+      .prepare(`SELECT 1 FROM codex_connectors c JOIN users u ON u.id = c.user_id
+        WHERE c.token_hash = ? AND c.expires_at > ? AND u.disabled_at IS NULL`)
+      .get(hashToken(token), now),
+  );
 }
 
 export function takeSnapshotInvalidAttempt(bucket = "codex-snapshot-invalid"): boolean {
@@ -278,7 +304,8 @@ export function recordCodexReport(token: string, report: QuotaReport, now: numbe
   const serializedSnapshot = JSON.stringify(snapshotOnly);
   db.exec("BEGIN IMMEDIATE");
   try {
-    const active = db.prepare("SELECT user_id FROM codex_connectors WHERE token_hash = ? AND expires_at > ? AND mode = ?")
+    const active = db.prepare(`SELECT c.user_id FROM codex_connectors c JOIN users u ON u.id = c.user_id
+      WHERE c.token_hash = ? AND c.expires_at > ? AND c.mode = ? AND u.disabled_at IS NULL`)
       .get(hash, now, report.mode);
     if (!active) {
       db.exec("ROLLBACK");
@@ -339,7 +366,12 @@ export function revokeWorkbuddyConnector(userId: number, mode: WorkbuddyConnecto
 }
 
 export function hasActiveWorkbuddyToken(token: string, now: number): boolean {
-  return Boolean(identity().prepare("SELECT 1 FROM workbuddy_connectors WHERE token_hash = ? AND expires_at > ?").get(hashToken(token), now));
+  return Boolean(
+    identity()
+      .prepare(`SELECT 1 FROM workbuddy_connectors c JOIN users u ON u.id = c.user_id
+        WHERE c.token_hash = ? AND c.expires_at > ? AND u.disabled_at IS NULL`)
+      .get(hashToken(token), now),
+  );
 }
 
 export function recordWorkbuddyReport(token: string, report: WorkbuddyReport, now: number) {
@@ -349,7 +381,8 @@ export function recordWorkbuddyReport(token: string, report: WorkbuddyReport, no
   const serializedSnapshot = JSON.stringify(report.mode === "mock" ? report : snapshotOnly);
   db.exec("BEGIN IMMEDIATE");
   try {
-    const active = db.prepare("SELECT user_id FROM workbuddy_connectors WHERE token_hash = ? AND expires_at > ? AND mode = ?")
+    const active = db.prepare(`SELECT c.user_id FROM workbuddy_connectors c JOIN users u ON u.id = c.user_id
+      WHERE c.token_hash = ? AND c.expires_at > ? AND c.mode = ? AND u.disabled_at IS NULL`)
       .get(hash, now, report.mode);
     if (!active) {
       db.exec("ROLLBACK");
@@ -389,28 +422,33 @@ export function revokeSession(token: string | undefined) {
 function takeAuthAttempt(
   db: DatabaseSync,
   bucket: string,
-  options?: { maxAttempts?: number; windowMs?: number; nowMs?: number },
+  options?: { maxAttempts?: number; windowMs?: number; nowMs?: number; clientIp?: string },
 ): { allowed: boolean; retryAfterSeconds: number } {
   const now = options?.nowMs ?? Date.now();
   const maxAttempts = options?.maxAttempts ?? 8;
   const windowMs = options?.windowMs ?? 15 * 60_000;
+  const ipBucket = options?.clientIp ? `ip:${options.clientIp.slice(0, 64)}` : null;
+  const globalMax = ipBucket ? 300 : 60;
   const take = db.prepare(`INSERT INTO login_limits(bucket, count, expires_at) VALUES (?, 1, ?)
     ON CONFLICT(bucket) DO UPDATE SET count = login_limits.count + 1
     WHERE login_limits.count < ? RETURNING count`);
   db.exec("BEGIN IMMEDIATE");
   try {
     db.prepare("DELETE FROM login_limits WHERE expires_at <= ?").run(now);
-    // Check per-account bucket first and roll back if either limit fails so retrying a locked account cannot drain the global bucket.
+    // Check per-account bucket first, then per-IP bucket, then global circuit breaker.
+    // Rolling back on any limit prevents a locked account or throttled IP from draining the global bucket.
     const bucketOk = Boolean(take.get(bucket, now + windowMs, maxAttempts));
-    const globalOk = bucketOk && Boolean(take.get("global", now + 60_000, 60));
-    if (bucketOk && globalOk) {
+    const ipOk = bucketOk && (!ipBucket || Boolean(take.get(ipBucket, now + 60_000, 20)));
+    const globalOk = ipOk && Boolean(take.get("global", now + 60_000, globalMax));
+    if (bucketOk && ipOk && globalOk) {
       db.exec("COMMIT");
       return { allowed: true, retryAfterSeconds: 0 };
     }
-    const blockedBucket = bucketOk ? "global" : bucket;
+    const blockedBucket = !bucketOk ? bucket : !ipOk && ipBucket ? ipBucket : "global";
     const row = db.prepare("SELECT expires_at FROM login_limits WHERE bucket = ?").get(blockedBucket) as { expires_at?: number } | undefined;
     db.exec("ROLLBACK");
-    const expiresAt = typeof row?.expires_at === "number" ? row.expires_at : now + (bucketOk ? 60_000 : windowMs);
+    const defaultWait = !bucketOk ? windowMs : 60_000;
+    const expiresAt = typeof row?.expires_at === "number" ? row.expires_at : now + defaultWait;
     const retryAfterSeconds = Math.max(1, Math.ceil((expiresAt - now) / 1000));
     return { allowed: false, retryAfterSeconds };
   } catch (error) {
@@ -419,7 +457,10 @@ function takeAuthAttempt(
   }
 }
 
-export async function changeCredentials(token: string | undefined, input: { username: string; currentPassword: string; newPassword?: string }) {
+export async function changeCredentials(
+  token: string | undefined,
+  input: { username: string; currentPassword: string; newPassword?: string; clientIp?: string },
+) {
   const username = normalizeUsername(input.username);
   const { currentPassword, newPassword } = input;
   if (!usernamePattern.test(username)) return "username";
@@ -431,7 +472,7 @@ export async function changeCredentials(token: string | undefined, input: { user
   const db = identity();
   const user = db.prepare("SELECT salt, password_hash FROM users WHERE id = ? AND username = ?").get(session.id, session.username);
   if (!user) return "session";
-  if (!takeAuthAttempt(db, `user:${session.username}`).allowed) return "limited";
+  if (!takeAuthAttempt(db, `user:${session.username}`, { clientIp: input.clientIp }).allowed) return "limited";
   const actual = await passwordDigest(currentPassword, Buffer.from(String(user.salt), "hex"));
   if (!timingSafeEqual(actual, Buffer.from(String(user.password_hash), "hex"))) return "invalid";
 
@@ -465,7 +506,7 @@ export async function changeCredentials(token: string | undefined, input: { user
   }
 }
 
-export async function login(username: string, password: string) {
+export async function login(username: string, password: string, options?: { clientIp?: string }) {
   username = normalizeUsername(username);
   if (!usernamePattern.test(username) || !password.length || password.length > MAX_PASSWORD_LENGTH) return { status: "invalid" } as const;
   const db = identity();
@@ -473,7 +514,7 @@ export async function login(username: string, password: string) {
   const user = db.prepare("SELECT id, salt, password_hash, disabled_at FROM users WHERE username = ?").get(username);
   // Always key by normalized username so existing and non-existing accounts share identical limit behavior.
   const bucket = `user:${username}`;
-  const limit = takeAuthAttempt(db, bucket);
+  const limit = takeAuthAttempt(db, bucket, { clientIp: options?.clientIp });
   if (!limit.allowed) {
     return {
       status: "limited",
@@ -717,7 +758,7 @@ export function inspectInviteToken(
 
 export async function redeemInviteToken(
   token: string,
-  input: { username: string; password: string; teamAlias?: string },
+  input: { username: string; password: string; teamAlias?: string; clientIp?: string },
   nowMs = Date.now(),
 ): Promise<
   | { status: "ok"; userId: number; username: string; sessionToken: string }
@@ -747,7 +788,7 @@ export async function redeemInviteToken(
   const isValidFormat = validInviteToken(token);
   const tokenHash = isValidFormat ? hashToken(token) : "";
   const inviteBucket = isValidFormat ? `invite:${tokenHash.slice(0, 16)}` : "invite:invalid";
-  const limit = takeAuthAttempt(db, inviteBucket, { maxAttempts: 15, windowMs: 5 * 60_000, nowMs });
+  const limit = takeAuthAttempt(db, inviteBucket, { maxAttempts: 15, windowMs: 5 * 60_000, nowMs, clientIp: input.clientIp });
   if (!limit.allowed) {
     return {
       status: "limited",
@@ -927,11 +968,12 @@ export interface LoginAccountSummary {
   avatarData: string | null;
   notificationEmail: string;
   emailVerifiedAt: string | null;
+  hideTeamSpend: boolean;
 }
 
 export function getLoginAccountSummary(userId: number): LoginAccountSummary | null {
   const row = identity().prepare(
-    "SELECT id, username, team_alias, avatar_data, notification_email, email_verified_at FROM users WHERE id = ?",
+    "SELECT id, username, team_alias, avatar_data, notification_email, email_verified_at, hide_team_spend FROM users WHERE id = ?",
   ).get(userId) as {
     id: number;
     username: string;
@@ -939,6 +981,7 @@ export function getLoginAccountSummary(userId: number): LoginAccountSummary | nu
     avatar_data: string | null;
     notification_email: string | null;
     email_verified_at: string | null;
+    hide_team_spend: number | null;
   } | undefined;
   if (!row) return null;
   return {
@@ -948,6 +991,7 @@ export function getLoginAccountSummary(userId: number): LoginAccountSummary | nu
     avatarData: row.avatar_data ?? null,
     notificationEmail: row.notification_email ?? "",
     emailVerifiedAt: row.email_verified_at ?? null,
+    hideTeamSpend: Boolean(row.hide_team_spend),
   };
 }
 
@@ -967,6 +1011,7 @@ export function issueEmailVerificationCode(input: {
   purpose: "login" | "verify";
   userId?: number;
   nowMs?: number;
+  clientIp?: string;
 }):
   | { status: "ok"; code: string; expiresMinutes: number; cooldownSeconds: number; shouldDeliver: boolean }
   | { status: "limited"; retryAfterSeconds: number; message: string }
@@ -993,6 +1038,7 @@ export function issueEmailVerificationCode(input: {
     maxAttempts: 6,
     windowMs: 15 * 60_000,
     nowMs: now,
+    clientIp: input.clientIp,
   });
   if (!limit.allowed) {
     return {
@@ -1014,19 +1060,14 @@ export function issueEmailVerificationCode(input: {
       return { status: "conflict", message: "该邮箱已被其他成员验证绑定，请换用其他邮箱" };
     }
   } else {
-    const verifiedMatched = db.prepare(
+    const matched = db.prepare(
       "SELECT id FROM users WHERE lower(trim(notification_email)) = ? AND email_verified_at IS NOT NULL AND disabled_at IS NULL",
     ).all(email) as Array<{ id: number }>;
-    const matched = verifiedMatched.length === 1
-      ? verifiedMatched
-      : (db.prepare(
-        "SELECT id FROM users WHERE lower(trim(notification_email)) = ? AND disabled_at IS NULL",
-      ).all(email) as Array<{ id: number }>);
     if (matched.length === 1) {
       targetUserId = Number(matched[0].id);
       shouldDeliver = true;
     } else {
-      // 未绑定或存在多账号碰撞时不真实发信，但对外返回一致提示以防止邮箱枚举
+      // 未绑定、未验证或存在异常碰撞时不真实发信，对外返回一致提示以防邮箱枚举与未验证邮箱接管
       targetUserId = null;
       shouldDeliver = false;
     }
@@ -1103,6 +1144,7 @@ export function verifyEmailLoginCode(
   rawEmail: string,
   code: string,
   nowMs?: number,
+  clientIp?: string,
 ):
   | { status: "ok"; token: string; userId: number }
   | { status: "limited"; retryAfterSeconds: number; message: string }
@@ -1111,7 +1153,7 @@ export function verifyEmailLoginCode(
   const now = nowMs ?? Date.now();
   const db = identity();
   const bucket = `email-login:${email}`;
-  const limit = takeAuthAttempt(db, bucket, { maxAttempts: 8, windowMs: 15 * 60_000, nowMs: now });
+  const limit = takeAuthAttempt(db, bucket, { maxAttempts: 8, windowMs: 15 * 60_000, nowMs: now, clientIp });
   if (!limit.allowed) {
     return {
       status: "limited",
@@ -1126,7 +1168,7 @@ export function verifyEmailLoginCode(
   }
 
   const user = db.prepare(
-    "SELECT id FROM users WHERE id = ? AND lower(trim(notification_email)) = ? AND disabled_at IS NULL",
+    "SELECT id FROM users WHERE id = ? AND lower(trim(notification_email)) = ? AND email_verified_at IS NOT NULL AND disabled_at IS NULL",
   ).get(matched.userId, email) as { id?: number } | undefined;
   if (!user?.id) {
     return { status: "invalid" };

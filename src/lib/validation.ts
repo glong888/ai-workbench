@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { adapterNames, type AdapterName } from "@/lib/types";
 import { MAX_MINOR } from "@/lib/finance";
+import { optionalWorkspaceId } from "@/lib/workspace";
 
 export class SameOriginError extends Error {
   constructor(message: string) {
@@ -85,7 +86,11 @@ export function safeUrl(value: string | null | undefined): string | null {
   if (!value) return null;
   let url: URL;
   try { url = new URL(value); } catch { throw new Error("站点地址无效"); }
-  if (!["http:", "https:"].includes(url.protocol)) throw new Error("站点地址只能使用 http 或 https");
+  if (!["http:", "https:"].includes(url.protocol)) throw new Error("站点地址只能使用 https");
+  const allowPrivateHttp = optionalWorkspaceId() === 1 && process.env.AIW_ALLOW_PRIVATE_HOSTS === "true";
+  if (url.protocol !== "https:" && !allowPrivateHttp) {
+    throw new Error("为保护访问凭据，公网站点地址必须使用 HTTPS");
+  }
   if (url.username || url.password || url.search || url.hash) throw new Error("站点地址不能包含账号、密码、查询参数或片段");
   return url.toString().replace(/\/$/, "");
 }

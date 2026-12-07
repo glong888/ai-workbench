@@ -3,6 +3,7 @@ import { z } from "zod";
 import { inspectInviteToken, redeemInviteToken, sessionSeconds } from "@/db/identity";
 import { checkAuthOrigin, sessionCookie } from "@/lib/auth";
 import { readAuthBody } from "@/lib/auth-body";
+import { resolveClientIp } from "@/lib/client-ip";
 import { MAX_PASSWORD_LENGTH } from "@/lib/password-policy";
 
 const redeemSchema = z.strictObject({
@@ -43,6 +44,7 @@ export async function POST(request: Request) {
     username: parsed.data.username,
     password: parsed.data.password,
     teamAlias: parsed.data.teamAlias || undefined,
+    clientIp: resolveClientIp(request),
   });
 
   if (result.status !== "ok") {

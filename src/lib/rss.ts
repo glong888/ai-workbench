@@ -39,6 +39,21 @@ export interface ParsedFeedItem {
 const MAX_FEED_BYTES = 2 * 1024 * 1024;
 const isPublicAddress = (value: string) => ipaddr.process(value).range() === "unicast";
 
+export function resolveSafeFeedProxyUrl(): string {
+  const raw = process.env.AIW_FEED_PROXY_URL?.trim() || "";
+  if (!raw) return "";
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error("AIW_FEED_PROXY_URL 代理地址无效");
+  }
+  if (!["http:", "https:"].includes(parsed.protocol)) {
+    throw new Error("AIW_FEED_PROXY_URL 仅支持 HTTP 或 HTTPS 代理");
+  }
+  return parsed.href;
+}
+
 export async function assertSafeFeedUrl(urlValue: string) {
   const url = new URL(urlValue);
   if (!["http:", "https:"].includes(url.protocol)) {
@@ -47,15 +62,28 @@ export async function assertSafeFeedUrl(urlValue: string) {
   if (url.username || url.password) {
     throw new Error("订阅源地址不能包含账号或密码");
   }
-  const hostname = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "");
-  if (hostname === "localhost" || hostname.endsWith(".localhost") || hostname.endsWith(".local")) {
+  const hostname = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+  if (
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    hostname.endsWith(".local") ||
+    hostname.endsWith(".internal") ||
+    hostname === "metadata.google.internal" ||
+    hostname === "metadata.goog"
+  ) {
     throw new Error("禁止抓取本机或局域网地址");
+  }
+  const literal = isIP(hostname);
+  if (literal) {
+    if (!isPublicAddress(hostname)) {
+      throw new Error("订阅源解析到非公网地址，已拒绝连接");
+    }
+    return process.env.AIW_FEED_PROXY_URL?.trim() ? null : [{ address: hostname, family: literal }];
   }
   if (process.env.AIW_FEED_PROXY_URL?.trim()) {
     return null;
   }
-  const literal = isIP(hostname);
-  const addresses = literal ? [{ address: hostname, family: literal }] : await lookup(hostname, { all: true, order: "verbatim" });
+  const addresses = await lookup(hostname, { all: true, order: "verbatim" });
   if (addresses.length === 0 || addresses.some(({ address }) => !isPublicAddress(address))) {
     throw new Error("订阅源解析到非公网地址，已拒绝连接");
   }
@@ -63,7 +91,7 @@ export async function assertSafeFeedUrl(urlValue: string) {
 }
 
 export async function fetchFeedXml(initialUrl: string, maxRedirects = 3): Promise<string> {
-  const proxyUrl = process.env.AIW_FEED_PROXY_URL?.trim() || "";
+  const proxyUrl = resolveSafeFeedProxyUrl();
   let currentUrl = initialUrl;
 
   for (let hop = 0; hop <= maxRedirects; hop += 1) {

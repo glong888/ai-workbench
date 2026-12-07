@@ -52,6 +52,7 @@ export interface TeamMember extends TeamUsageSummary {
   userId: number;
   avatarData?: string;
   currentQuote?: string;
+  spendHidden?: boolean;
 }
 
 export interface TeamReport {

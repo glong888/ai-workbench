@@ -11,6 +11,7 @@ import {
 } from "@/db/survey";
 import { checkAuthOrigin } from "@/lib/auth";
 import { readAuthBody } from "@/lib/auth-body";
+import { resolveClientIp } from "@/lib/client-ip";
 import {
   SURVEY_MAINTAIN_OPTIONS,
   SURVEY_MODEL_KEYS,
@@ -34,9 +35,7 @@ const submitSurveySchema = z.strictObject({
 });
 
 function resolveRateBucket(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  const realIp = request.headers.get("x-real-ip")?.trim();
-  return forwarded || realIp || "local";
+  return resolveClientIp(request) ?? "direct";
 }
 
 export async function POST(request: Request) {

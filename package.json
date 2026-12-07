@@ -16,6 +16,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "keygen": "tsx scripts/keygen.ts",
+    "key:rotate": "node --env-file-if-exists=.env.local --import=tsx scripts/rotate-key.ts",
     "setup": "tsx scripts/setup.ts",
     "db:migrate": "tsx scripts/migrate.ts"
   },

@@ -81,12 +81,14 @@ function readRelayRecords(start: string, end: string) {
 
 function readCodexRecords(start: string, end: string) {
   const rows = getIdentityDb().prepare(`
-    SELECT user_id, model, usage_date,
-      SUM(requests) AS requests,
-      SUM(total_tokens) AS tokens
-    FROM codex_usage_daily
-    WHERE usage_date BETWEEN ? AND ?
-    GROUP BY user_id, model, usage_date
+    SELECT c.user_id, c.model, c.usage_date,
+      SUM(c.requests) AS requests,
+      SUM(c.total_tokens) AS tokens
+    FROM codex_usage_daily c
+    JOIN users u ON u.id = c.user_id
+    WHERE u.disabled_at IS NULL
+      AND c.usage_date BETWEEN ? AND ?
+    GROUP BY c.user_id, c.model, c.usage_date
   `).all(start, end) as unknown as CodexRow[];
   return rows.map((row): SiteModelUsageRecord => ({
     model: String(row.model),
@@ -100,12 +102,14 @@ function readCodexRecords(start: string, end: string) {
 
 function readWorkbuddyRecords(start: string, end: string) {
   const rows = getIdentityDb().prepare(`
-    SELECT user_id, model, usage_date,
-      SUM(requests) AS requests,
-      SUM(total_tokens) AS tokens
-    FROM workbuddy_usage_daily
-    WHERE usage_date BETWEEN ? AND ?
-    GROUP BY user_id, model, usage_date
+    SELECT w.user_id, w.model, w.usage_date,
+      SUM(w.requests) AS requests,
+      SUM(w.total_tokens) AS tokens
+    FROM workbuddy_usage_daily w
+    JOIN users u ON u.id = w.user_id
+    WHERE u.disabled_at IS NULL
+      AND w.usage_date BETWEEN ? AND ?
+    GROUP BY w.user_id, w.model, w.usage_date
   `).all(start, end) as unknown as CodexRow[];
   return rows.map((row): SiteModelUsageRecord => ({
     model: String(row.model),
@@ -134,7 +138,9 @@ function readGeminiRecords(start: string, end: string) {
         MAX(b.cost_usd) AS cost_usd
       FROM shared_quota_buckets b
       JOIN shared_quota_pools p ON p.id = b.pool_id
+      JOIN users u ON u.id = b.user_id
       WHERE p.archived_at IS NULL
+        AND u.disabled_at IS NULL
         AND b.model_pool = 'gemini'
         AND b.bucket_start_ms >= ?
         AND b.bucket_start_ms < ?

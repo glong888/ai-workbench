@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/db/client";
 import { checkIdentityHealth } from "@/db/identity";
+import { inWorkspace } from "@/lib/workspace";
 
 export function GET() {
   try {
-    getDb().prepare("SELECT 1").get();
+    inWorkspace(1, () => getDb().prepare("SELECT 1").get());
     checkIdentityHealth();
     return NextResponse.json({ status: "ok", service: "ai-workbench" });
   } catch {

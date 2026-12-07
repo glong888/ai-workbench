@@ -17,7 +17,11 @@ import { todayInTimezone } from "@/lib/time";
 import { ANALYTICS_TIMEZONE, shiftUsageDate } from "@/lib/usage-analytics";
 
 const sandbox = vi.hoisted(() => ({ dir: "" }));
-vi.mock("@/lib/paths", () => ({ dataDirectory: () => sandbox.dir, dataRoot: () => sandbox.dir }));
+vi.mock("@/lib/paths", () => ({
+  dataDirectory: () => sandbox.dir,
+  dataRoot: () => sandbox.dir,
+  hardenSqlitePermissions: () => {},
+}));
 vi.mock("@/lib/adapters/http", { spy: true });
 const fetchMock = vi.mocked(fetchJson);
 

@@ -141,32 +141,35 @@ export function submitSurveyResponse(
   }
 
   const nowIso = new Date(nowMs).toISOString();
-  const nowSec = Math.floor(nowMs / 1000);
   const bucketKey = `survey:${(input.rateBucket ?? "default").slice(0, 64)}`;
   const db = getIdentityDb();
 
   db.exec("BEGIN IMMEDIATE");
   try {
-    db.prepare("DELETE FROM login_limits WHERE bucket LIKE 'survey:%' AND expires_at <= ?").run(nowSec);
+    db.prepare("DELETE FROM login_limits WHERE bucket LIKE 'survey:%' AND expires_at <= ?").run(nowMs);
     const limitRow = db
       .prepare("SELECT count, expires_at FROM login_limits WHERE bucket = ?")
       .get(bucketKey) as { count?: number; expires_at?: number } | undefined;
-    if (limitRow && Number(limitRow.expires_at ?? 0) > nowSec && Number(limitRow.count ?? 0) >= MAX_SURVEY_PER_HOUR_PER_BUCKET) {
+    if (limitRow && Number(limitRow.expires_at ?? 0) > nowMs && Number(limitRow.count ?? 0) >= MAX_SURVEY_PER_HOUR_PER_BUCKET) {
       db.exec("ROLLBACK");
       throw new SurveyRateLimitError("提交过于频繁，请稍后再试");
     }
-    if (limitRow && Number(limitRow.expires_at ?? 0) > nowSec) {
+    if (limitRow && Number(limitRow.expires_at ?? 0) > nowMs) {
       db.prepare("UPDATE login_limits SET count = count + 1 WHERE bucket = ?").run(bucketKey);
     } else {
       db.prepare("INSERT OR REPLACE INTO login_limits (bucket, count, expires_at) VALUES (?, 1, ?)").run(
         bucketKey,
-        nowSec + 3600,
+        nowMs + 3_600_000,
       );
     }
 
     const existing = db
-      .prepare("SELECT id FROM ai_survey_responses WHERE student_id = ?")
-      .get(studentId) as { id?: number } | undefined;
+      .prepare("SELECT id, name FROM ai_survey_responses WHERE student_id = ?")
+      .get(studentId) as { id?: number; name?: string } | undefined;
+    if (existing?.id && sanitizeSingleLine(String(existing.name ?? "")).toLowerCase() !== name.toLowerCase()) {
+      db.exec("ROLLBACK");
+      throw new Error("该学号已有提交记录，更新信息需填写与首次提交一致的姓名");
+    }
     const updated = Boolean(existing?.id);
     const modelsJson = JSON.stringify(models);
 

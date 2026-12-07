@@ -3,6 +3,7 @@ import { z } from "zod";
 import { isCurrentSession, withWorkspace } from "@/lib/auth";
 import { readAuthBody } from "@/lib/auth-body";
 import { callSiteAiJson, hashAiCacheKey, SiteAiError } from "@/lib/site-ai";
+import { scrubSensitiveForAi } from "@/lib/redact";
 import { assertSameOrigin, formatClientError, SameOriginError } from "@/lib/validation";
 import { workspaceId } from "@/lib/workspace";
 
@@ -61,13 +62,15 @@ export const POST = withWorkspace(async (request) => {
       "规则：原文未提及的字段留空字符串，绝不编造价格、链接或版本号；若原文中疑似包含个人邮箱、密钥、token，务必用占位符替换或移除；tags 用中文逗号分隔（最多 4 个）。",
     ].join("\n");
 
+    const sanitizedInput = scrubSensitiveForAi(parsed.rawText);
+
     const result = await callSiteAiJson({
       userId,
       feature: "extract",
       systemPrompt,
-      userPrompt: parsed.rawText,
+      userPrompt: sanitizedInput.text,
       schema: extractedSchema,
-      cacheKey: hashAiCacheKey({ targetKind: parsed.targetKind, rawText: parsed.rawText, v: 1 }),
+      cacheKey: hashAiCacheKey({ userId, targetKind: parsed.targetKind, rawText: sanitizedInput.text, v: 2 }),
       cacheTtlMs: 6 * 60 * 60_000,
       maxTokens: 1400,
       temperature: 0.2,

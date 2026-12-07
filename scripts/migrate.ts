@@ -7,7 +7,7 @@ import { inWorkspace } from "@/lib/workspace";
 
 try {
   // Ensure identity.db and its migrations are up to date first.
-  const ids = new Set<number>([1, ...workspaceIds()]);
+  const ids = new Set<number>([1, ...workspaceIds({ includeDisabled: true })]);
   const workspacesDir = join(dataRoot(), "workspaces");
   if (existsSync(workspacesDir)) {
     for (const entry of readdirSync(workspacesDir, { withFileTypes: true })) {

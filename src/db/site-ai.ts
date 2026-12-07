@@ -58,7 +58,10 @@ export function normalizeSiteAiBaseUrl(raw: string): string {
     throw new Error("AI 接口地址无效，请填写完整的 http(s):// 地址");
   }
   if (!["http:", "https:"].includes(url.protocol)) {
-    throw new Error("AI 接口地址只能使用 http 或 https");
+    throw new Error("AI 接口地址只能使用 HTTPS");
+  }
+  if (url.protocol !== "https:" && process.env.AIW_ALLOW_PRIVATE_HOSTS !== "true") {
+    throw new Error("为保护 API Key，公网 AI 接口地址必须使用 HTTPS（连接内网 HTTP 需开启 AIW_ALLOW_PRIVATE_HOSTS=true）");
   }
   if (url.username || url.password || url.search || url.hash) {
     throw new Error("AI 接口地址不能包含账号、密码、查询参数或片段");

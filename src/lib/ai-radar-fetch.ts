@@ -1,5 +1,5 @@
 import { Agent, ProxyAgent, fetch as dispatchFetch, type RequestInit as DispatchOptions } from "undici";
-import { assertSafeFeedUrl } from "@/lib/rss";
+import { assertSafeFeedUrl, resolveSafeFeedProxyUrl } from "@/lib/rss";
 
 export const MAX_RADAR_BYTES = 4 * 1024 * 1024;
 
@@ -21,7 +21,7 @@ export async function fetchPublicUrl(
   initialUrl: string,
   options?: { accept?: string; timeoutMs?: number; maxRedirects?: number; maxBytes?: number },
 ): Promise<PublicFetchResult> {
-  const proxyUrl = process.env.AIW_FEED_PROXY_URL?.trim() || "";
+  const proxyUrl = resolveSafeFeedProxyUrl();
   const maxRedirects = options?.maxRedirects ?? 3;
   const maxBytes = options?.maxBytes ?? MAX_RADAR_BYTES;
   const timeoutMs = options?.timeoutMs ?? 15_000;

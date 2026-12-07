@@ -3,6 +3,7 @@ import { z } from "zod";
 import { issueEmailVerificationCode, normalizeEmail } from "@/db/identity";
 import { checkAuthOrigin } from "@/lib/auth";
 import { readAuthBody } from "@/lib/auth-body";
+import { resolveClientIp } from "@/lib/client-ip";
 import { isEmailDeliveryConfigured, sendVerificationCodeEmail } from "@/lib/email";
 
 const bodySchema = z.object({
@@ -32,7 +33,11 @@ export async function POST(request: Request) {
     );
   }
 
-  const issued = issueEmailVerificationCode({ email: parsedEmail, purpose: "login" });
+  const issued = issueEmailVerificationCode({
+    email: parsedEmail,
+    purpose: "login",
+    clientIp: resolveClientIp(request),
+  });
   if (issued.status === "limited") {
     return NextResponse.json(
       { error: issued.message, retryAfterSeconds: issued.retryAfterSeconds },
@@ -61,7 +66,7 @@ export async function POST(request: Request) {
     {
       ok: true,
       cooldownSeconds: issued.cooldownSeconds,
-      message: "如果该邮箱已绑定账号，6 位验证码已发送，10 分钟内有效",
+      message: "如果该邮箱已完成验证绑定，6 位验证码已发送，10 分钟内有效",
     },
     { headers },
   );

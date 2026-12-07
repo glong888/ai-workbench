@@ -133,7 +133,7 @@ function CostRanking({ users, currency, periodDays }: { users: TeamMember[]; cur
             </span>
           )}
         </div>
-        <span className={styles.rankingValue}>{formatCurrencyAmount(cost?.knownTotal, displayCurrency)}
+        <span className={styles.rankingValue}>{member.spendHidden ? "已隐藏" : formatCurrencyAmount(cost?.knownTotal, displayCurrency)}
           {cost?.knownTotal != null && cost.isPartial && <small>部分金额</small>}
         </span>
       </>;

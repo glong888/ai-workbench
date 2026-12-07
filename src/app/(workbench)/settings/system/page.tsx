@@ -78,7 +78,7 @@ export default function SystemSettingsPage() {
         </div>
       </section>
       <section className="panel"><div className="panel-header"><h2>工作区备份</h2><Archive size={20} aria-hidden="true" /></div>
-        <div className="form"><p className="profile-hint">手动备份保存在服务器上，当前工作区保留最近 14 份。服务器定时备份单独保留。</p>
+        <div className="form"><p className="profile-hint">手动与定时备份均以 AES-256-GCM 加密为 <code>.db.enc</code> 保存在服务器上，当前工作区保留最近 14 份。恢复时需使用原备份密钥或主密钥。</p>
           <div className="form-actions"><button className="button primary" disabled={backingUp} onClick={() => void backup()}><DatabaseBackup size={14} />{backingUp ? "正在备份…" : "备份当前工作区"}</button></div>
         </div>
       </section>

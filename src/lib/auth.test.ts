@@ -35,6 +35,7 @@ import { freshnessMs, quotaIsStale, reportPath, type QuotaReport } from "@/lib/c
 import { latestReleaseId, releaseNotes } from "@/lib/release-notes";
 import { acknowledgeRelease } from "@/db/release-reads";
 import { AVATAR_MAX_BYTES } from "@/lib/avatar";
+import { decryptBackupFile, isEncryptedBackupFile } from "@/lib/backup-crypto";
 
 const origin = "http://127.0.0.1:3100";
 const password = "fixture-only-password";
@@ -71,13 +72,16 @@ it("keeps existing data for the first login and isolates same-numbered records i
   vi.setSystemTime(new Date("2026-11-20T05:00:00Z"));
   const today = todayInTimezone(ANALYTICS_TIMEZONE);
   const outsidePeriod = shiftUsageDate(today, -50);
-  const existing = createAccount({ name: "Owner relay", kind: "relay", adapter: "sub2api" });
-  saveUsageScan(existing.id, [
-    { date: today, requests: 3, tokens: 9, actualCost: 25, currency: "USD" },
-    { date: "2026-10-01", requests: 1, tokens: 2, actualCost: 15, currency: "USD" },
-  ], today, new Date().toISOString());
-  const job = queueSyncRequest(existing.id);
-  getDb().prepare("INSERT INTO tasks (title, type, due_date, created_at) VALUES ('Legacy task', 'deadline', ?, ?)").run(today, new Date().toISOString());
+  const { existing, job } = inWorkspace(1, () => {
+    const existing = createAccount({ name: "Owner relay", kind: "relay", adapter: "sub2api" });
+    saveUsageScan(existing.id, [
+      { date: today, requests: 3, tokens: 9, actualCost: 25, currency: "USD" },
+      { date: "2026-10-01", requests: 1, tokens: 2, actualCost: 15, currency: "USD" },
+    ], today, new Date().toISOString());
+    const job = queueSyncRequest(existing.id);
+    getDb().prepare("INSERT INTO tasks (title, type, due_date, created_at) VALUES ('Legacy task', 'deadline', ?, ?)").run(today, new Date().toISOString());
+    return { existing, job };
+  });
   expect(await setLogin("owner", password)).toBe(1);
   const guest = await setLogin("guest", password);
   const idle = await setLogin("idle", password);
@@ -121,7 +125,7 @@ it("keeps existing data for the first login and isolates same-numbered records i
   expect(ownerReport.usage.periods[0]).toMatchObject({ costs: [["USD", 25]], requests: 3, tokens: 9 });
   expect(guestReport.accounts.map((account: { name: string }) => account.name)).toEqual(["Guest relay", "Guest USD relay", "Guest CNY relay"]);
   expect(ownerReport).not.toHaveProperty("tasks");
-  expect(getDb().prepare("SELECT title FROM tasks").get()?.title).toBe("Legacy task");
+  expect(inWorkspace(1, () => getDb().prepare("SELECT title FROM tasks").get()?.title)).toBe("Legacy task");
   expect(guestReport.usage.accountCount).toBe(3);
   expect(ownerReport.usage.previousMonth).toMatchObject({ start: "2026-10-01", end: "2026-10-31", coverage: {
     slots: 31, reported: 1, priced: 1, verified: 0, complete: false,
@@ -129,7 +133,7 @@ it("keeps existing data for the first login and isolates same-numbered records i
   } });
   expect(guestReport.usage.previousMonth.coverage).toMatchObject({ slots: 93, reported: 1, priced: 0, complete: false });
   const ownerProfile = await profile(request("/api/profile", { cookie: ownerCookie }));
-  expect(await ownerProfile.json()).toEqual({ profile: { userId: 1, username: "owner", teamAlias: "星河", notificationEmail: "", avatarData: null }, workspace: { accounts: 1, subscriptions: 0 } });
+  expect(await ownerProfile.json()).toEqual({ profile: { userId: 1, username: "owner", teamAlias: "星河", notificationEmail: "", emailVerifiedAt: null, hideTeamSpend: false, avatarData: null }, workspace: { accounts: 1, subscriptions: 0 } });
   const renamed = await editProfile(request("/api/profile", { method: "PATCH", cookie: ownerCookie, body: { teamAlias: "  New Star  " } }));
   expect(await renamed.json()).toEqual({ profile: { username: "owner", teamAlias: "New Star" } });
   const duplicate = await editProfile(request("/api/profile", { method: "PATCH", cookie: guestCookie, body: { teamAlias: "new star" } }));
@@ -204,14 +208,17 @@ it("keeps payments and budgets private and only shares deliberately published en
   expect((await write(editFinance, "/api/finance", guest, { action: "removeCash", id: 1 })).status).toBe(404);
   expect((await finance(request("/api/finance?month=2026-13", { cookie: guest }))).status).toBe(400);
 
-  const account = createAccount({ name: "Owner API", kind: "relay", adapter: "sub2api" });
-  const plan = createSubscription({ name: "Personal plan", priceMinor: null, currency: "", billingCycle: "custom", autoRenew: true,
-    renewDate: null, accountId: account.id, manualUsed: "", notes: "Private note" });
+  const { account, plan } = inWorkspace(1, () => {
+    const account = createAccount({ name: "Owner API", kind: "relay", adapter: "sub2api" });
+    const plan = createSubscription({ name: "Personal plan", priceMinor: null, currency: "", billingCycle: "custom", autoRenew: true,
+      renewDate: null, accountId: account.id, manualUsed: "", notes: "Private note" });
+    return { account, plan };
+  });
   const charge = { ...cash, title: "Subscription charge", kind: "subscription", subscriptionId: plan.id };
   expect((await write(editFinance, "/api/finance", guest, charge)).status).toBe(400);
   expect((await write(editFinance, "/api/finance", owner, { ...charge, kind: "topup" })).status).toBe(400);
   expect((await write(editFinance, "/api/finance", owner, charge)).status).toBe(200);
-  updateSubscription(plan.id, { name: "Renamed plan" });
+  inWorkspace(1, () => updateSubscription(plan.id, { name: "Renamed plan" }));
   const { subscriptionId: expectedLink, ...legacyEdit } = charge;
   const beforeEdit = await (await finance(request("/api/finance", { cookie: owner }))).json();
   const savedCharge = beforeEdit.cash.find((entry: { title: string }) => entry.title === charge.title);
@@ -327,7 +334,7 @@ it("shares structured cases, guides and channels only while published by their a
 it("renames a login in place, preserves its workspace and alias, and revokes only its old sessions", async () => {
   await setLogin("owner", password);
   await setLogin("guest", password);
-  createAccount({ name: "Existing AI account", kind: "relay", adapter: "sub2api" });
+  inWorkspace(1, () => createAccount({ name: "Existing AI account", kind: "relay", adapter: "sub2api" }));
   updateTeamAlias(1, "灯塔");
   const [cookie, otherSession, guestCookie] = await Promise.all([cookieFor("owner"), cookieFor("owner"), cookieFor("guest")]);
   const newPassword = "fixture-replacement-password";
@@ -408,10 +415,12 @@ it("preserves an existing session and distinguishes legacy unset prices from exp
   oldWorkspace.exec(`INSERT INTO subscriptions(name, price_minor, created_at) VALUES
     ('unconfirmed', 0, '2026-10-01T00:00:00Z'), ('confirmed', 2000, '2026-10-01T00:00:00Z');`);
   oldWorkspace.close();
-  expect(listSubscriptions().map(({ priceMinor }) => priceMinor)).toEqual([null, 2000]);
-  expect(updateSubscription(1, { priceMinor: 0 })).toMatchObject({ priceMinor: 0, pricingUpdatedAt: expect.any(String) });
-  expect(updateSubscription(2, { priceMinor: null })).toMatchObject({ priceMinor: null });
-  expect(getDb().prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
+  inWorkspace(1, () => {
+    expect(listSubscriptions().map(({ priceMinor }) => priceMinor)).toEqual([null, 2000]);
+    expect(updateSubscription(1, { priceMinor: 0 })).toMatchObject({ priceMinor: 0, pricingUpdatedAt: expect.any(String) });
+    expect(updateSubscription(2, { priceMinor: null })).toMatchObject({ priceMinor: null });
+    expect(getDb().prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
+  });
 });
 
 it("lets members manage their own avatar and notification email without exposing email to the team", async () => {
@@ -567,14 +576,15 @@ it("isolates Codex snapshots by member and mode and rejects revoked, expired and
   expect((await home(freshCookie)).personalCodex).toEqual({ report });
 });
 
-it("isolates manual backups from other workspaces and scheduled retention", async () => {
+it("isolates encrypted manual backups from other workspaces and scheduled retention", async () => {
   const root = join(directory, "backups");
   vi.stubEnv("AIW_BACKUP_DIR", root);
+  vi.stubEnv("AIW_MASTER_KEY", randomBytes(32).toString("base64"));
   mkdirSync(root);
   for (let day = 1; day <= 14; day++) writeFileSync(join(root, `workbench-202611${String(day).padStart(2, "0")}T030000Z-12.db`), "scheduled");
   await setLogin("owner", password);
   const guestId = await setLogin("guest", password);
-  createAccount({ name: "Owner only", kind: "relay", adapter: "manual" });
+  inWorkspace(1, () => createAccount({ name: "Owner only", kind: "relay", adapter: "manual" }));
   inWorkspace(guestId, () => createAccount({ name: "Guest only", kind: "relay", adapter: "manual" }));
   const [owner, guest] = await Promise.all([cookieFor("owner"), cookieFor("guest")]);
   const run = (cookie: string, callerOrigin = origin) => backup(request("/api/backup", { method: "POST", cookie, origin: callerOrigin }));
@@ -586,13 +596,17 @@ it("isolates manual backups from other workspaces and scheduled retention", asyn
     const first = await a.json();
     expect(await b.json()).toEqual(first);
     expect(first.file).not.toContain("/");
+    expect(first.file).toMatch(/\.db\.enc$/);
     const file = join(folder, "manual", first.file);
     expect(statSync(file).mode & 0o777).toBe(0o600);
-    const copy = new DatabaseSync(file, { readOnly: true });
+    expect(isEncryptedBackupFile(file)).toBe(true);
+    const decryptedPath = join(directory, `decrypted-${randomUUID()}.db`);
+    await decryptBackupFile(file, decryptedPath);
+    const copy = new DatabaseSync(decryptedPath, { readOnly: true });
     try { expect(copy.prepare("SELECT name FROM accounts").all()).toEqual([{ name }]); } finally { copy.close(); }
   }
   for (let i = 0; i < 15; i++) expect((await run(owner)).status).toBe(200);
-  expect(readdirSync(join(root, "manual")).filter((file) => file.endsWith(".db"))).toHaveLength(14);
+  expect(readdirSync(join(root, "manual")).filter((file) => file.endsWith(".db.enc"))).toHaveLength(14);
   expect(readdirSync(root).filter((file) => file.endsWith(".db"))).toHaveLength(14);
   expect((await configTemplate(request("/api/settings/template"))).status).toBe(401);
   const template = await configTemplate(request("/api/settings/template", { cookie: guest }));

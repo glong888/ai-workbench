@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +15,7 @@ import { GlmCodingAdapter } from "@/lib/adapters/glmcoding";
 import { fetchJson, fetchJsonExternal } from "@/lib/adapters/http";
 import { NewApiAdapter } from "@/lib/adapters/newapi";
 import { OpenCodeGoAdapter } from "@/lib/adapters/opencodego";
+import { decryptBackupFile, isEncryptedBackupFile } from "@/lib/backup-crypto";
 import type { Account } from "@/lib/types";
 import { assertSameOrigin, SameOriginError } from "@/lib/validation";
 import { inWorkspace } from "@/lib/workspace";
@@ -154,11 +155,15 @@ describe("Login rate-limit isolation, proxy trust, lazy workspaces, adapters, an
     expect(newapiResult.planResetAt).toBe(new Date(1795002362844).toISOString());
   });
 
-  it("preserves WAL transactions in restore.sh pre-restore backup, resolves relative paths, and prunes portably in backup.sh", () => {
+  it("encrypts backups in backup.sh, restores both encrypted and legacy snapshots in restore.sh, preserves WAL in pre-restore backup, and prunes portably", async () => {
     const repoRoot = process.cwd();
     const dataDir = join(dir, "data");
     const backupDir = join(dir, "backups");
     const callerDir = join(dir, "caller");
+    const masterKey = randomBytes(32).toString("base64");
+    const backupKey = randomBytes(32).toString("base64");
+    vi.stubEnv("AIW_MASTER_KEY", masterKey);
+    vi.stubEnv("AIW_BACKUP_KEY", backupKey);
     mkdirSync(dataDir, { recursive: true });
     mkdirSync(backupDir, { recursive: true });
     mkdirSync(callerDir, { recursive: true });
@@ -169,16 +174,29 @@ describe("Login rate-limit isolation, proxy trust, lazy workspaces, adapters, an
     liveDb.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0; CREATE TABLE notes (v TEXT); INSERT INTO notes VALUES ('from-wal');");
     expect(existsSync(`${liveDbPath}-wal`)).toBe(true);
 
-    // Run backup.sh with 15 existing older backup files to verify portable retention keeps 14.
+    // Run backup.sh with 15 existing older backup files to verify portable retention keeps 14 and produces encrypted .db.enc.
     for (let i = 1; i <= 15; i++) {
       writeFileSync(join(backupDir, `workbench-202601${String(i).padStart(2, "0")}T030000Z-1.db`), "old");
     }
+    const scriptEnv = {
+      ...process.env,
+      AIW_DATA_DIR: dataDir,
+      AIW_BACKUP_DIR: backupDir,
+      AIW_MASTER_KEY: masterKey,
+      AIW_BACKUP_KEY: backupKey,
+    };
     execFileSync("bash", [join(repoRoot, "scripts/backup.sh")], {
       cwd: callerDir,
-      env: { ...process.env, AIW_DATA_DIR: dataDir, AIW_BACKUP_DIR: backupDir },
+      env: scriptEnv,
     });
-    const retained = readdirSync(backupDir).filter((f) => f.startsWith("workbench-") && f.endsWith(".db"));
+    const retained = readdirSync(backupDir).filter((f) => f.startsWith("workbench-") && (f.endsWith(".db") || f.endsWith(".db.enc")));
     expect(retained).toHaveLength(14);
+    const encName = retained.find((f) => f.endsWith(".db.enc"));
+    expect(encName).toBeDefined();
+    const encPath = join(backupDir, encName!);
+    expect(statSync(encPath).mode & 0o777).toBe(0o600);
+    expect(isEncryptedBackupFile(encPath)).toBe(true);
+    expect(statSync(liveDbPath).mode & 0o777).toBe(0o600);
 
     // Create a clean backup file in callerDir to restore using a RELATIVE path.
     const restoreSource = join(callerDir, "snapshot.db");
@@ -186,19 +204,21 @@ describe("Login rate-limit isolation, proxy trust, lazy workspaces, adapters, an
     snap.exec("CREATE TABLE notes (v TEXT); INSERT INTO notes VALUES ('restored-value');");
     snap.close();
 
-    // Keep WAL file present (close without truncating? Closing checkpoints WAL, so write another row via a second conn or re-insert before closing — wait: closing last conn checkpoints WAL! Keep liveDb open during backup test, close? Actually sqlite3 VACUUM INTO reads open WAL DBs cleanly!).
     execFileSync("bash", [join(repoRoot, "scripts/restore.sh"), "snapshot.db", "workbench"], {
       cwd: callerDir,
-      env: { ...process.env, AIW_DATA_DIR: dataDir },
+      env: scriptEnv,
     });
     liveDb.close();
 
-    // Verify pre-restore safety backup captured the WAL transaction ('from-wal') with 0600 permissions!
-    const preBackupName = readdirSync(dataDir).find((f) => f.startsWith("workbench.db.before-restore-"));
+    // Verify encrypted pre-restore safety backup captured the WAL transaction ('from-wal') with 0600 permissions!
+    const preBackupName = readdirSync(dataDir).find((f) => f.startsWith("workbench.db.before-restore-") && f.endsWith(".db.enc"));
     expect(preBackupName).toBeDefined();
     const preBackupPath = join(dataDir, preBackupName!);
     expect(statSync(preBackupPath).mode & 0o777).toBe(0o600);
-    const preCopy = new DatabaseSync(preBackupPath, { readOnly: true });
+    expect(isEncryptedBackupFile(preBackupPath)).toBe(true);
+    const preDecryptedPath = join(callerDir, "pre-decrypted.db");
+    await decryptBackupFile(preBackupPath, preDecryptedPath);
+    const preCopy = new DatabaseSync(preDecryptedPath, { readOnly: true });
     expect(preCopy.prepare("SELECT v FROM notes").all()).toEqual([{ v: "from-wal" }]);
     preCopy.close();
 
@@ -208,20 +228,20 @@ describe("Login rate-limit isolation, proxy trust, lazy workspaces, adapters, an
     expect(restored.prepare("SELECT v FROM notes").all()).toEqual([{ v: "restored-value" }]);
     restored.close();
 
-    // Verify multi-workspace restore target (`workspace:2`) works.
-    execFileSync("bash", [join(repoRoot, "scripts/restore.sh"), "snapshot.db", "workspace:2"], {
+    // Verify restoring directly from the encrypted .db.enc snapshot into workspace:2 works!
+    execFileSync("bash", [join(repoRoot, "scripts/restore.sh"), encPath, "workspace:2"], {
       cwd: callerDir,
-      env: { ...process.env, AIW_DATA_DIR: dataDir },
+      env: scriptEnv,
     });
     const ws2 = new DatabaseSync(join(dataDir, "workspaces", "2", "workbench.db"), { readOnly: true });
-    expect(ws2.prepare("SELECT v FROM notes").all()).toEqual([{ v: "restored-value" }]);
+    expect(ws2.prepare("SELECT v FROM notes").all()).toEqual([{ v: "from-wal" }]);
     ws2.close();
 
     // Corrupt backup must fail integrity check without creating a stray workspace directory.
     writeFileSync(join(callerDir, "corrupt.db"), "not-a-sqlite-file");
     expect(() => execFileSync("bash", [join(repoRoot, "scripts/restore.sh"), "corrupt.db", "workspace:99"], {
       cwd: callerDir,
-      env: { ...process.env, AIW_DATA_DIR: dataDir },
+      env: scriptEnv,
       stdio: "pipe",
     })).toThrow();
     expect(existsSync(join(dataDir, "workspaces", "99"))).toBe(false);

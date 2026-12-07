@@ -3,6 +3,7 @@ import { z } from "zod";
 import { changeCredentials, sessionUser } from "@/db/identity";
 import { checkAuthOrigin, requestToken, sessionCookie } from "@/lib/auth";
 import { readAuthBody } from "@/lib/auth-body";
+import { resolveClientIp } from "@/lib/client-ip";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/password-policy";
 
 const credentialsSchema = z.strictObject({
@@ -32,7 +33,7 @@ export async function POST(request: Request) {
 
   const input = credentialsSchema.safeParse(await readAuthBody(request).catch(() => null));
   if (!input.success) return fail(400, "请求格式有误，请检查登录名和密码");
-  const result = await changeCredentials(token, input.data);
+  const result = await changeCredentials(token, { ...input.data, clientIp: resolveClientIp(request) });
   if (result !== "ok") {
     const [status, error] = errors[result];
     return fail(status, error);

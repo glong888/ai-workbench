@@ -208,15 +208,17 @@ export function readTeamWorkbuddyUsageByUser(start: string, end: string): Map<nu
   const db = getIdentityDb();
   const rows = db.prepare(`
     SELECT
-      user_id,
-      SUM(requests) AS requests,
-      SUM(total_tokens) AS tokens,
-      GROUP_CONCAT(DISTINCT usage_date) AS dates
-    FROM workbuddy_usage_daily
-    WHERE usage_date >= ?
-      AND usage_date <= ?
-    GROUP BY user_id
-    HAVING SUM(requests) > 0 OR SUM(total_tokens) > 0
+      w.user_id,
+      SUM(w.requests) AS requests,
+      SUM(w.total_tokens) AS tokens,
+      GROUP_CONCAT(DISTINCT w.usage_date) AS dates
+    FROM workbuddy_usage_daily w
+    JOIN users u ON u.id = w.user_id
+    WHERE u.disabled_at IS NULL
+      AND w.usage_date >= ?
+      AND w.usage_date <= ?
+    GROUP BY w.user_id
+    HAVING SUM(w.requests) > 0 OR SUM(w.total_tokens) > 0
   `).all(start, end);
 
   for (const row of rows) {

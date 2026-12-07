@@ -5,7 +5,7 @@
  * Requires Node.js >= 22.13 (built-in `node:sqlite`). Zero external npm dependencies.
  */
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname, platform, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -88,11 +88,37 @@ function defaultDeviceId() {
   return `${prefix}-${host}`.slice(0, 64);
 }
 
-function defaultQuotaBridgePaths() {
-  return [
+function defaultQuotaBridgePaths({ env = process.env, home = homedir(), osPlatform = platform() } = {}) {
+  const paths = [];
+  if (osPlatform !== "win32") {
+    if (env.XDG_RUNTIME_DIR) {
+      paths.push(
+        join(env.XDG_RUNTIME_DIR, "agy-cost-quota-state.json"),
+        join(env.XDG_RUNTIME_DIR, "agy-quota-snapshot.json"),
+      );
+    }
+    const xdgConfig = env.XDG_CONFIG_HOME || join(home, ".config");
+    paths.push(join(xdgConfig, "ai-workbench", "agy-quota-snapshot.json"));
+  }
+  paths.push(
     join(tmpdir(), "agy-cost-quota-state.json"),
     join(tmpdir(), "agy-quota-snapshot.json"),
-  ];
+  );
+  return paths;
+}
+
+export function readSafeBridgeJson(filePath, { osPlatform = platform() } = {}) {
+  try {
+    const st = lstatSync(filePath);
+    if (st.isSymbolicLink() || !st.isFile()) return null;
+    if (osPlatform !== "win32") {
+      if (typeof process.getuid === "function" && st.uid !== process.getuid()) return null;
+      if ((st.mode & 0o022) !== 0) return null;
+    }
+    return JSON.parse(readFileSync(filePath, "utf8"));
+  } catch {
+    return null;
+  }
 }
 
 function readJsonSafe(filePath) {
@@ -103,11 +129,79 @@ function readJsonSafe(filePath) {
   }
 }
 
+function windowsPowerShellExe() {
+  const windir = process.env.WINDIR || "C:\\Windows";
+  return join(windir, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+}
+
+function protectWindowsToken(plainToken) {
+  const ps = windowsPowerShellExe();
+  const cmd = "$p = [Console]::In.ReadToEnd().Trim(); if (-not $p) { exit 1 }; $s = ConvertTo-SecureString -String $p -AsPlainText -Force; [Console]::Out.Write((ConvertFrom-SecureString $s))";
+  return execFileSync(ps, ["-NoProfile", "-NonInteractive", "-Command", cmd], {
+    input: plainToken,
+    encoding: "utf8",
+    stdio: ["pipe", "pipe", "pipe"],
+  }).trim();
+}
+
+function unprotectWindowsToken(protectedToken) {
+  const ps = windowsPowerShellExe();
+  const cmd = "$c = [Console]::In.ReadToEnd().Trim(); if (-not $c) { exit 1 }; $s = ConvertTo-SecureString $c; $b = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($s); try { [Console]::Out.Write([System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($b)) } finally { [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b) }";
+  return execFileSync(ps, ["-NoProfile", "-NonInteractive", "-Command", cmd], {
+    input: protectedToken,
+    encoding: "utf8",
+    stdio: ["pipe", "pipe", "pipe"],
+  }).trim();
+}
+
+function lockWindowsConfigDir(dirPath) {
+  try {
+    const ps = windowsPowerShellExe();
+    const sid = execFileSync(
+      ps,
+      ["-NoProfile", "-NonInteractive", "-Command", "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value"],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+    ).trim();
+    if (sid) {
+      execFileSync("icacls.exe", [dirPath, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`, "*S-1-5-18:(OI)(CI)F"], {
+        stdio: ["ignore", "ignore", "ignore"],
+      });
+    }
+  } catch {
+    // Best-effort ACL hardening on Windows.
+  }
+}
+
+function loadConfig(configPath) {
+  const raw = readJsonSafe(configPath);
+  if (!raw || typeof raw !== "object") return null;
+  if (platform() === "win32" && typeof raw.tokenProtected === "string" && raw.tokenProtected.trim()) {
+    try {
+      const token = unprotectWindowsToken(raw.tokenProtected.trim());
+      return { ...raw, token };
+    } catch {
+      return { ...raw, token: "" };
+    }
+  }
+  return raw;
+}
+
 function saveConfig(configPath, config) {
-  mkdirSync(dirname(configPath), { recursive: true, mode: 0o700 });
-  atomicWriteJson(configPath, config, { pretty: true, mode: 0o600 });
+  const dir = dirname(configPath);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  let toWrite = config;
+  if (platform() === "win32") {
+    lockWindowsConfigDir(dir);
+    const { token, ...rest } = config;
+    const tokenProtected = typeof token === "string" && token.trim()
+      ? protectWindowsToken(token.trim())
+      : config.tokenProtected;
+    toWrite = { ...rest, ...(tokenProtected ? { tokenProtected } : {}) };
+  }
+  atomicWriteJson(configPath, toWrite, { pretty: true, mode: 0o600, dirMode: 0o700 });
   if (platform() !== "win32") {
     try {
+      chmodSync(dir, 0o700);
       chmodSync(configPath, 0o600);
     } catch {
       // Ignore on filesystems that do not support POSIX chmod.
@@ -497,7 +591,8 @@ async function runSync(config, configPath, flags) {
   const bridgePaths = explicitQuotaFile ? [explicitQuotaFile] : defaultQuotaBridgePaths();
   const mergedQuotaMap = collectPowertoolsQuotaCandidates(targets, nowMs);
   for (const quotaFile of bridgePaths) {
-    const candidates = parseQuotaCandidatesFromBridge(readJsonSafe(quotaFile), nowMs);
+    const bridgeData = explicitQuotaFile ? readJsonSafe(quotaFile) : readSafeBridgeJson(quotaFile);
+    const candidates = parseQuotaCandidatesFromBridge(bridgeData, nowMs);
     for (const candidate of candidates.values()) {
       mergeQuotaCandidate(mergedQuotaMap, candidate);
     }
@@ -659,7 +754,7 @@ async function main() {
     return;
   }
 
-  const config = readJsonSafe(configPath);
+  const config = loadConfig(configPath);
   if (cmd === "status") {
     if (!config) {
       console.log(`尚未配对。配置文件路径: ${configPath}`);

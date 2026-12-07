@@ -44,10 +44,12 @@ export async function GET(request: Request) {
   const geminiByUser = readTeamGeminiUsageByUser(start, end);
   const codexByUser = readTeamCodexUsageByUser(start, end);
   const workbuddyByUser = readTeamWorkbuddyUsageByUser(start, end);
-  const users = listWorkspaceUsers().map(({ id, teamAlias }) => inWorkspace(id, () => {
+  const users = listWorkspaceUsers().map(({ id, teamAlias, hideTeamSpend }) => inWorkspace(id, () => {
     const { requestDates, tokenDates, ...base } = hasWorkspaceDb() ? readTeamUsage(start, end) : emptySummary;
+    const hideSpendForViewer = hideTeamSpend && id !== user.id;
     const geminiUsage = geminiByUser.get(id);
-    const gem = geminiUsage?.summary;
+    const rawGem = geminiUsage?.summary;
+    const gem = rawGem && hideSpendForViewer ? { ...rawGem, costUsd: 0 } : rawGem;
     const geminiDates = geminiUsage?.dates ?? [];
     const codexUsage = codexByUser.get(id);
     const codexDates = codexUsage?.dates ?? [];
@@ -60,12 +62,21 @@ export async function GET(request: Request) {
       ? null
       : (base.tokens ?? 0) + (gem?.tokens ?? 0) + (codexUsage?.tokens ?? 0) + (wbUsage?.tokens ?? 0);
     const profile = getUserProfile(id);
+    const visibleBase = hideSpendForViewer
+      ? {
+          ...base,
+          unpricedApiRows: 0,
+          unknownPlanCurrency: undefined,
+          costs: [],
+        }
+      : base;
     return {
       label: teamAlias || `成员 ${String(id).padStart(2, "0")}`,
       userId: id,
       avatarData: profile.avatarData,
       currentQuote: profile.currentQuote,
-      ...base,
+      ...visibleBase,
+      ...(hideSpendForViewer ? { spendHidden: true } : {}),
       ...(gem ? { apiRequests: base.requests, apiTokens: base.tokens, gemini: gem } : {}),
       requests: mergedRequests,
       tokens: mergedTokens,

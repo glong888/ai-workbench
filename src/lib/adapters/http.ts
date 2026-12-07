@@ -2,19 +2,21 @@ import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { Agent, fetch as dispatchFetch, type RequestInit as DispatchOptions } from "undici";
 import ipaddr from "ipaddr.js";
-import { workspaceId } from "@/lib/workspace";
+import { optionalWorkspaceId } from "@/lib/workspace";
 
 const isPublicAddress = (value: string) => ipaddr.process(value).range() === "unicast";
 
 async function resolveTarget(urlValue: string) {
   const url = new URL(urlValue);
   if (!["http:", "https:"].includes(url.protocol)) throw new Error("站点地址只能使用 HTTP 或 HTTPS");
-  if (workspaceId() === 1 && process.env.AIW_ALLOW_PRIVATE_HOSTS === "true") return null;
+  const allowPrivate = optionalWorkspaceId() === 1 && process.env.AIW_ALLOW_PRIVATE_HOSTS === "true";
+  if (allowPrivate) return null;
   const hostname = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "");
   if (hostname === "localhost" || hostname.endsWith(".localhost") || hostname.endsWith(".local")) throw new Error("默认禁止访问本机或局域网地址");
   const literal = isIP(hostname);
   const addresses = literal ? [{ address: hostname, family: literal }] : await lookup(hostname, { all: true, order: "verbatim" });
   if (addresses.length === 0 || addresses.some(({ address }) => !isPublicAddress(address))) throw new Error("站点地址解析到非公网地址，已拒绝连接");
+  if (url.protocol !== "https:") throw new Error("为保护访问凭据，公网站点地址必须使用 HTTPS");
   return addresses;
 }
 

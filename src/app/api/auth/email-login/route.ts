@@ -10,6 +10,7 @@ import {
 } from "@/db/identity";
 import { checkAuthOrigin, sessionCookie } from "@/lib/auth";
 import { readAuthBody } from "@/lib/auth-body";
+import { resolveClientIp } from "@/lib/client-ip";
 import {
   AVATAR_MAX_BODY_BYTES,
   AVATAR_SIZE_ERROR,
@@ -47,7 +48,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "请输入有效的邮箱和 6 位数字验证码" }, { status: 400, headers });
   }
 
-  const result = verifyEmailLoginCode(email, code);
+  const result = verifyEmailLoginCode(email, code, undefined, resolveClientIp(request));
   if (result.status !== "ok") {
     if (result.status === "limited") {
       return NextResponse.json(

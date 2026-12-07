@@ -221,7 +221,8 @@ export function hasActiveSharedQuotaToken(token: string, now: number): boolean {
     SELECT 1
     FROM shared_quota_members m
     JOIN shared_quota_pools p ON p.id = m.pool_id
-    WHERE m.token_hash = ? AND m.token_expires_at > ? AND p.archived_at IS NULL
+    JOIN users u ON u.id = m.user_id
+    WHERE m.token_hash = ? AND m.token_expires_at > ? AND p.archived_at IS NULL AND u.disabled_at IS NULL
   `).get(hashToken(token), now));
 }
 
@@ -362,7 +363,8 @@ export function recordSharedQuotaReport(
       SELECT m.pool_id, m.user_id
       FROM shared_quota_members m
       JOIN shared_quota_pools p ON p.id = m.pool_id
-      WHERE m.token_hash = ? AND m.token_expires_at > ? AND p.archived_at IS NULL
+      JOIN users u ON u.id = m.user_id
+      WHERE m.token_hash = ? AND m.token_expires_at > ? AND p.archived_at IS NULL AND u.disabled_at IS NULL
     `).get(hash, now);
     if (!member) {
       db.exec("ROLLBACK");
@@ -706,7 +708,9 @@ export function readTeamGeminiUsageByUser(start: string, end: string): Map<numbe
         MAX(b.cost_usd) AS cost_usd
       FROM shared_quota_buckets b
       JOIN shared_quota_pools p ON p.id = b.pool_id
+      JOIN users u ON u.id = b.user_id
       WHERE p.archived_at IS NULL
+        AND u.disabled_at IS NULL
         AND b.model_pool = 'gemini'
         AND b.bucket_start_ms >= ?
         AND b.bucket_start_ms < ?

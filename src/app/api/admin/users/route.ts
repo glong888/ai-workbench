@@ -16,7 +16,7 @@ import { isSiteAdmin, readAllUsersTodayAiCalls } from "@/db/site-ai";
 import { isCurrentSession, withWorkspace } from "@/lib/auth";
 import { readAuthBody } from "@/lib/auth-body";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/password-policy";
-import { dataRoot } from "@/lib/paths";
+import { backupRoot, dataRoot } from "@/lib/paths";
 import { assertSameOrigin, formatClientError, SameOriginError } from "@/lib/validation";
 import { workspaceId } from "@/lib/workspace";
 
@@ -151,6 +151,10 @@ export const POST = withWorkspace(async (request) => {
     const workspaceDir = join(dataRoot(), "workspaces", String(parsed.userId));
     if (existsSync(workspaceDir)) {
       rmSync(workspaceDir, { recursive: true, force: true });
+    }
+    const workspaceBackupDir = join(backupRoot(), "workspaces", String(parsed.userId));
+    if (existsSync(workspaceBackupDir)) {
+      rmSync(workspaceBackupDir, { recursive: true, force: true });
     }
     return NextResponse.json(buildUsersPayload(adminId));
   } catch (error) {

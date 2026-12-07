@@ -505,7 +505,7 @@ export function LoginForm({
                 autoCapitalize="none"
                 spellCheck={false}
                 maxLength={254}
-                placeholder="输入个人设置中已绑定的邮箱"
+                placeholder="输入已完成验证绑定的邮箱"
                 value={loginEmail}
                 onChange={(e) => {
                   setLoginEmail(e.target.value);

@@ -34,9 +34,12 @@ const isPublicAddress = (value: string) => ipaddr.process(value).range() === "un
 async function resolveSafeAiAddresses(urlValue: string) {
   const url = new URL(urlValue);
   if (!["http:", "https:"].includes(url.protocol)) {
-    throw new SiteAiError("AI 接口地址只能使用 HTTP 或 HTTPS", 400, "config");
+    throw new SiteAiError("AI 接口地址只能使用 HTTPS", 400, "config");
   }
   if (process.env.AIW_ALLOW_PRIVATE_HOSTS === "true") return null;
+  if (url.protocol !== "https:") {
+    throw new SiteAiError("为保护 API Key，公网 AI 接口地址必须使用 HTTPS（连接内网 HTTP 需开启 AIW_ALLOW_PRIVATE_HOSTS=true）", 400, "config");
+  }
   const hostname = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "");
   if (hostname === "localhost" || hostname.endsWith(".localhost") || hostname.endsWith(".local")) {
     throw new SiteAiError("默认禁止访问本机或局域网地址，如需连接内网中转请在 .env.local 启用 AIW_ALLOW_PRIVATE_HOSTS=true", 400, "config");

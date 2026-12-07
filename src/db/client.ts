@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { dataDirectory } from "@/lib/paths";
+import { dataDirectory, hardenSqlitePermissions } from "@/lib/paths";
 import { workspaceId } from "@/lib/workspace";
 
 const databases = new Map<string, DatabaseSync>();
@@ -19,6 +19,7 @@ export function getDb(): DatabaseSync {
   if (database) return database;
   const db = new DatabaseSync(path);
   db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+  hardenSqlitePermissions(path);
   db.exec("CREATE TABLE IF NOT EXISTS _migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL);");
   const migrationPath = join(process.cwd(), "src/db/migrations");
   const migrations = readdirSync(migrationPath).filter((name) => name.endsWith(".sql")).sort();

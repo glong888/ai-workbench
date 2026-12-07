@@ -8,6 +8,7 @@ import { isCurrentSession, withWorkspace } from "@/lib/auth";
 import { readAuthBody } from "@/lib/auth-body";
 import { billingMoney, minorToCost } from "@/lib/finance";
 import { callSiteAiJson, hashAiCacheKey, SiteAiError } from "@/lib/site-ai";
+import { scrubSensitiveForAi } from "@/lib/redact";
 import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
 import { todayInTimezone } from "@/lib/time";
 import { ANALYTICS_TIMEZONE } from "@/lib/usage-analytics";
@@ -28,10 +29,7 @@ const spendReviewSchema = z.object({
 });
 
 function scrubSensitive(text: string): string {
-  return text
-    .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[email]")
-    .replace(/\b(?:sk|aiw|key|tok)[-_][A-Za-z0-9_-]{8,}\b/gi, "[redacted]")
-    .trim();
+  return scrubSensitiveForAi(text).text;
 }
 
 export const POST = withWorkspace(async (request) => {

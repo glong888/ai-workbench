@@ -11,6 +11,7 @@ import { estimateMonthlySubscriptionsCny, formatMoneyDisplay, minorToCost, parse
 import { dateInTimezone } from "@/lib/time";
 import { ANALYTICS_TIMEZONE, usageDates } from "@/lib/usage-analytics";
 import { summarizeUsage } from "@/lib/usage-overview";
+import { inWorkspace } from "@/lib/workspace";
 
 let directory: string;
 const plan = { name: "Coding", accountId: null, priceMinor: 3000, currency: "USD", billingCycle: "monthly", renewDate: null,
@@ -30,7 +31,7 @@ afterEach(() => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-it("keeps historical prices and scope across edits, expires a stopped plan, and preserves archived history", () => {
+it("keeps historical prices and scope across edits, expires a stopped plan, and preserves archived history", () => inWorkspace(1, () => {
   const sub = createSubscription(plan);
   vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
   updateSubscription(sub.id, { currency: "CNY", priceMinor: 3100, autoRenew: false, renewDate: "2026-12-04" });
@@ -40,9 +41,9 @@ it("keeps historical prices and scope across edits, expires a stopped plan, and 
   expect(readMonthBill("2026-12", "2026-12-08").currencies).toMatchObject([{ currency: "CNY", subscriptions: cost(400) }]);
   expect(readMonthBill("2026-10", "2026-12-08").currencies).toEqual([]);
   expect(getDb().prepare("PRAGMA foreign_key_check").all()).toEqual([]);
-});
+}));
 
-it("separates charges and payment cash flow, excludes known included usage and preserves known zero", () => {
+it("separates charges and payment cash flow, excludes known included usage and preserves known zero", () => inWorkspace(1, () => {
   const included = createAccount({ name: "Included", kind: "relay", adapter: "sub2api" });
   const standalone = createAccount({ name: "API", kind: "relay", adapter: "sub2api" });
   const start = "2026-11-01", end = "2026-11-03";
@@ -59,9 +60,9 @@ it("separates charges and payment cash flow, excludes known included usage and p
     { currency: "USD", api: null, subscriptions: cost(300), cost: cost(300), cash: cost(9000), remaining: cost(50), state: "near" },
   ]);
   expect(bill.rows.map(({ title }) => title)).not.toContain("Included");
-});
+}));
 
-it("does not infer amounts from incomplete or missing sources, even when budget is set", () => {
+it("does not infer amounts from incomplete or missing sources, even when budget is set", () => inWorkspace(1, () => {
   const api = createAccount({ name: "Partially synced", kind: "relay", adapter: "sub2api" });
   saveUsageScan(api.id, [{ date: "2026-11-01", requests: 1, tokens: 2, currency: "USD", actualCost: cost(200) },
     { date: "2026-11-02", requests: 0, tokens: 0, currency: null, actualCost: null }], "2026-11-02", new Date().toISOString());
@@ -75,18 +76,18 @@ it("does not infer amounts from incomplete or missing sources, even when budget 
   expect(readMonthBill("2026-11", "2026-11-03").currencies[0]).toMatchObject({ state: "over", remaining: null });
   expect(parseMinor("12.30")).toBe(1230);
   expect(() => parseMinor("12.301")).toThrow();
-});
+}));
 
-it("reports a bundled API account's usage while counting only its confirmed subscription cost in the team total", () => {
+it("reports a bundled API account's usage while counting only its confirmed subscription cost in the team total", () => inWorkspace(1, () => {
   const account = createAccount({ name: "Bundled", kind: "relay", adapter: "sub2api" });
   const day = "2026-11-01";
   createSubscription({ ...plan, includedAccountId: account.id });
   saveUsageScan(account.id, [{ date: day, requests: 3, tokens: 100, currency: "USD", actualCost: cost(150) }], day, new Date().toISOString());
   expect(readTeamUsage(day, day)).toMatchObject({ requests: 3, tokens: 100,
     costs: [{ currency: "USD", apiCost: null, knownTotal: cost(100), isPartial: false }] });
-});
+}));
 
-it("ranks monthly and yearly subscriptions per day, including a plan first recorded after expiry", () => {
+it("ranks monthly and yearly subscriptions per day, including a plan first recorded after expiry", () => inWorkspace(1, () => {
   vi.setSystemTime(new Date("2026-12-05T04:00:00Z"));
   createSubscription({ ...plan, currency: "CNY", autoRenew: false, renewDate: "2026-11-30" });
   createSubscription({ ...plan, currency: "CNY", billingCycle: "yearly", priceMinor: 36_500, renewDate: "2027-04-13" });
@@ -98,9 +99,9 @@ it("ranks monthly and yearly subscriptions per day, including a plan first recor
   expect(readTeamUsage("2026-12-04", "2026-12-04").costs).toMatchObject([{ subscriptionCost: cost(100), subscriptionCount: 1 }]);
   expect(readTeamUsage("2026-12-05", "2026-12-05").costs).toMatchObject([{ subscriptionCost: cost(200), subscriptionCount: 2 }]);
   expect(readMonthBill("2026-11", "2026-12-05").currencies).toMatchObject([{ currency: "CNY", subscriptions: cost(6_000) }]);
-});
+}));
 
-it("excludes expired subscriptions from the current monthly estimate while preserving their accrual", () => {
+it("excludes expired subscriptions from the current monthly estimate while preserving their accrual", () => inWorkspace(1, () => {
   vi.setSystemTime(new Date("2026-12-05T04:00:00Z"));
   const monthly = createSubscription({ ...plan, currency: "CNY", priceMinor: 18_500, autoRenew: false, renewDate: "2026-11-30" });
   const annual = createSubscription({ ...plan, currency: "CNY", billingCycle: "yearly", priceMinor: 143_000, renewDate: "2027-04-13" });
@@ -111,9 +112,9 @@ it("excludes expired subscriptions from the current monthly estimate while prese
   const week = readTeamUsage("2026-11-30", "2026-12-05").costs[0];
   expect(formatMoneyDisplay(day.subscriptionCost, day.currency)).toBe("¥3.92");
   expect(formatMoneyDisplay(week.subscriptionCost, week.currency)).toBe("¥29.67");
-});
+}));
 
-it("uses only the dated same-timezone relay snapshot when its daily record is missing", () => {
+it("uses only the dated same-timezone relay snapshot when its daily record is missing", () => inWorkspace(1, () => {
   const relay = createAccount({ name: "Snapshot only", kind: "relay", adapter: "sub2api" });
   const foreign = createAccount({ name: "Different site day", kind: "relay", adapter: "sub2api", siteTimezone: "UTC" });
   const day = "2026-11-01";
@@ -126,27 +127,27 @@ it("uses only the dated same-timezone relay snapshot when its daily record is mi
 
   saveUsageScan(relay.id, [{ date: day, currency: "USD", requests: 7, tokens: 560, actualCost: cost(400) }], day, "2026-11-01T02:00:00Z");
   expect(readTeamUsage(day, day)).toMatchObject({ requests: 7, tokens: 560, costs: [{ apiCost: cost(400) }] });
-});
+}));
 
-it("marks team totals partial when one account has no daily row", () => {
+it("marks team totals partial when one account has no daily row", () => inWorkspace(1, () => {
   const active = createAccount({ name: "Reporting", kind: "relay", adapter: "sub2api" });
   createAccount({ name: "Missing", kind: "relay", adapter: "sub2api" });
   const day = "2026-11-01";
   saveUsageScan(active.id, [{ date: day, requests: 0, tokens: 0, actualCost: 0, currency: "USD" }], day, new Date().toISOString());
   expect(readTeamUsage(day, day)).toMatchObject({ requests: 0, tokens: 0, partialRequests: true, partialTokens: true,
     costs: [{ currency: "CNY", knownTotal: 0, isPartial: true }] });
-});
+}));
 
-it("does not treat dates before an account existed as missing usage", () => {
+it("does not treat dates before an account existed as missing usage", () => inWorkspace(1, () => {
   const day = "2026-11-02";
   vi.setSystemTime(new Date(`${day}T12:00:00.000Z`));
   const account = createAccount({ name: "Created midweek", kind: "relay", adapter: "sub2api" });
   saveUsageScan(account.id, [{ date: day, requests: 2, tokens: 10, actualCost: 0, currency: "USD" }], day, new Date().toISOString());
   expect(readTeamUsage("2026-11-01", day)).toMatchObject({ partialRequests: false, partialTokens: false, requests: 2, tokens: 10,
     costs: [{ currency: "CNY", isPartial: false }] });
-});
+}));
 
-it("detects backfill gaps in monthly bills and team usage even when account was created after the period or changed adapter", () => {
+it("detects backfill gaps in monthly bills and team usage even when account was created after the period or changed adapter", () => inWorkspace(1, () => {
   vi.setSystemTime(new Date("2026-11-02T12:00:00.000Z"));
   const account = createAccount({ name: "Backfilled", kind: "relay", adapter: "sub2api" });
   saveUsageScan(account.id, [{ date: "2026-10-20", requests: 5, tokens: 500, actualCost: cost(400), currency: "USD" }], "2026-11-02", new Date().toISOString());
@@ -164,9 +165,9 @@ it("detects backfill gaps in monthly bills and team usage even when account was 
   updateAccount(account.id, { adapter: "manual", baseUrl: null }, { clearCredentials: true });
   expect(readTeamUsage("2026-10-01", "2026-10-31")).toMatchObject({ partialRequests: true, partialTokens: true,
     costs: [{ currency: "CNY", apiCost: cost(400), isPartial: true }] });
-});
+}));
 
-it("keeps untracked manual/newapi/oneapi accounts transparent without permanently breaking monthly budgets", () => {
+it("keeps untracked manual/newapi/oneapi accounts transparent without permanently breaking monthly budgets", () => inWorkspace(1, () => {
   const sub2api = createAccount({ name: "Tracked Sub2API", kind: "relay", adapter: "sub2api" });
   createAccount({ name: "Manual Relay", kind: "relay", adapter: "manual" });
   createAccount({ name: "NewAPI Relay", kind: "relay", adapter: "newapi", baseUrl: "https://newapi.example" });
@@ -187,9 +188,9 @@ it("keeps untracked manual/newapi/oneapi accounts transparent without permanentl
     expect.objectContaining({ title: "NewAPI Relay", untracked: true, gap: "该来源未同步实际扣款" }),
     expect.objectContaining({ title: "OneAPI Relay", untracked: true, gap: "该来源未同步实际扣款" }),
   ]));
-});
+}));
 
-it("aligns mid-month archived Sub2API spend between homepage usage overview and monthly bill without flagging post-archive dates", () => {
+it("aligns mid-month archived Sub2API spend between homepage usage overview and monthly bill without flagging post-archive dates", () => inWorkspace(1, () => {
   const relay = createAccount({ name: "Archived Mid-Month", kind: "relay", adapter: "sub2api" });
   saveUsageScan(relay.id, [
     { date: "2026-11-01", requests: 2, tokens: 20, actualCost: cost(200), currency: "USD" },
@@ -214,9 +215,9 @@ it("aligns mid-month archived Sub2API spend between homepage usage overview and 
   expect(monthPeriod.costs).toEqual([["USD", cost(500)]]);
   expect(bill.currencies).toMatchObject([{ currency: "CNY", api: cost(500), partial: false }]);
   expect(monthPeriod.coverage.gaps.flatMap((g) => g.issues.missingDay ?? [])).toEqual([]);
-});
+}));
 
-it("detects tail-only backfill gaps in team usage and prevents switched-away adapters from polluting subsequent bills or overview coverage", () => {
+it("detects tail-only backfill gaps in team usage and prevents switched-away adapters from polluting subsequent bills or overview coverage", () => inWorkspace(1, () => {
   vi.setSystemTime(new Date("2026-11-02T12:00:00.000Z"));
   const tailOnly = createAccount({ name: "Tail Backfill", kind: "relay", adapter: "sub2api" });
   saveUsageScan(tailOnly.id, [{ date: "2026-10-31", requests: 4, tokens: 400, actualCost: cost(200), currency: "USD" }], "2026-11-02", new Date().toISOString());
@@ -254,9 +255,9 @@ it("detects tail-only backfill gaps in team usage and prevents switched-away ada
   const novPeriod = usage.periods.find((p) => p.period === "month")!;
   expect(novPeriod.coverage.gaps).toEqual([]);
   expect(usage.previousMonth.coverage.reported).toBe(1);
-});
+}));
 
-it("exposes inherited prior-month budgets and supports restoring or permanently deleting archived subscriptions", () => {
+it("exposes inherited prior-month budgets and supports restoring or permanently deleting archived subscriptions", () => inWorkspace(1, () => {
   setMonthlyBudget("2026-10", "CNY", 50000);
   const novBill = readMonthBill("2026-11", "2026-11-10");
   expect(novBill.inheritedBudgets).toEqual([{ currency: "CNY", limitMinor: 50000, fromMonth: "2026-10" }]);
@@ -281,4 +282,4 @@ it("exposes inherited prior-month budgets and supports restoring or permanently 
   archiveSubscription(sub.id);
   expect(deleteSubscriptionPermanently(sub.id)).toBe(true);
   expect(listSubscriptions(true)).toHaveLength(0);
-});
+}));

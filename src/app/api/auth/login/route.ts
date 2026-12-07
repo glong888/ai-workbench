@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getLoginAccountSummary, login, revokeSession, sessionSeconds, setUserAvatar } from "@/db/identity";
 import { checkAuthOrigin, sessionCookie } from "@/lib/auth";
 import { readAuthBody } from "@/lib/auth-body";
+import { resolveClientIp } from "@/lib/client-ip";
 import {
   AVATAR_MAX_BODY_BYTES,
   AVATAR_SIZE_ERROR,
@@ -36,7 +37,7 @@ export async function POST(request: Request) {
   if (avatarData !== undefined && avatarData !== null && typeof avatarData !== "string") {
     return NextResponse.json({ error: "头像数据格式有误" }, { status: 400, headers });
   }
-  const result = await login(username, password);
+  const result = await login(username, password, { clientIp: resolveClientIp(request) });
   if (result.status !== "ok") {
     if (result.status === "limited") {
       return NextResponse.json(
