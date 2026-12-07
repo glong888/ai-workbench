@@ -15,6 +15,7 @@ import {
   type AntigravityCursorPreferences,
   type AntigravityCursorTheme,
 } from "@/lib/antigravity-cursor-prefs";
+import { STARFIELD_PREFS_EVENT } from "@/lib/starfield-prefs";
 
 export {
   ANTIGRAVITY_FEELS,
@@ -320,7 +321,13 @@ function detectPageIsLight(): boolean {
   try {
     const html = document.documentElement;
     const body = document.body;
-    if (html.classList.contains("dark") || body?.classList.contains("dark")) return false;
+    if (
+      html.classList.contains("ag-starfield-active") ||
+      html.classList.contains("dark") ||
+      body?.classList.contains("dark")
+    ) {
+      return false;
+    }
     if (html.classList.contains("light") || body?.classList.contains("light")) return true;
     const bg = getComputedStyle(body || html).backgroundColor;
     const m = bg?.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
@@ -1113,6 +1120,7 @@ export class AntigravityCursorController {
     document.addEventListener("focusout", this.onFocusChange, true);
     window.addEventListener("scroll", this.onScroll, { passive: true, capture: true });
     window.addEventListener("resize", this.onResize, { passive: true });
+    window.addEventListener(STARFIELD_PREFS_EVENT, this.onStarfieldThemeChange);
 
     if (window.matchMedia) {
       this.mql = window.matchMedia("(prefers-color-scheme: dark)");
@@ -1137,6 +1145,7 @@ export class AntigravityCursorController {
     document.removeEventListener("focusout", this.onFocusChange, true);
     window.removeEventListener("scroll", this.onScroll, true);
     window.removeEventListener("resize", this.onResize);
+    window.removeEventListener(STARFIELD_PREFS_EVENT, this.onStarfieldThemeChange);
     if (this.scrollRehitTimer !== null) {
       window.clearTimeout(this.scrollRehitTimer);
       this.scrollRehitTimer = null;
@@ -1169,6 +1178,16 @@ export class AntigravityCursorController {
       this.isLight = this.resolveIsLight();
       this.syncVisualVars();
     }
+  };
+
+  private onStarfieldThemeChange = (): void => {
+    // 极光银河星云切换后在下一微任务重新评估明暗光学态
+    queueMicrotask(() => {
+      if (this.destroyed || this.options.theme !== "auto") return;
+      this.isLight = this.resolveIsLight();
+      this.syncVisualVars();
+      this.wake();
+    });
   };
 
   private onResize = (): void => {

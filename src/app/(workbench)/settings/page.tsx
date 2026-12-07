@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ClientPage, apiRequest, useApi } from "@/components/ClientPage";
 import { AntigravityCursorSettingsSection } from "@/components/AntigravityCursor";
+import { AuroraStarfieldSettingsSection } from "@/components/AuroraStarfield";
 import { AvatarDisplay } from "@/components/AvatarDisplay";
 import { PasswordField } from "@/components/PasswordField";
 import { PasswordStrengthIndicator } from "@/components/PasswordStrengthIndicator";
@@ -222,6 +223,7 @@ export default function SettingsPage() {
           <div><dt><Link className="text-link" href="/finance#subscriptions">已记录订阅</Link></dt><dd>{data.profile.username ? data.workspace.subscriptions : "—"}</dd></div>
         </dl>
       </section>
+      <AuroraStarfieldSettingsSection />
       <AntigravityCursorSettingsSection />
       <section className="panel" aria-labelledby="security-heading">
         <div className="panel-header"><h2 id="security-heading">登录与安全</h2><LockKeyhole size={21} aria-hidden="true" /></div>

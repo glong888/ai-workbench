@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AdminProvider } from "@/components/AdminContext";
 import { AntigravityCursorMount } from "@/components/AntigravityCursor";
+import { AuroraStarfieldMount, AuroraStarfieldToggleButton } from "@/components/AuroraStarfield";
 import { FeedbackModal } from "@/components/FeedbackModal";
 import { ReleaseNotice } from "@/components/ReleaseNotice";
 import { ToastProvider } from "@/components/ToastProvider";
@@ -47,6 +48,7 @@ export function AppShell({ children, username, teamAlias, isAdmin = false }: { c
   return (
     <ToastProvider position="top-right">
       <AdminProvider isAdmin={isAdmin}>
+        <AuroraStarfieldMount />
         <AntigravityCursorMount />
         <div className="app-shell">
           <a className="skip-link" href="#workspace-content">跳到主要内容</a>
@@ -73,6 +75,7 @@ export function AppShell({ children, username, teamAlias, isAdmin = false }: { c
                   <GitHubMark size={15} />
                   <span>GitHub</span>
                 </a>
+                <AuroraStarfieldToggleButton />
                 <button
                   type="button"
                   className="button small shell-feedback-btn"
