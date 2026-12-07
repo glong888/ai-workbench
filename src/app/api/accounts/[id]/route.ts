@@ -76,7 +76,7 @@ export const PATCH = withWorkspace(async (request, context: Context) => {
     try {
       account = updateAccount(
         id,
-        { ...body, baseUrl: resolvedBaseUrl, credentialKind: adapter === "sub2api" ? "model_key" : body.credentialKind },
+        { ...body, baseUrl: resolvedBaseUrl, credentialKind: adapter === "sub2api" || adapter === "deepseek" ? "model_key" : body.credentialKind },
         { clearSub2ApiHistory },
       );
       if (reconfigure && account) queueSyncRequest(id);

@@ -2,13 +2,15 @@ import { NextResponse } from "next/server";
 import { withWorkspace } from "@/lib/auth";
 import { listAccounts, listSubscriptions } from "@/db/repositories";
 import { readMonthBill } from "@/db/finance";
-import { readCodexConnectors, readWorkbuddyConnectors } from "@/db/identity";
+import { readCodexConnectors, readDshConnectors, readWorkbuddyConnectors } from "@/db/identity";
 import { listNewsItems } from "@/db/news";
 import { readUserCodexAnalyticsDays } from "@/db/codex-usage";
 import { readUserWorkbuddyAnalyticsDays } from "@/db/workbuddy-usage";
+import { readUserDshAnalyticsDays } from "@/db/dsh-usage";
 import { readHomeSharedQuotas, readUserGeminiAnalyticsDays } from "@/db/shared-quota";
 import { codexConnectorEnabled } from "@/lib/codex-connector";
 import { workbuddyConnectorEnabled } from "@/lib/workbuddy-connector";
+import { dshConnectorEnabled } from "@/lib/dsh-connector";
 import { workspaceId } from "@/lib/workspace";
 import { listOverviewGlmAccounts, listOverviewUsageAccounts, readAnalyticsDays } from "@/db/usage-analytics";
 import { dateInTimezone, todayInTimezone } from "@/lib/time";
@@ -26,6 +28,7 @@ export const GET = withWorkspace(() => {
   const geminiDays = readUserGeminiAnalyticsDays(workspaceId(), start, analyticsToday);
   const codexDays = readUserCodexAnalyticsDays(workspaceId(), start, analyticsToday);
   const workbuddyDays = readUserWorkbuddyAnalyticsDays(workspaceId(), start, analyticsToday);
+  const dshDays = readUserDshAnalyticsDays(workspaceId(), start, analyticsToday);
   const usage = summarizeUsage(analyticsToday, usageAccounts.map(({ id, name, adapter, createdAt, archivedAt, firstDate }) => ({
     id,
     name,
@@ -34,7 +37,7 @@ export const GET = withWorkspace(() => {
     active: adapter === "sub2api",
     firstDate,
     days: readAnalyticsDays(id, start, analyticsToday),
-  })), geminiDays, codexDays, glmAccounts, workbuddyDays);
+  })), geminiDays, codexDays, glmAccounts, workbuddyDays, dshDays);
   const newsItems = listNewsItems({ limit: 4 });
   const topDigest = newsItems.find((item) => item.digest && item.digest.entries.length > 0);
   const latestNews = topDigest?.digest
@@ -62,10 +65,14 @@ export const GET = withWorkspace(() => {
   const workbuddyReport = workbuddyConnectorEnabled()
     ? readWorkbuddyConnectors(workspaceId()).find(({ mode }) => mode === "local")?.report ?? null
     : null;
+  const dshReport = dshConnectorEnabled()
+    ? readDshConnectors(workspaceId()).find(({ mode }) => mode === "local")?.report ?? null
+    : null;
 
   return NextResponse.json({ today, timezone: process.env.AIW_TIMEZONE || "Asia/Shanghai", accounts, subscriptions: listSubscriptions(),
     personalCodex: codexConnectorEnabled() ? { report: readCodexConnectors(workspaceId()).find(({ mode }) => mode === "local")?.report ?? null } : null,
     personalWorkbuddy: workbuddyReport ? { report: workbuddyReport } : null,
+    personalDsh: dshReport ? { report: dshReport } : null,
     sharedQuotas: readHomeSharedQuotas(workspaceId()),
     latestNews,
     usage, bill: readMonthBill(analyticsToday.slice(0, 7), analyticsToday) });

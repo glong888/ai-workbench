@@ -35,6 +35,9 @@ function buildTroubleshootingHint(adapter: Account["adapter"], secret: string, r
   if (adapter === "glmcoding" && isAuthErr) {
     return `${rawMessage}（请确认该 Key 来自智谱开放平台 open.bigmodel.cn 且已开通 GLM Coding Plan）`;
   }
+  if (adapter === "deepseek" && isAuthErr) {
+    return `${rawMessage}（请确认该 Key 来自 DeepSeek 官方平台 platform.deepseek.com 且未被撤销）`;
+  }
   return rawMessage;
 }
 

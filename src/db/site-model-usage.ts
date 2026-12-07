@@ -121,6 +121,39 @@ function readWorkbuddyRecords(start: string, end: string) {
   }));
 }
 
+interface DshRow {
+  user_id: number;
+  model: string;
+  usage_date: string;
+  requests: number | null;
+  tokens: number | null;
+  cost_cny: number | null;
+}
+
+function readDshRecords(start: string, end: string) {
+  const rows = getIdentityDb().prepare(`
+    SELECT d.user_id, d.model, d.usage_date,
+      SUM(d.requests) AS requests,
+      SUM(d.total_tokens) AS tokens,
+      SUM(d.estimated_cost_cny) AS cost_cny
+    FROM dsh_usage_daily d
+    JOIN users u ON u.id = d.user_id
+    WHERE u.disabled_at IS NULL
+      AND d.usage_date BETWEEN ? AND ?
+    GROUP BY d.user_id, d.model, d.usage_date
+  `).all(start, end) as unknown as DshRow[];
+  return rows.map((row): SiteModelUsageRecord => ({
+    model: String(row.model),
+    userId: Number(row.user_id),
+    date: String(row.usage_date),
+    requests: row.requests === null ? null : Number(row.requests),
+    tokens: row.tokens === null ? null : Number(row.tokens),
+    source: "dsh",
+    costCurrency: row.cost_cny !== null && Number(row.cost_cny) > 0 ? "CNY" : null,
+    costAmount: row.cost_cny !== null && Number(row.cost_cny) > 0 ? Math.round(Number(row.cost_cny) * SUB2API_MONEY_SCALE) : null,
+  }));
+}
+
 function readGeminiRecords(start: string, end: string) {
   const startMs = Date.parse(`${start}T00:00:00+08:00`);
   const endMs = Date.parse(`${end}T00:00:00+08:00`) + 86_400_000;
@@ -167,6 +200,7 @@ export function readSiteModelUsage(period: UsagePeriod, date: string, today: str
     ...relayRecords,
     ...readCodexRecords(ranges.previousStart, ranges.end),
     ...readWorkbuddyRecords(ranges.previousStart, ranges.end),
+    ...readDshRecords(ranges.previousStart, ranges.end),
     ...readGeminiRecords(ranges.previousStart, ranges.end),
   ];
   const rows = aggregateSiteModelUsage(records, { start: ranges.start, dates: ranges.dates });

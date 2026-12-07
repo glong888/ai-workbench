@@ -111,17 +111,19 @@ function CostRanking({ users, currency, periodDays }: { users: TeamMember[]; cur
   })).sort((a, b) => compare(a.cost?.knownTotal ?? null, b.cost?.knownTotal ?? null) || a.member.label.localeCompare(b.member.label));
   const hasAnySpend = ranked.some(({ cost }) => cost?.knownTotal != null);
   const hasAnyGemini = ranked.some(({ member }) => (member.gemini?.costUsd ?? 0) > 0);
+  const hasAnyDsh = ranked.some(({ member }) => (member.dsh?.costCny ?? 0) > 0);
 
   return <>
     {!hasAnySpend && (
       <p className="empty">
-        {hasAnyGemini ? "本周期暂无已知花费（展开成员可查看 Gemini 等效消耗）" : "该币种本周期暂无已知金额"}
+        {hasAnyGemini || hasAnyDsh ? "本周期暂无已知花费（展开成员可查看 Gemini / DeepSeek 估算消耗）" : "该币种本周期暂无已知金额"}
       </p>
     )}
     <ol className={`${styles.ranking} ${styles.costRanking}`} role="list">{ranked.map(({ member, cost }, index) => {
       const rank = cost?.knownTotal != null ? index + 1 : "—";
       const gem = member.gemini && member.gemini.costUsd > 0 ? member.gemini : null;
-      const canExpand = Boolean(cost || gem || member.unpricedApiRows > 0 || member.unknownPlanCurrency);
+      const dsh = member.dsh && member.dsh.costCny > 0 ? member.dsh : null;
+      const canExpand = Boolean(cost || gem || dsh || member.unpricedApiRows > 0 || member.unknownPlanCurrency);
       const row = <>
         <span className={styles.rank} aria-hidden="true">{rank}</span>
         <div className={styles.nameWrap}>
@@ -155,6 +157,15 @@ function CostRanking({ users, currency, periodDays }: { users: TeamMember[]; cur
                 </dd>
               </div>
             )}
+            {dsh && (
+              <div>
+                <dt>DeepSeek 官方估算</dt>
+                <dd>
+                  ¥{dsh.costCny.toFixed(2)}
+                  <small>{formatUsageCount(dsh.tokens)} Tokens · {formatUsageCount(dsh.requests)} 次（按官方峰谷价估算）</small>
+                </dd>
+              </div>
+            )}
           </dl>
         </details> : <div className={styles.row}>{row}</div>}
       </li>;
@@ -171,7 +182,8 @@ function TeamRankings({ period, date, setToday, metric, setMetric, currencyChoic
   const reportedToday = data?.today;
   const hasForeignCurrency = Boolean(data?.currencies.some((c) => c !== "CNY"));
   const hasAnyGemini = Boolean(data?.users.some((u) => (u.gemini?.tokens ?? 0) > 0 || (u.gemini?.requests ?? 0) > 0));
-  const defaultCurrency = hasForeignCurrency ? CNY_UNIFIED : (data?.currencies[0] ?? (hasAnyGemini ? "CNY" : undefined));
+  const hasAnyDsh = Boolean(data?.users.some((u) => (u.dsh?.costCny ?? 0) > 0));
+  const defaultCurrency = hasForeignCurrency ? CNY_UNIFIED : (data?.currencies[0] ?? (hasAnyGemini || hasAnyDsh ? "CNY" : undefined));
   const currency = currencyChoice === CNY_UNIFIED && hasForeignCurrency
     ? CNY_UNIFIED
     : data?.currencies.includes(currencyChoice)

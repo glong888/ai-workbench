@@ -7,7 +7,7 @@ import { ClientPage, useApi } from "@/components/ClientPage";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { ModelEfficiency } from "@/components/ModelEfficiency";
 import { useAccountRefresh } from "@/components/useAccountRefresh";
-import { CODEX_ANALYTICS_ACCOUNT_ID, GEMINI_ANALYTICS_ACCOUNT_ID, WORKBUDDY_ANALYTICS_ACCOUNT_ID, groupCosts, stepUsagePeriod, sumReported, usageDates, usagePeriods, type AnalyticsAccount, type AnalyticsDay, type UsageMetric, type UsagePeriod } from "@/lib/usage-analytics";
+import { CODEX_ANALYTICS_ACCOUNT_ID, DSH_ANALYTICS_ACCOUNT_ID, GEMINI_ANALYTICS_ACCOUNT_ID, WORKBUDDY_ANALYTICS_ACCOUNT_ID, groupCosts, stepUsagePeriod, sumReported, usageDates, usagePeriods, type AnalyticsAccount, type AnalyticsDay, type UsageMetric, type UsagePeriod } from "@/lib/usage-analytics";
 import { formatUsageCost, formatUsageCount } from "@/lib/usage-format";
 
 interface UsageResponse {
@@ -84,8 +84,13 @@ export default function UsageAnalyticsPage() {
   const isGeminiSource = account?.id === GEMINI_ANALYTICS_ACCOUNT_ID;
   const isCodexSource = account?.id === CODEX_ANALYTICS_ACCOUNT_ID;
   const isWorkbuddySource = account?.id === WORKBUDDY_ANALYTICS_ACCOUNT_ID;
-  const isLocalSynced = isGeminiSource || isCodexSource || isWorkbuddySource;
-  const metricLabels = isGeminiSource ? { tokens: "Tokens", requests: "请求数", actualCost: "等效官方价" } : metrics;
+  const isDshSource = account?.id === DSH_ANALYTICS_ACCOUNT_ID;
+  const isLocalSynced = isGeminiSource || isCodexSource || isWorkbuddySource || isDshSource;
+  const metricLabels = isGeminiSource
+    ? { tokens: "Tokens", requests: "请求数", actualCost: "等效官方价" }
+    : isDshSource
+      ? { tokens: "Tokens", requests: "请求数", actualCost: "官方估算" }
+      : metrics;
   const syncing = account && refreshing.has(account.id);
 
   return <ClientPage>
@@ -101,7 +106,7 @@ export default function UsageAnalyticsPage() {
         <select className="analytics-input" aria-label="用量账户" value={account?.id ?? ""} disabled={!meta?.accounts.length} onChange={(event) => {
           window.history.pushState(null, "", `/ai/usage?account=${encodeURIComponent(event.target.value)}`); setSelection(null);
         }}>
-          {!meta?.accounts.length && <option value="">{meta ? "暂无 Sub2API、Gemini、Codex 或 WorkBuddy 同步数据" : "读取账户…"}</option>}
+          {!meta?.accounts.length && <option value="">{meta ? "暂无 Sub2API、Gemini、Codex、WorkBuddy 或 DeepSeek Harness 同步数据" : "读取账户…"}</option>}
           {meta?.accounts.map((item) => <option key={item.id} value={item.id}>{item.name}{item.archived ? "（已归档）" : ""}</option>)}
         </select>
         <div className="filters" role="group" aria-label="统计周期">{entries(usagePeriods).map(([key, label]) => <button key={key} type="button" className={`filter${period === key ? " active" : ""}`} aria-pressed={period === key}
@@ -118,7 +123,7 @@ export default function UsageAnalyticsPage() {
     {error && <div className="notice page-error" role="alert">{error} <button className="button small" onClick={() => void refresh()}>重新读取</button>{accountId && <button className="button small" onClick={() => { window.history.pushState(null, "", "/ai/usage"); setSelection(null); }}>返回默认账户</button>}</div>}
     {!data ? !error && <div className="empty" role="status">正在读取用量…</div> : <>
       <div className="analytics-context">
-        <span>{data.start}{data.end !== data.start && ` 至 ${data.end}`} · 北京时间{isGeminiSource ? " · 来自你的 Gemini 共享/独享同步（等效官方价仅供参考，不计入 API 实扣）" : isCodexSource ? " · 来自你的 Codex 本机定时同步（仅统计请求数与 Tokens，不计入 API 实扣）" : isWorkbuddySource ? " · 来自你的 WorkBuddy 本机定时同步（仅统计请求数与 Tokens，不计入 API 实扣）" : ""}</span>
+        <span>{data.start}{data.end !== data.start && ` 至 ${data.end}`} · 北京时间{isGeminiSource ? " · 来自你的 Gemini 共享/独享同步（等效官方价仅供参考，不计入 API 实扣）" : isCodexSource ? " · 来自你的 Codex 本机定时同步（仅统计请求数与 Tokens，不计入 API 实扣）" : isWorkbuddySource ? " · 来自你的 WorkBuddy 本机定时同步（仅统计请求数与 Tokens，不计入 API 实扣）" : isDshSource ? " · 来自你的 DeepSeek Harness 本机定时同步（默认仅统计 deepseek-official 官方渠道，按官方峰谷单价估算 CNY 花费，不计入中转站 API 实扣）" : ""}</span>
         <span>有记录：{data.days.length} / {dates.length} 天</span>
       </div>
       <dl className="analytics-summary">

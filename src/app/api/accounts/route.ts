@@ -12,20 +12,25 @@ import {
   sub2apiBaseUrl,
 } from "@/lib/validation";
 import { createAccount, listAccounts, queueSyncRequest } from "@/db/repositories";
-import { readCodexConnectors } from "@/db/identity";
+import { readCodexConnectors, readDshConnectors } from "@/db/identity";
 import { readHomeSharedQuotas } from "@/db/shared-quota";
 import { codexConnectorEnabled } from "@/lib/codex-connector";
+import { dshConnectorEnabled } from "@/lib/dsh-connector";
 import { isSub2ApiKey } from "@/lib/sub2api";
 import { workspaceId } from "@/lib/workspace";
 
 export const GET = withWorkspace(() => {
   const userId = workspaceId();
+  const dshReport = dshConnectorEnabled()
+    ? readDshConnectors(userId).find(({ mode }) => mode === "local")?.report ?? null
+    : null;
   return NextResponse.json({
     accounts: listAccounts(),
     sharedQuotas: readHomeSharedQuotas(userId),
     personalCodex: codexConnectorEnabled()
       ? { report: readCodexConnectors(userId).find(({ mode }) => mode === "local")?.report ?? null }
       : null,
+    personalDsh: dshReport ? { report: dshReport } : null,
   });
 });
 
@@ -57,7 +62,11 @@ export const POST = withWorkspace(async (request) => {
     } else if (body.baseUrl) {
       throw new Error("该适配器不支持自定义站点地址");
     }
-    const account = createAccount({ ...body, baseUrl, credentialKind: isSub2Api ? "model_key" : body.credentialKind });
+    const account = createAccount({
+      ...body,
+      baseUrl,
+      credentialKind: isSub2Api || body.adapter === "deepseek" ? "model_key" : body.credentialKind,
+    });
     queueSyncRequest(account.id);
     return NextResponse.json({ account }, { status: 201 });
   } catch (error) {

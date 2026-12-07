@@ -20,6 +20,7 @@ export interface AdapterResult {
   weeklyPercent?: number | null;
   weeklyResetAt?: string | null;
   planTier?: string | null;
+  currency?: string | null;
   sub2api?: Sub2ApiSnapshot;
   glmCoding?: GlmCodingSnapshot;
 }

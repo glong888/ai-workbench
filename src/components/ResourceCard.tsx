@@ -4,7 +4,7 @@ import type { Account, AdapterName, CodexSnapshot, GlmCodingSnapshot } from "@/l
 import { Sub2ApiUsage } from "@/components/Sub2ApiUsage";
 import { WeeklyQuotaReset } from "@/components/WeeklyQuotaReset";
 
-const adapterLabels: Record<AdapterName, string> = { sub2api: "Sub2API", glmcoding: "GLM Coding Plan", opencodego: "OpenCode Go", newapi: "New API", oneapi: "One API", manual: "手动", codex: "ChatGPT · Codex" };
+const adapterLabels: Record<AdapterName, string> = { sub2api: "Sub2API", glmcoding: "GLM Coding Plan", opencodego: "OpenCode Go", newapi: "New API", oneapi: "One API", manual: "手动", codex: "ChatGPT · Codex", deepseek: "DeepSeek 官方" };
 
 function displayQuota(value: number | null, quotaPerUnit: number | null, currency: string): string {
   if (value === null) return "未知";
@@ -97,6 +97,7 @@ export function ResourceCard({ account, onRefresh, refreshing = false, balanceOn
   const codex = account.codexUsage;
   const hasSnapshot = isCodex || isGlm || isSub2Api;
   const snapshotUsage = isCodex ? codex : isGlm ? glm : sub2apiUsage;
+  const isDeepSeek = account.adapter === "deepseek";
   const isPlanWindow = usage?.source !== "manual" && account.adapter === "opencodego";
   const syncStatus = hasSnapshot ? snapshotUsage?.status : usage?.status;
   const status = syncStatus === "error" ? "error" : syncStatus === "stale" || syncStatus === "partial" ? "stale" : "";
@@ -104,7 +105,7 @@ export function ResourceCard({ account, onRefresh, refreshing = false, balanceOn
   const sampledAt = hasSnapshot ? snapshotUsage?.sampledAt : usage?.updatedAt;
   const weeklyReset = weeklyResetNow === undefined ? undefined : { now: weeklyResetNow, sampledAt: status === "error" || syncStatus === "stale" ? null : sampledAt ?? null };
   const tier = isCodex ? codex?.snapshot?.tier : isGlm ? glm?.snapshot?.tier : usage?.planTier;
-  return <article id={`account-${account.id}`} className={`resource-card${balanceOnly && isSub2Api ? " resource-wallet-compact" : ""}`} aria-label={account.name} data-ag-spotlight="">
+  return <article id={`account-${account.id}`} className={`resource-card${balanceOnly && (isSub2Api || isDeepSeek) ? " resource-wallet-compact" : ""}`} aria-label={account.name} data-ag-spotlight="">
     <div className="resource-top">
       <div><h3 className="resource-name">{account.name}</h3><div className="resource-sub">{adapterLabels[account.adapter]}{tier ? ` · ${tier}` : ""}</div></div>
       {account.adapter !== "manual" && <button type="button" className="icon-button" data-ag-label="刷新" onClick={() => onRefresh(account)} title={refreshing ? "正在刷新" : "刷新用量"} aria-label={`刷新 ${account.name} 用量`} disabled={refreshing} aria-busy={refreshing}>{refreshing ? <LoaderCircle size={15} className="sync-spinner" /> : <RefreshCw size={15} />}</button>}
@@ -115,6 +116,16 @@ export function ResourceCard({ account, onRefresh, refreshing = false, balanceOn
         <PlanBar label="本周额度" remaining={remainingPercent(usage?.weeklyPercent)} resetAt={usage?.weeklyResetAt ?? null} weeklyReset={weeklyReset} />
         <PlanBar label="本月额度" remaining={usage?.planRemainingQuota ?? null} resetAt={usage?.planResetAt ?? null} />
       </div>
+    ) : isDeepSeek ? (
+      <dl className="resource-metrics">
+        <div><dt>当前总余额</dt><dd>{displayQuota(usage?.balanceQuota ?? null, account.quotaPerUnit, account.currency)}</dd></div>
+        {!balanceOnly && usage?.planRemainingQuota != null && usage.planRemainingQuota > 0 && (
+          <div><dt>其中赠金</dt><dd>{displayQuota(usage.planRemainingQuota, account.quotaPerUnit, account.currency)}</dd></div>
+        )}
+        {!balanceOnly && usage?.consumedQuota != null && (
+          <div><dt>今日余额减少</dt><dd>{displayQuota(usage.consumedQuota, account.quotaPerUnit, account.currency)}</dd></div>
+        )}
+      </dl>
     ) : (
       <dl className="resource-metrics">
         <div><dt>当前余额</dt><dd>{displayQuota(usage?.balanceQuota ?? null, account.quotaPerUnit, account.currency)}</dd></div>

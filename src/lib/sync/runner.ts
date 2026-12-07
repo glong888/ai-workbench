@@ -90,7 +90,12 @@ export async function syncAccount(accountId: number, trigger: "manual" | "worker
       }
     }
     if (result.rollingPercent != null || result.weeklyPercent != null || (account.adapter === "opencodego" && result.planRemainingQuota !== null)) source = "plan_window";
+    else if (account.adapter === "deepseek" && consumed === null && result.balanceQuota !== null) source = "balance";
     else if (consumed === null) source = "unknown";
+
+    const status = source === "plan_window" || (account.adapter === "deepseek" && result.balanceQuota !== null)
+      ? "ok"
+      : (result.consumedToday === null ? "partial" : "ok");
 
     upsertDailyUsage({
       accountId,
@@ -105,13 +110,23 @@ export async function syncAccount(accountId: number, trigger: "manual" | "worker
       weeklyResetAt: result.weeklyResetAt ?? null,
       planTier: result.planTier ?? null,
       source,
-      status: source === "plan_window" ? "ok" : (result.consumedToday === null ? "partial" : "ok"),
+      status,
     });
     addUsageSample(accountId, result.balanceQuota, result.usedQuota);
-    updateCapabilities(accountId, result.capabilities, result.quotaPerUnit, nowIso());
-    const status = source === "plan_window" ? "ok" : (result.consumedToday === null ? "partial" : "ok");
+    updateCapabilities(
+      accountId,
+      result.capabilities,
+      result.quotaPerUnit,
+      nowIso(),
+      account.adapter === "deepseek" && result.currency ? result.currency : undefined,
+    );
     finishSyncRun(runId, status, null, result.capabilities);
-    return { status, message: status === "ok" ? "同步完成" : "余额已更新，今日统计接口不可用" };
+    const message = account.adapter === "deepseek"
+      ? "DeepSeek 官方余额已同步"
+      : status === "ok"
+        ? "同步完成"
+        : "余额已更新，今日统计接口不可用";
+    return { status, message };
   } catch (error) {
     const message = sanitizeAdapterError(error, secret);
     if (account.adapter === "sub2api") markSub2ApiUsageError(accountId);

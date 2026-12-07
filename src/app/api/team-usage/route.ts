@@ -3,6 +3,7 @@ import { hasWorkspaceDb } from "@/db/client";
 import { listWorkspaceUsers, sessionUser, getUserProfile } from "@/db/identity";
 import { readTeamCodexUsageByUser } from "@/db/codex-usage";
 import { readTeamWorkbuddyUsageByUser } from "@/db/workbuddy-usage";
+import { readTeamDshUsageByUser } from "@/db/dsh-usage";
 import { readTeamGeminiUsageByUser } from "@/db/shared-quota";
 import { readTeamUsage } from "@/db/team-usage";
 import { requestToken } from "@/lib/auth";
@@ -44,6 +45,7 @@ export async function GET(request: Request) {
   const geminiByUser = readTeamGeminiUsageByUser(start, end);
   const codexByUser = readTeamCodexUsageByUser(start, end);
   const workbuddyByUser = readTeamWorkbuddyUsageByUser(start, end);
+  const dshByUser = readTeamDshUsageByUser(start, end);
   const users = listWorkspaceUsers().map(({ id, teamAlias, hideTeamSpend }) => inWorkspace(id, () => {
     const { requestDates, tokenDates, ...base } = hasWorkspaceDb() ? readTeamUsage(start, end) : emptySummary;
     const hideSpendForViewer = hideTeamSpend && id !== user.id;
@@ -55,12 +57,22 @@ export async function GET(request: Request) {
     const codexDates = codexUsage?.dates ?? [];
     const wbUsage = workbuddyByUser.get(id);
     const wbDates = wbUsage?.dates ?? [];
-    const mergedRequests = base.requests === null && !gem && !codexUsage && !wbUsage
+    const dshUsage = dshByUser.get(id);
+    const dshDates = dshUsage?.dates ?? [];
+    const dshSummary = dshUsage
+      ? {
+          requests: dshUsage.requests,
+          tokens: dshUsage.tokens,
+          costCny: hideSpendForViewer ? 0 : dshUsage.costCny,
+          activeDays: dshDates.length,
+        }
+      : null;
+    const mergedRequests = base.requests === null && !gem && !codexUsage && !wbUsage && !dshUsage
       ? null
-      : (base.requests ?? 0) + (gem?.requests ?? 0) + (codexUsage?.requests ?? 0) + (wbUsage?.requests ?? 0);
-    const mergedTokens = base.tokens === null && !gem && !codexUsage && !wbUsage
+      : (base.requests ?? 0) + (gem?.requests ?? 0) + (codexUsage?.requests ?? 0) + (wbUsage?.requests ?? 0) + (dshUsage?.requests ?? 0);
+    const mergedTokens = base.tokens === null && !gem && !codexUsage && !wbUsage && !dshUsage
       ? null
-      : (base.tokens ?? 0) + (gem?.tokens ?? 0) + (codexUsage?.tokens ?? 0) + (wbUsage?.tokens ?? 0);
+      : (base.tokens ?? 0) + (gem?.tokens ?? 0) + (codexUsage?.tokens ?? 0) + (wbUsage?.tokens ?? 0) + (dshUsage?.tokens ?? 0);
     const profile = getUserProfile(id);
     const visibleBase = hideSpendForViewer
       ? {
@@ -78,10 +90,11 @@ export async function GET(request: Request) {
       ...visibleBase,
       ...(hideSpendForViewer ? { spendHidden: true } : {}),
       ...(gem ? { apiRequests: base.requests, apiTokens: base.tokens, gemini: gem } : {}),
+      ...(dshSummary ? { dsh: dshSummary } : {}),
       requests: mergedRequests,
       tokens: mergedTokens,
-      requestDays: new Set([...requestDates, ...geminiDates, ...codexDates, ...wbDates]).size,
-      tokenDays: new Set([...tokenDates, ...geminiDates, ...codexDates, ...wbDates]).size,
+      requestDays: new Set([...requestDates, ...geminiDates, ...codexDates, ...wbDates, ...dshDates]).size,
+      tokenDays: new Set([...tokenDates, ...geminiDates, ...codexDates, ...wbDates, ...dshDates]).size,
     };
   }));
 

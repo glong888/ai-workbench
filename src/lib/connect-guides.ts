@@ -135,10 +135,29 @@ export const ADAPTER_CONNECT_GUIDES: Record<Exclude<Account["adapter"], "codex" 
     defaultCurrency: "USD",
     defaultNamePlaceholder: "例如：OpenCode Go",
   },
+  deepseek: {
+    adapter: "deepseek",
+    title: "DeepSeek 官方余额",
+    badge: "实时总余额（充值 + 赠金）",
+    shortDesc: "填入任意一个有效的 DeepSeek 官方 sk- Key，即可同步整户实时余额（赠金 + 充值余额），不会与 DeepSeek Harness 用量重复计费。",
+    needsBaseUrl: false,
+    urlPlaceholder: "",
+    keyLabel: "DeepSeek 官方 API Key（sk- 开头）",
+    keyPlaceholder: "sk-xxxxxxxxxxxxxxxx",
+    steps: [
+      "登录 platform.deepseek.com →「API keys」页面，复制该账号下任意一个有效 API Key（无需填写站点地址）。",
+      "任意一个 Key 读取的都是整个 DeepSeek 账号的总余额（包含赠金与充值余额），不需要填多个 Key。",
+      "点「先测试连接」验证通过后保存；如需同时看按天 / 按模型 Token 与峰谷花费明细，可搭配「DeepSeek 本机同步」。",
+    ],
+    pitfall: "DeepSeek 官方接口仅开放账户余额查询（/user/balance），未开放历史账单与 Token 明细；每日模型与 Token 统计请配合 DeepSeek Harness 本机同步使用。",
+    defaultCurrency: "CNY",
+    defaultNamePlaceholder: "例如：DeepSeek 官方账户",
+  },
 };
 
 export function capabilityDisplayLabel(key: string, adapter: Account["adapter"]): string {
   if (adapter === "sub2api" && key === "account") return "Key 用量接口";
+  if (adapter === "deepseek" && key === "account") return "官方余额接口";
   if (adapter === "glmcoding") {
     return ({ account: "账户认证", plan: "套餐用量", fiveHour: "5 小时额度", weekly: "周额度", mcp: "MCP 额度" } as Record<string, string>)[key] || key;
   }

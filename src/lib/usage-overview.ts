@@ -7,7 +7,7 @@ export interface RankedAmount {
   amount: number;
   requests?: number;
   tokens?: number;
-  sourceKind?: "relay" | "gemini" | "codex" | "workbuddy" | "glm";
+  sourceKind?: "relay" | "gemini" | "codex" | "workbuddy" | "dsh" | "glm";
 }
 
 export interface OverviewGlmAccount {
@@ -84,6 +84,7 @@ function rankCosts(rows: { key: string; name: string; currency: string | null; a
 }
 
 export type OverviewGeminiDay = AnalyticsDay & { equivalentCostUsd?: number };
+export type OverviewDshDay = AnalyticsDay & { estimatedCostCny?: number };
 
 export function summarizeUsage(
   today: string,
@@ -92,6 +93,7 @@ export function summarizeUsage(
   codexDays: AnalyticsDay[] = [],
   glmAccounts: OverviewGlmAccount[] = [],
   workbuddyDays: AnalyticsDay[] = [],
+  dshDays: OverviewDshDay[] = [],
 ) {
   const byDate = new Map<string, AnalyticsDay[]>();
   for (const account of accounts) {
@@ -107,6 +109,8 @@ export function summarizeUsage(
   for (const day of codexDays) codexByDate.set(day.date, day);
   const workbuddyByDate = new Map<string, AnalyticsDay>();
   for (const day of workbuddyDays) workbuddyByDate.set(day.date, day);
+  const dshByDate = new Map<string, OverviewDshDay>();
+  for (const day of dshDays) dshByDate.set(day.date, day);
   const glmByDate = new Map<string, AnalyticsDay[]>();
   for (const account of glmAccounts) {
     for (const day of account.days) {
@@ -140,6 +144,14 @@ export function summarizeUsage(
     const wbTokens = wbDays.reduce((sum, d) => sum + (d.tokens ?? 0), 0);
     const workbuddy = wbDays.length > 0 && (wbRequests > 0 || wbTokens > 0)
       ? { requests: wbRequests, tokens: wbTokens }
+      : null;
+
+    const dshPeriodDays = dates.map((date) => dshByDate.get(date)).filter((d): d is OverviewDshDay => Boolean(d));
+    const dshRequests = dshPeriodDays.reduce((sum, d) => sum + (d.requests ?? 0), 0);
+    const dshTokens = dshPeriodDays.reduce((sum, d) => sum + (d.tokens ?? 0), 0);
+    const dshCostCny = Math.round(dshPeriodDays.reduce((sum, d) => sum + (d.estimatedCostCny ?? 0), 0) * 1_000_000) / 1_000_000;
+    const dsh = dshPeriodDays.length > 0 && (dshRequests > 0 || dshTokens > 0)
+      ? { requests: dshRequests, tokens: dshTokens, costCny: dshCostCny }
       : null;
 
     const glmDays = dates.flatMap((date) => glmByDate.get(date) ?? []);
@@ -191,6 +203,15 @@ export function summarizeUsage(
             tokens: workbuddy.tokens,
           }]
         : []),
+      ...(dsh
+        ? [{
+            key: "dsh",
+            name: "DeepSeek Harness（本机同步）",
+            sourceKind: "dsh" as const,
+            requests: dsh.requests,
+            tokens: dsh.tokens,
+          }]
+        : []),
       ...glmAccounts.map(({ id, name, days: history }) => {
         const periodDays = history.filter((day) => day.date >= start && day.date <= end);
         return {
@@ -209,6 +230,7 @@ export function summarizeUsage(
       ...gemDays.flatMap((day) => day.models),
       ...cdxDays.flatMap((day) => day.models),
       ...wbDays.flatMap((day) => day.models),
+      ...dshPeriodDays.flatMap((day) => day.models),
       ...glmDays.flatMap((day) => day.models),
     ];
     const modelCosts = checkedDays.flatMap((day) => day.models.filter(({ currency }) => currency === day.currency)
@@ -220,12 +242,14 @@ export function summarizeUsage(
       const gemDay = geminiByDate.get(date);
       const cdxDay = codexByDate.get(date);
       const wbDay = workbuddyByDate.get(date);
+      const dshDay = dshByDate.get(date);
       const glmDayRows = glmByDate.get(date) ?? [];
       const allDayRows = [
         ...relayDayRows,
         ...(gemDay ? [gemDay] : []),
         ...(cdxDay ? [cdxDay] : []),
         ...(wbDay ? [wbDay] : []),
+        ...(dshDay ? [dshDay] : []),
         ...glmDayRows,
       ];
       return {
@@ -239,18 +263,19 @@ export function summarizeUsage(
     const coverage = summarizeCoverage(accounts, start, end);
     const apiRequests = sumReported(days.map((day) => day.requests)).value;
     const apiTokens = sumReported(days.map((day) => day.tokens)).value;
-    const requests = apiRequests === null && !gemini && !codex && !workbuddy && !glm
+    const requests = apiRequests === null && !gemini && !codex && !workbuddy && !dsh && !glm
       ? null
-      : (apiRequests ?? 0) + (gemini?.requests ?? 0) + (codex?.requests ?? 0) + (workbuddy?.requests ?? 0) + (glm?.requests ?? 0);
-    const tokens = apiTokens === null && !gemini && !codex && !workbuddy && !glm
+      : (apiRequests ?? 0) + (gemini?.requests ?? 0) + (codex?.requests ?? 0) + (workbuddy?.requests ?? 0) + (dsh?.requests ?? 0) + (glm?.requests ?? 0);
+    const tokens = apiTokens === null && !gemini && !codex && !workbuddy && !dsh && !glm
       ? null
-      : (apiTokens ?? 0) + (gemini?.tokens ?? 0) + (codex?.tokens ?? 0) + (workbuddy?.tokens ?? 0) + (glm?.tokens ?? 0);
+      : (apiTokens ?? 0) + (gemini?.tokens ?? 0) + (codex?.tokens ?? 0) + (workbuddy?.tokens ?? 0) + (dsh?.tokens ?? 0) + (glm?.tokens ?? 0);
 
     const activeSources: string[] = [];
     if ((apiRequests ?? 0) > 0 || (apiTokens ?? 0) > 0 || groupCosts(days).length > 0) activeSources.push("Sub2API");
     if (gemini) activeSources.push("Gemini");
     if (codex) activeSources.push("Codex");
     if (workbuddy) activeSources.push("WorkBuddy");
+    if (dsh) activeSources.push("DeepSeek Harness");
     if (glm) activeSources.push("GLM");
 
     return {
@@ -263,6 +288,7 @@ export function summarizeUsage(
       gemini,
       codex,
       workbuddy,
+      dsh,
       glm,
       activeSources,
       trend,
@@ -286,6 +312,7 @@ export function summarizeUsage(
     hasGemini: geminiDays.length > 0,
     hasCodex: codexDays.length > 0,
     hasWorkbuddy: workbuddyDays.length > 0,
+    hasDsh: dshDays.length > 0,
     hasGlm: glmAccounts.some((a) => a.days.length > 0),
     periods,
     previousMonth: { ...previousMonth, coverage: summarizeCoverage(accounts, previousMonth.start, previousMonth.end) },

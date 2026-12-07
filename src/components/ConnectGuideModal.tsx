@@ -32,11 +32,13 @@ import styles from "@/app/(workbench)/discover/discover.module.css";
 type GuideTarget =
   | "sub2api"
   | "newapi"
+  | "deepseek"
   | "glmcoding"
   | "opencodego"
   | "subscription"
   | "local_shared"
-  | "workbuddy";
+  | "workbuddy"
+  | "dsh";
 
 interface ConnectGuideModalProps {
   initialTarget?: GuideTarget | null;
@@ -64,6 +66,13 @@ const SCENARIO_CARDS: ReadonlyArray<{
     badge: "自动查余额",
     desc: "最常见的开源中转站面板；用个人设置里的「系统访问令牌」自动同步余额。",
     icon: "server",
+  },
+  {
+    id: "deepseek",
+    title: "DeepSeek 官方余额",
+    badge: "实时总余额（充值+赠金）",
+    desc: "填任意一个 DeepSeek 官方 sk- Key 即可查看整户余额，可与本机同步搭配零重算。",
+    icon: "key",
   },
   {
     id: "glmcoding",
@@ -98,6 +107,13 @@ const SCENARIO_CARDS: ReadonlyArray<{
     title: "WorkBuddy 本机同步",
     badge: "单文件脚本 · 自动定时",
     desc: "下载单文件 Windows 同步脚本，免装 Git/Node 自动定时汇总 WorkBuddy Token 与积分。",
+    icon: "laptop",
+  },
+  {
+    id: "dsh",
+    title: "DeepSeek Harness 本机同步",
+    badge: "仅官号防重算 · 峰谷估算",
+    desc: "Windows 零依赖脚本扫描本机 DSH 会话缓存，默认仅统计 deepseek-official 避免与中转站重算。",
     icon: "laptop",
   },
 ];
@@ -145,18 +161,20 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
       ? "sub2api"
       : target === "newapi"
         ? relayVariant
-        : target === "glmcoding"
-          ? "glmcoding"
-          : target === "opencodego"
-            ? "opencodego"
-            : null;
+        : target === "deepseek"
+          ? "deepseek"
+          : target === "glmcoding"
+            ? "glmcoding"
+            : target === "opencodego"
+              ? "opencodego"
+              : null;
   const activeGuide = activeAdapter ? ADAPTER_CONNECT_GUIDES[activeAdapter] : null;
 
   function chooseTarget(next: GuideTarget) {
     setTarget(next);
     setError("");
     setProbeSuccess("");
-    if (next === "sub2api" || next === "newapi" || next === "glmcoding" || next === "opencodego") {
+    if (next === "sub2api" || next === "newapi" || next === "deepseek" || next === "glmcoding" || next === "opencodego") {
       const adapterKey = next === "newapi" ? relayVariant : next;
       const g = ADAPTER_CONNECT_GUIDES[adapterKey];
       setCurrency(g.defaultCurrency);
@@ -196,7 +214,7 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
           currency,
           siteTimezone: "Asia/Shanghai",
           credential: credential.trim(),
-          credentialKind: activeAdapter === "sub2api" ? "model_key" : "account_token",
+          credentialKind: activeAdapter === "sub2api" || activeAdapter === "deepseek" ? "model_key" : "account_token",
         }),
       });
       const supported = Object.entries(res.capabilities)
@@ -226,7 +244,7 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
           currency,
           siteTimezone: "Asia/Shanghai",
           credential: credential.trim(),
-          credentialKind: activeAdapter === "sub2api" ? "model_key" : "account_token",
+          credentialKind: activeAdapter === "sub2api" || activeAdapter === "deepseek" ? "model_key" : "account_token",
         }),
       });
 
@@ -315,7 +333,9 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
       ? "接入指引 · 登记常规包月订阅"
       : target === "workbuddy"
         ? "接入指引 · WorkBuddy 本机用量同步"
-        : target === "local_shared"
+        : target === "dsh"
+          ? "接入指引 · DeepSeek Harness 本机用量同步"
+          : target === "local_shared"
           ? "接入指引 · Gemini（个人独享/共享）与 Codex 本机同步"
           : `接入指引 · ${activeGuide?.title ?? "接入账户"}`;
 
@@ -683,6 +703,39 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
             <div>
               <Link className="button small primary" href="/ai/workbuddy-connector" onClick={onClose}>
                 前往 WorkBuddy 本机同步 <ArrowRight size={14} aria-hidden="true" />
+              </Link>
+            </div>
+          </div>
+
+          <div className={styles.wizardFooter}>
+            <button type="button" className="button" onClick={() => setTarget(null)}>
+              <ArrowLeft size={14} aria-hidden="true" />
+              返回上一页
+            </button>
+            <button type="button" className="button" onClick={onClose}>关闭</button>
+          </div>
+        </div>
+      )}
+
+      {target === "dsh" && (
+        <div className={styles.wizardBody}>
+          <div className={styles.card} style={{ boxShadow: "none", background: "var(--accent-soft)", borderColor: "var(--accent-line)", gap: 10 }}>
+            <div className={styles.cardHead}>
+              <strong style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <Laptop size={16} style={{ color: "var(--cyan)" }} aria-hidden="true" />
+                DeepSeek Harness（dsh）Windows 本机同步
+              </strong>
+              <span className="tag cyan">防重算白名单 · 峰谷单价估算</span>
+            </div>
+            <p className={styles.itemMuted}>
+              下载单文件 PowerShell 脚本后，在 Windows PowerShell 粘贴一键配置命令即可自动识别 <code>DSH_HOME</code> / <code>~/.dsh</code> 并注册每 30 分钟后台静默任务；默认<strong>仅采集 <code>deepseek-official</code> 官方渠道</strong>，自动跳过其他中转站避免重复统计，并结合官方峰谷定价估算 CNY 花费。
+            </p>
+            <p className={styles.itemMuted}>
+              只读扫描 <code>storages/session_projcache/sessions/*.json</code> 中的计数与模型信息，绝不上传对话正文、代码或 API Key；如需查看账户剩余余额，可在上一页同时添加「DeepSeek 官方余额」。
+            </p>
+            <div>
+              <Link className="button small primary" href="/ai/dsh-connector" onClick={onClose}>
+                前往 DeepSeek 本机同步 <ArrowRight size={14} aria-hidden="true" />
               </Link>
             </div>
           </div>

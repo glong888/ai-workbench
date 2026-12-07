@@ -177,7 +177,7 @@ export function updateAccount(
       if (current.adapter === "glmcoding" || nextAdapter === "glmcoding") {
         connection.prepare("DELETE FROM glm_coding_usage WHERE account_id = ?").run(id);
       }
-      if (["newapi", "oneapi", "opencodego"].includes(current.adapter) || ["newapi", "oneapi", "opencodego"].includes(nextAdapter)) {
+      if (["newapi", "oneapi", "opencodego", "deepseek"].includes(current.adapter) || ["newapi", "oneapi", "opencodego", "deepseek"].includes(nextAdapter)) {
         connection.prepare("DELETE FROM usage_samples WHERE account_id = ?").run(id);
         connection.prepare("DELETE FROM usage_daily WHERE account_id = ?").run(id);
         if (targetChanged) connection.prepare("UPDATE accounts SET quota_per_unit = NULL WHERE id = ?").run(id);
@@ -223,8 +223,12 @@ export function getCredential(accountId: number): { secret: string; kind: "accou
   return { secret: decryptSecret(String(row.ciphertext)), kind: row.kind as "account_token" | "model_key" };
 }
 
-export function updateCapabilities(accountId: number, capabilities: object, quotaPerUnit: number | null, lastOkAt: string | null): void {
-  db().prepare("UPDATE accounts SET quota_per_unit = COALESCE(?, quota_per_unit) WHERE id = ?").run(quotaPerUnit, accountId);
+export function updateCapabilities(accountId: number, capabilities: object, quotaPerUnit: number | null, lastOkAt: string | null, currency?: string): void {
+  if (currency) {
+    db().prepare("UPDATE accounts SET quota_per_unit = COALESCE(?, quota_per_unit), currency = ? WHERE id = ?").run(quotaPerUnit, currency, accountId);
+  } else {
+    db().prepare("UPDATE accounts SET quota_per_unit = COALESCE(?, quota_per_unit) WHERE id = ?").run(quotaPerUnit, accountId);
+  }
   db().prepare("UPDATE credentials SET capabilities_json = ?, last_ok_at = COALESCE(?, last_ok_at) WHERE account_id = ?").run(JSON.stringify(capabilities), lastOkAt, accountId);
 }
 

@@ -7,6 +7,7 @@ import { ArrowUpRight, ChevronDown, Compass, LoaderCircle, Pencil, Plus, Refresh
 import { ClientPage, apiRequest, useApi } from "@/components/ClientPage";
 import { CodexQuota } from "@/components/CodexQuota";
 import { ConnectGuideModal } from "@/components/ConnectGuideModal";
+import { DshSnapshot } from "@/components/DshSnapshot";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { Modal } from "@/components/Modal";
 import { ResourceCard } from "@/components/ResourceCard";
@@ -16,11 +17,12 @@ import { UsageTrend } from "@/components/UsageTrend";
 import { useAccountRefresh } from "@/components/useAccountRefresh";
 import { ADAPTER_CONNECT_GUIDES, capabilityDisplayLabel } from "@/lib/connect-guides";
 import type { QuotaReport } from "@/lib/codex-connector";
+import type { DshReport } from "@/lib/dsh-connector";
 import type { HomeSharedQuotaSummary } from "@/lib/shared-quota";
 import type { Account } from "@/lib/types";
 import discoverStyles from "@/app/(workbench)/discover/discover.module.css";
 
-interface AccountResponse { accounts: Account[]; sharedQuotas?: HomeSharedQuotaSummary[]; personalCodex?: { report: QuotaReport | null } | null; }
+interface AccountResponse { accounts: Account[]; sharedQuotas?: HomeSharedQuotaSummary[]; personalCodex?: { report: QuotaReport | null } | null; personalDsh?: { report: DshReport | null } | null; }
 
 const initialAccount = { name: "", kind: "relay" as Account["kind"], adapter: "newapi" as Account["adapter"], baseUrl: "", currency: "USD", siteTimezone: "Asia/Shanghai", credential: "", credentialKind: "account_token" as "account_token" | "model_key" };
 
@@ -63,7 +65,7 @@ function AiPageInner() {
           currency: accountForm.currency,
           siteTimezone: accountForm.siteTimezone,
           credential: accountForm.credential.trim(),
-          credentialKind: accountForm.adapter === "sub2api" ? "model_key" : accountForm.credentialKind,
+          credentialKind: accountForm.adapter === "sub2api" || accountForm.adapter === "deepseek" ? "model_key" : accountForm.credentialKind,
         }),
       });
       const labels = Object.entries(result.capabilities)
@@ -145,7 +147,8 @@ function AiPageInner() {
     accountForm.adapter === "newapi" ||
     accountForm.adapter === "oneapi" ||
     accountForm.adapter === "glmcoding" ||
-    accountForm.adapter === "opencodego"
+    accountForm.adapter === "opencodego" ||
+    accountForm.adapter === "deepseek"
       ? ADAPTER_CONNECT_GUIDES[accountForm.adapter]
       : null;
   return <ClientPage>
@@ -156,7 +159,7 @@ function AiPageInner() {
     </WorkspaceHeader>
     {accounts.error && <div className="notice page-error" role="alert">{accounts.error}</div>}
     <div className="page-grid"><section aria-label="中转站与套餐账户">
-      {accounts.data.accounts.length || accounts.data.sharedQuotas?.length || accounts.data.personalCodex?.report ? <div className="resource-grid">
+      {accounts.data.accounts.length || accounts.data.sharedQuotas?.length || accounts.data.personalCodex?.report || accounts.data.personalDsh?.report ? <div className="resource-grid">
         {accounts.data.personalCodex?.report && (
           <article className="resource-card" aria-label="个人 Codex 额度">
             <div className="resource-top">
@@ -167,6 +170,18 @@ function AiPageInner() {
               <Link className="text-link" href="/ai/codex-connector">同步设置 <ArrowUpRight size={14} /></Link>
             </div>
             <CodexQuota report={accounts.data.personalCodex.report} now={now} showWeeklyReset barStyle />
+          </article>
+        )}
+        {accounts.data.personalDsh?.report && (
+          <article className="resource-card" aria-label="个人 DeepSeek Harness 用量">
+            <div className="resource-top">
+              <div>
+                <h3 className="resource-name">个人 DeepSeek Harness 用量</h3>
+                <div className="resource-sub">DeepSeek 官方 · 本机定时同步</div>
+              </div>
+              <Link className="text-link" href="/ai/dsh-connector">同步设置 <ArrowUpRight size={14} /></Link>
+            </div>
+            <DshSnapshot report={accounts.data.personalDsh.report} now={now} compact />
           </article>
         )}
         {(accounts.data.sharedQuotas ?? []).map((pool) => <SharedQuotaCard key={`shared-${pool.poolId}`} pool={pool} weeklyResetNow={now} />)}
@@ -218,8 +233,19 @@ function AiPageInner() {
     </form></Modal>}
     {modal && <Modal title={editingAccount ? "编辑账户" : "添加账户"} onClose={() => { if (!saving) setModal(false); }}><form className="form" onSubmit={createAccount}>
       <div className="field"><label htmlFor="account-name">显示名称</label><input id="account-name" required value={accountForm.name} onChange={(event) => setAccountForm({ ...accountForm, name: event.target.value })} placeholder="例如：主力中转站" /></div>
-      <div className="field"><label htmlFor="account-adapter">适配器</label><select id="account-adapter" value={accountForm.adapter} disabled={Boolean(editingAccount && isCodex)} onChange={(event) => setAccountForm({ ...accountForm, adapter: event.target.value as Account["adapter"], baseUrl: "", credential: "" })}>
-        <option value="newapi">New API</option><option value="oneapi">One API</option><option value="sub2api">Sub2API（模型 Key）</option><option value="opencodego">OpenCode Go</option><option value="glmcoding">GLM Coding Plan</option><option value="codex" disabled={Boolean(editingAccount && !isCodex)}>ChatGPT · Codex</option><option value="manual">手动</option>
+      <div className="field"><label htmlFor="account-adapter">适配器</label><select id="account-adapter" value={accountForm.adapter} disabled={Boolean(editingAccount && isCodex)} onChange={(event) => {
+        const nextAdapter = event.target.value as Account["adapter"];
+        const nextGuide = nextAdapter !== "codex" && nextAdapter !== "manual" ? ADAPTER_CONNECT_GUIDES[nextAdapter] : null;
+        setAccountForm({
+          ...accountForm,
+          adapter: nextAdapter,
+          baseUrl: "",
+          credential: "",
+          ...(nextGuide ? { currency: nextGuide.defaultCurrency } : {}),
+        });
+        setDraftProbeOk("");
+      }}>
+        <option value="newapi">New API</option><option value="oneapi">One API</option><option value="sub2api">Sub2API（模型 Key）</option><option value="deepseek">DeepSeek 官方（API Key 余额）</option><option value="opencodego">OpenCode Go</option><option value="glmcoding">GLM Coding Plan</option><option value="codex" disabled={Boolean(editingAccount && !isCodex)}>ChatGPT · Codex</option><option value="manual">手动</option>
       </select></div>
       {activeAdapterGuide && (
         <div className="notice" style={{ display: "grid", gap: 4 }}>

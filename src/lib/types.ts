@@ -1,5 +1,5 @@
 export type AccountKind = "relay" | "official";
-export const adapterNames = ["newapi", "oneapi", "manual", "opencodego", "glmcoding", "sub2api", "codex"] as const;
+export const adapterNames = ["newapi", "oneapi", "manual", "opencodego", "glmcoding", "sub2api", "codex", "deepseek"] as const;
 export type AdapterName = typeof adapterNames[number];
 export type CredentialKind = "account_token" | "model_key";
 

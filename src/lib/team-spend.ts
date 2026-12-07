@@ -32,6 +32,13 @@ export interface TeamGeminiSummary {
   activeDays: number;
 }
 
+export interface TeamDshSummary {
+  requests: number;
+  tokens: number;
+  costCny: number;
+  activeDays: number;
+}
+
 export interface TeamUsageSummary {
   partialRequests: boolean;
   partialTokens: boolean;
@@ -44,6 +51,7 @@ export interface TeamUsageSummary {
   apiRequests?: number | null;
   apiTokens?: number | null;
   gemini?: TeamGeminiSummary | null;
+  dsh?: TeamDshSummary | null;
   costs: TeamSpend[];
 }
 

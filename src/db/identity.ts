@@ -12,8 +12,16 @@ import {
   type WorkbuddyConnectorState,
   type WorkbuddyReport,
 } from "@/lib/workbuddy-connector";
+import {
+  dshMockEnabled,
+  dshReportSchema,
+  type DshConnectorMode,
+  type DshConnectorState,
+  type DshReport,
+} from "@/lib/dsh-connector";
 import { upsertCodexUsageRows } from "@/db/codex-usage";
 import { readWorkbuddySnapshotRows, upsertWorkbuddyUsageRows } from "@/db/workbuddy-usage";
+import { readDshSnapshotRows, upsertDshUsageRows } from "@/db/dsh-usage";
 import { formatRetryWait, USERNAME_PATTERN, validateUsernameInput } from "@/lib/username-policy";
 
 const dummySalt = randomBytes(16);
@@ -224,6 +232,7 @@ export async function setLogin(username: string, password: string, reset = false
       db.prepare("DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE username = ?)").run(username);
       db.prepare("UPDATE codex_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = (SELECT id FROM users WHERE username = ?)").run(username);
       db.prepare("UPDATE workbuddy_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = (SELECT id FROM users WHERE username = ?)").run(username);
+      db.prepare("UPDATE dsh_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = (SELECT id FROM users WHERE username = ?)").run(username);
       db.prepare("UPDATE shared_quota_members SET token_hash = NULL, token_expires_at = NULL WHERE user_id = (SELECT id FROM users WHERE username = ?)").run(username);
       db.prepare("DELETE FROM login_limits WHERE bucket = ?").run(`user:${username}`);
     } else {
@@ -406,6 +415,83 @@ export function recordWorkbuddyReport(token: string, report: WorkbuddyReport, no
   }
 }
 
+export function readDshConnectors(userId: number): DshConnectorState[] {
+  const rows = identity().prepare("SELECT mode, expires_at, report_json FROM dsh_connectors WHERE user_id = ?").all(userId);
+  const modes: DshConnectorMode[] = dshMockEnabled() ? ["local", "mock"] : ["local"];
+  const localUsage = readDshSnapshotRows(userId);
+  return modes.map((mode) => {
+    const row = rows.find((item) => item.mode === mode);
+    let report: DshReport | null = null;
+    if (typeof row?.report_json === "string") {
+      try {
+        const parsed = dshReportSchema.parse(JSON.parse(row.report_json));
+        report = mode === "local" ? { ...parsed, usage: localUsage } : parsed;
+      } catch {
+        report = null;
+      }
+    }
+    return {
+      mode,
+      expiresAt: typeof row?.expires_at === "number" ? new Date(row.expires_at).toISOString() : null,
+      report,
+    };
+  });
+}
+
+export function issueDshConnector(userId: number, mode: DshConnectorMode) {
+  const token = `aiw_dsh_${randomBytes(32).toString("base64url")}`;
+  const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
+  identity().prepare(`INSERT INTO dsh_connectors (user_id, mode, token_hash, expires_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(user_id, mode) DO UPDATE SET token_hash = excluded.token_hash, expires_at = excluded.expires_at`)
+    .run(userId, mode, hashToken(token), expiresAt);
+  return { token, expiresAt: new Date(expiresAt).toISOString() };
+}
+
+export function revokeDshConnector(userId: number, mode: DshConnectorMode) {
+  identity().prepare("UPDATE dsh_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ? AND mode = ?").run(userId, mode);
+}
+
+export function hasActiveDshToken(token: string, now: number): boolean {
+  return Boolean(
+    identity()
+      .prepare(`SELECT 1 FROM dsh_connectors c JOIN users u ON u.id = c.user_id
+        WHERE c.token_hash = ? AND c.expires_at > ? AND u.disabled_at IS NULL`)
+      .get(hashToken(token), now),
+  );
+}
+
+export function recordDshReport(token: string, report: DshReport, now: number) {
+  const db = identity();
+  const hash = hashToken(token);
+  const { usage, ...snapshotOnly } = report;
+  const serializedSnapshot = JSON.stringify(report.mode === "mock" ? report : snapshotOnly);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const active = db.prepare(`SELECT c.user_id FROM dsh_connectors c JOIN users u ON u.id = c.user_id
+      WHERE c.token_hash = ? AND c.expires_at > ? AND c.mode = ? AND u.disabled_at IS NULL`)
+      .get(hash, now, report.mode);
+    if (!active) {
+      db.exec("ROLLBACK");
+      return "unauthorized";
+    }
+    const userId = Number(active.user_id);
+    const updated = db.prepare(`UPDATE dsh_connectors SET event_id = ?, sampled_at = ?, report_json = ?
+      WHERE token_hash = ? AND expires_at > ? AND mode = ?
+      AND (sampled_at IS NULL OR (sampled_at < ? AND event_id <> ?))`)
+      .run(report.eventId, report.sampledAt, serializedSnapshot, hash, now, report.mode, report.sampledAt, report.eventId);
+
+    let usageStored = 0;
+    if (report.mode === "local" && usage && usage.length > 0) {
+      usageStored = upsertDshUsageRows(db, userId, report.deviceId, usage, report.sampledAt, now);
+    }
+    db.exec("COMMIT");
+    return updated.changes || usageStored > 0 ? "stored" : "ignored";
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
 const validToken = (token: string | undefined): token is string => typeof token === "string" && /^[A-Za-z0-9_-]{43}$/.test(token);
 
 export function sessionUser(token: string | undefined) {
@@ -496,6 +582,7 @@ export async function changeCredentials(
     db.prepare("DELETE FROM sessions WHERE user_id = ?").run(session.id);
     db.prepare("UPDATE codex_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ?").run(session.id);
     db.prepare("UPDATE workbuddy_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ?").run(session.id);
+    db.prepare("UPDATE dsh_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ?").run(session.id);
     db.prepare("UPDATE shared_quota_members SET token_hash = NULL, token_expires_at = NULL WHERE user_id = ?").run(session.id);
     db.prepare("DELETE FROM login_limits WHERE bucket IN (?, ?)").run(`user:${session.username}`, `user:${username}`);
     db.exec("COMMIT");
@@ -626,6 +713,7 @@ export function setUserDisabled(userId: number, disabled: boolean): void {
       db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
       db.prepare("UPDATE codex_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ?").run(userId);
       db.prepare("UPDATE workbuddy_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ?").run(userId);
+      db.prepare("UPDATE dsh_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ?").run(userId);
       db.prepare("UPDATE shared_quota_members SET token_hash = NULL, token_expires_at = NULL WHERE user_id = ?").run(userId);
     } else {
       db.prepare("UPDATE users SET disabled_at = NULL WHERE id = ?").run(userId);
