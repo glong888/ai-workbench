@@ -3,6 +3,7 @@ import type { Sub2ApiCounters } from "@/lib/types";
 export const ANALYTICS_TIMEZONE = "Asia/Shanghai";
 export const GEMINI_ANALYTICS_ACCOUNT_ID = -1;
 export const CODEX_ANALYTICS_ACCOUNT_ID = -2;
+export const WORKBUDDY_ANALYTICS_ACCOUNT_ID = -3;
 export const usagePeriods = { day: "今日", week: "本周", month: "本月" } as const;
 export type UsagePeriod = keyof typeof usagePeriods;
 export type UsageMetric = keyof Sub2ApiCounters;

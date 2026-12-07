@@ -35,7 +35,8 @@ type GuideTarget =
   | "glmcoding"
   | "opencodego"
   | "subscription"
-  | "local_shared";
+  | "local_shared"
+  | "workbuddy";
 
 interface ConnectGuideModalProps {
   initialTarget?: GuideTarget | null;
@@ -90,6 +91,13 @@ const SCENARIO_CARDS: ReadonlyArray<{
     title: "Gemini / Codex 同步",
     badge: "个人独享 / 合租",
     desc: "个人独享 Gemini（无需家庭共享）、熟人共享额度池，或本机 Codex 额度同步。",
+    icon: "laptop",
+  },
+  {
+    id: "workbuddy",
+    title: "WorkBuddy 本机同步",
+    badge: "按天 × 模型用量",
+    desc: "本机读取 WorkBuddy 的 model-usage 事件，聚合 Token 与积分后上报，不上传对话内容。",
     icon: "laptop",
   },
 ];
@@ -305,8 +313,10 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
     ? "接入指引 · 30 秒接好你的订阅或中转站"
     : target === "subscription"
       ? "接入指引 · 登记常规包月订阅"
-      : target === "local_shared"
-        ? "接入指引 · Gemini（个人独享/共享）与 Codex 本机同步"
+      : target === "workbuddy"
+        ? "接入指引 · WorkBuddy 本机用量同步"
+        : target === "local_shared"
+          ? "接入指引 · Gemini（个人独享/共享）与 Codex 本机同步"
         : `接入指引 · ${activeGuide?.title ?? "接入账户"}`;
 
   return (
@@ -650,6 +660,42 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
             </button>
           </div>
         </form>
+      )}
+
+
+      {target === "workbuddy" && (
+        <div className={styles.wizardBody}>
+          <div className={styles.card} style={{ boxShadow: "none", background: "var(--accent-soft)", borderColor: "var(--accent-line)", gap: 10 }}>
+            <div className={styles.cardHead}>
+              <strong style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <Laptop size={16} style={{ color: "var(--cyan)" }} aria-hidden="true" />
+                WorkBuddy 本机用量同步
+              </strong>
+              <span className="tag cyan">只上报聚合用量 · 不碰对话内容</span>
+            </div>
+            <ol className={styles.stepList} style={{ fontSize: 13.5 }}>
+              <li>在运行 WorkBuddy 桌面端的电脑上检出本仓库并 <code>npm ci</code>。</li>
+              <li>打开同步页生成一次性上传密钥，在终端运行 <code>setup</code> 命令并在隐藏提示中粘贴。</li>
+              <li>运行 <code>sync</code> 验证上报；之后设为计划任务或交给 WorkBuddy 自动化定时执行。</li>
+            </ol>
+            <p className={styles.itemMuted}>
+              读取 <code>~/.workbuddy/projects/*/*.jsonl</code> 里的 <code>model-usage</code>、<code>credit-usage</code>、<code>context-usage</code> 事件，聚合成「按天 × 按模型」的 Token 与积分；快照 24 小时后自动显示为未知，密钥 30 天有效、可随时撤销。
+            </p>
+            <div>
+              <Link className="button small primary" href="/ai/workbuddy-connector" onClick={onClose}>
+                前往 WorkBuddy 本机同步 <ArrowRight size={14} aria-hidden="true" />
+              </Link>
+            </div>
+          </div>
+
+          <div className={styles.wizardFooter}>
+            <button type="button" className="button" onClick={() => setTarget(null)}>
+              <ArrowLeft size={14} aria-hidden="true" />
+              返回上一页
+            </button>
+            <button type="button" className="button" onClick={onClose}>关闭</button>
+          </div>
+        </div>
       )}
 
       {target === "local_shared" && (

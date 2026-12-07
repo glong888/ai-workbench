@@ -5,7 +5,15 @@ import { join } from "node:path";
 import { dataRoot } from "@/lib/paths";
 import { isNewPasswordLengthValid, MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/password-policy";
 import { codexMockEnabled, quotaReportSchema, type ConnectorMode, type ConnectorState, type QuotaReport } from "@/lib/codex-connector";
+import {
+  workbuddyMockEnabled,
+  workbuddyReportSchema,
+  type WorkbuddyConnectorMode,
+  type WorkbuddyConnectorState,
+  type WorkbuddyReport,
+} from "@/lib/workbuddy-connector";
 import { upsertCodexUsageRows } from "@/db/codex-usage";
+import { upsertWorkbuddyUsageRows } from "@/db/workbuddy-usage";
 import { formatRetryWait, USERNAME_PATTERN, validateUsernameInput } from "@/lib/username-policy";
 
 const dummySalt = randomBytes(16);
@@ -194,6 +202,7 @@ export async function setLogin(username: string, password: string, reset = false
       if (!result.changes) throw new Error("找不到用户");
       db.prepare("DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE username = ?)").run(username);
       db.prepare("UPDATE codex_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = (SELECT id FROM users WHERE username = ?)").run(username);
+      db.prepare("UPDATE workbuddy_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = (SELECT id FROM users WHERE username = ?)").run(username);
       db.prepare("UPDATE shared_quota_members SET token_hash = NULL, token_expires_at = NULL WHERE user_id = (SELECT id FROM users WHERE username = ?)").run(username);
       db.prepare("DELETE FROM login_limits WHERE bucket = ?").run(`user:${username}`);
     } else {
@@ -243,7 +252,7 @@ export function hasActiveCodexToken(token: string, now: number): boolean {
   return Boolean(identity().prepare("SELECT 1 FROM codex_connectors WHERE token_hash = ? AND expires_at > ?").get(hashToken(token), now));
 }
 
-export function takeSnapshotInvalidAttempt(): boolean {
+export function takeSnapshotInvalidAttempt(bucket = "codex-snapshot-invalid"): boolean {
   const db = identity();
   const now = Date.now();
   const take = db.prepare(`INSERT INTO login_limits(bucket, count, expires_at) VALUES (?, 1, ?)
@@ -252,7 +261,7 @@ export function takeSnapshotInvalidAttempt(): boolean {
   db.exec("BEGIN IMMEDIATE");
   try {
     db.prepare("DELETE FROM login_limits WHERE expires_at <= ?").run(now);
-    const allowed = Boolean(take.get("codex-snapshot-invalid", now + 60_000, 60));
+    const allowed = Boolean(take.get(bucket, now + 60_000, 60));
     if (allowed) db.exec("COMMIT");
     else db.exec("ROLLBACK");
     return allowed;
@@ -284,6 +293,67 @@ export function recordCodexReport(token: string, report: QuotaReport, now: numbe
     let usageStored = 0;
     if (report.mode === "local" && usage && usage.length > 0) {
       usageStored = upsertCodexUsageRows(db, userId, deviceId || "default", usage, report.sampledAt, now);
+    }
+    db.exec("COMMIT");
+    return updated.changes || usageStored > 0 ? "stored" : "ignored";
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+export function readWorkbuddyConnectors(userId: number): WorkbuddyConnectorState[] {
+  const rows = identity().prepare("SELECT mode, expires_at, report_json FROM workbuddy_connectors WHERE user_id = ?").all(userId);
+  const modes: WorkbuddyConnectorMode[] = workbuddyMockEnabled() ? ["local", "mock"] : ["local"];
+  return modes.map((mode) => {
+    const row = rows.find((item) => item.mode === mode);
+    return {
+      mode,
+      expiresAt: typeof row?.expires_at === "number" ? new Date(row.expires_at).toISOString() : null,
+      report: typeof row?.report_json === "string" ? workbuddyReportSchema.parse(JSON.parse(row.report_json)) : null,
+    };
+  });
+}
+
+export function issueWorkbuddyConnector(userId: number, mode: WorkbuddyConnectorMode) {
+  const token = `aiw_wb_${randomBytes(32).toString("base64url")}`;
+  const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
+  identity().prepare(`INSERT INTO workbuddy_connectors (user_id, mode, token_hash, expires_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(user_id, mode) DO UPDATE SET token_hash = excluded.token_hash, expires_at = excluded.expires_at`)
+    .run(userId, mode, hashToken(token), expiresAt);
+  return { token, expiresAt: new Date(expiresAt).toISOString() };
+}
+
+export function revokeWorkbuddyConnector(userId: number, mode: WorkbuddyConnectorMode) {
+  identity().prepare("UPDATE workbuddy_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ? AND mode = ?").run(userId, mode);
+}
+
+export function hasActiveWorkbuddyToken(token: string, now: number): boolean {
+  return Boolean(identity().prepare("SELECT 1 FROM workbuddy_connectors WHERE token_hash = ? AND expires_at > ?").get(hashToken(token), now));
+}
+
+export function recordWorkbuddyReport(token: string, report: WorkbuddyReport, now: number) {
+  const db = identity();
+  const hash = hashToken(token);
+  const { usage, ...snapshotOnly } = report;
+  const serializedSnapshot = JSON.stringify(snapshotOnly);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const active = db.prepare("SELECT user_id FROM workbuddy_connectors WHERE token_hash = ? AND expires_at > ? AND mode = ?")
+      .get(hash, now, report.mode);
+    if (!active) {
+      db.exec("ROLLBACK");
+      return "unauthorized";
+    }
+    const userId = Number(active.user_id);
+    const updated = db.prepare(`UPDATE workbuddy_connectors SET event_id = ?, sampled_at = ?, report_json = ?
+      WHERE token_hash = ? AND expires_at > ? AND mode = ?
+      AND (sampled_at IS NULL OR (sampled_at < ? AND event_id <> ?))`)
+      .run(report.eventId, report.sampledAt, serializedSnapshot, hash, now, report.mode, report.sampledAt, report.eventId);
+
+    let usageStored = 0;
+    if (report.mode === "local" && usage && usage.length > 0) {
+      usageStored = upsertWorkbuddyUsageRows(db, userId, report.deviceId, usage, report.sampledAt, now);
     }
     db.exec("COMMIT");
     return updated.changes || usageStored > 0 ? "stored" : "ignored";
@@ -374,6 +444,7 @@ export async function changeCredentials(token: string | undefined, input: { user
     db.prepare("UPDATE users SET username = ?, salt = ?, password_hash = ? WHERE id = ?").run(username, salt.toString("hex"), digest.toString("hex"), session.id);
     db.prepare("DELETE FROM sessions WHERE user_id = ?").run(session.id);
     db.prepare("UPDATE codex_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ?").run(session.id);
+    db.prepare("UPDATE workbuddy_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ?").run(session.id);
     db.prepare("UPDATE shared_quota_members SET token_hash = NULL, token_expires_at = NULL WHERE user_id = ?").run(session.id);
     db.prepare("DELETE FROM login_limits WHERE bucket IN (?, ?)").run(`user:${session.username}`, `user:${username}`);
     db.exec("COMMIT");
@@ -503,6 +574,7 @@ export function setUserDisabled(userId: number, disabled: boolean): void {
       db.prepare("UPDATE users SET disabled_at = ? WHERE id = ?").run(now, userId);
       db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
       db.prepare("UPDATE codex_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ?").run(userId);
+      db.prepare("UPDATE workbuddy_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ?").run(userId);
       db.prepare("UPDATE shared_quota_members SET token_hash = NULL, token_expires_at = NULL WHERE user_id = ?").run(userId);
     } else {
       db.prepare("UPDATE users SET disabled_at = NULL WHERE id = ?").run(userId);
