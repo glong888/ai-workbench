@@ -8,6 +8,16 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 16,
+    version: "0.1.15",
+    publishedAt: "2026-12-07T16:48:00+08:00",
+    title: "全站模型调用榜升级独立入口并重做平滑走势对比图",
+    changes: [
+      { title: "独立一级入口，多处一步直达", description: "在「团队空间」新增「模型调用榜」独立栏目（/team/models），并在首页「模型排行」卡片与快捷区新增直达入口，无需再层层翻找；原「AI 榜单与比价 → 本站调用」入口继续兼容保留。" },
+      { title: "同坐标系平滑多模型走势图与统一比例迷你日柱", description: "新增顶部核心 KPI 速览条与同 Y 轴 Top 5 平滑单调曲线对比图（支持一键切换全站总趋势、点击图例单独聚焦、任意模型加入对比及悬停全模型详情浮卡）；单日视角自动切换为直观横向对比柱图；榜单行内改用统一比例的圆角迷你日柱，并补齐 Top 3 徽章与调用来源标签。" },
+    ],
+  },
+  {
     id: 15,
     version: "0.1.14",
     publishedAt: "2026-12-07T15:52:00+08:00",

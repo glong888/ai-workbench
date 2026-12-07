@@ -220,7 +220,7 @@ function ModelRanking({ report, hasSub2Api }: { report: PeriodOverview; hasSub2A
   return <section className={styles.rankPanel} aria-label={title} data-ag-spotlight="">
     <div className={styles.sectionHead}>
       <h2><Layers3 size={17} aria-hidden="true" />{title}</h2>
-      <span>前 5 名</span>
+      <Link className="text-link" href="/team/models">全站模型榜 <ArrowUpRight size={14} aria-hidden="true" /></Link>
     </div>
     <div className={styles.rankControls}>
       <div className="filters" role="group" aria-label="模型排行指标">

@@ -233,6 +233,7 @@ export default function HomePage() {
         </div>
         <div className={discoverStyles.actionRow}>
           <Link className="button small primary" href="/discover?wizard=1" data-ag-magnetic="0.18">开始 AI 选型</Link>
+          <Link className="button small" href="/team/models">全站模型调用榜</Link>
           <Link className="button small" href="/discover/rankings">AI 榜单与比价</Link>
           <Link className="button small" href="/discover/news">AI 早报与渠道</Link>
           <Link className="button small" href="/discover/skills">Skill 仓库</Link>

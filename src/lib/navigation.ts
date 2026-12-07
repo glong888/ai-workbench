@@ -38,6 +38,7 @@ export const workspaces = {
     views: [
       { label: "资料与动态", href: "/resources" },
       { label: "团队排行", href: "/team" },
+      { label: "模型调用榜", href: "/team/models" },
     ] as readonly WorkspaceView[],
   },
   settings: {

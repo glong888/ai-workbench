@@ -257,45 +257,47 @@ export function AiRadarBoard() {
       {banner && <p className="secondary-text" role="status" style={{ margin: 0 }}>{banner}</p>}
 
       {/* Top Snapshot Strip: Who is #1 right now? */}
-      <section className={styles.homeNewsGrid} aria-label="AI 实力与更新速览">
-        <div className={styles.card} style={{ padding: "15px 18px", gap: 4 }}>
-          <span className="secondary-text" style={{ fontSize: 13.5 }}>
-            综合最强 #1（{topText?.sourceName || "能力榜"}）
-          </span>
-          <strong style={{ fontSize: 18, lineHeight: 1.3, color: "var(--forest)", overflowWrap: "anywhere" }}>
-            {topText ? topText.modelName : "等待首次同步"}
-          </strong>
-          <span className="secondary-text" style={{ fontSize: 13 }}>
-            {topText
-              ? `${topText.vendor || "综合榜"}${topText.score != null ? ` · ${formatBoardScore(topText.score)}` : ""}`
-              : "后台每 4 小时自动拉取最新评测排名"}
-          </span>
-        </div>
-        <div className={styles.card} style={{ padding: "15px 18px", gap: 4 }}>
-          <span className="secondary-text" style={{ fontSize: 13.5 }}>
-            写代码最强 #1（{topCode?.sourceName || "编程榜"}）
-          </span>
-          <strong style={{ fontSize: 18, lineHeight: 1.3, color: "var(--forest)", overflowWrap: "anywhere" }}>
-            {topCode ? topCode.modelName : "等待首次同步"}
-          </strong>
-          <span className="secondary-text" style={{ fontSize: 13 }}>
-            {topCode
-              ? `${topCode.vendor || "编程榜"}${topCode.score != null ? ` · ${formatBoardScore(topCode.score)}` : ""}`
-              : "覆盖代码生成、排错与工程重构"}
-          </span>
-        </div>
-        <div className={styles.card} style={{ padding: "15px 18px", gap: 4 }}>
-          <span className="secondary-text" style={{ fontSize: 13.5 }}>最新上线模型（OpenRouter）</span>
-          <strong style={{ fontSize: 18, lineHeight: 1.3, color: "var(--forest)", overflowWrap: "anywhere" }}>
-            {latestRelease ? latestRelease.name : "等待首次同步"}
-          </strong>
-          <span className="secondary-text" style={{ fontSize: 13 }}>
-            {latestRelease
-              ? `${latestRelease.vendor} · ${formatDateOnly(latestRelease.releasedAt)} 上线 · 共追踪 ${releases.length} 款`
-              : "新模型发布后自动同步上线时间与 API 价格"}
-          </span>
-        </div>
-      </section>
+      {tab !== "usage" && (
+        <section className={styles.homeNewsGrid} aria-label="AI 实力与更新速览">
+          <div className={styles.card} style={{ padding: "15px 18px", gap: 4 }}>
+            <span className="secondary-text" style={{ fontSize: 13.5 }}>
+              综合最强 #1（{topText?.sourceName || "能力榜"}）
+            </span>
+            <strong style={{ fontSize: 18, lineHeight: 1.3, color: "var(--forest)", overflowWrap: "anywhere" }}>
+              {topText ? topText.modelName : "等待首次同步"}
+            </strong>
+            <span className="secondary-text" style={{ fontSize: 13 }}>
+              {topText
+                ? `${topText.vendor || "综合榜"}${topText.score != null ? ` · ${formatBoardScore(topText.score)}` : ""}`
+                : "后台每 4 小时自动拉取最新评测排名"}
+            </span>
+          </div>
+          <div className={styles.card} style={{ padding: "15px 18px", gap: 4 }}>
+            <span className="secondary-text" style={{ fontSize: 13.5 }}>
+              写代码最强 #1（{topCode?.sourceName || "编程榜"}）
+            </span>
+            <strong style={{ fontSize: 18, lineHeight: 1.3, color: "var(--forest)", overflowWrap: "anywhere" }}>
+              {topCode ? topCode.modelName : "等待首次同步"}
+            </strong>
+            <span className="secondary-text" style={{ fontSize: 13 }}>
+              {topCode
+                ? `${topCode.vendor || "编程榜"}${topCode.score != null ? ` · ${formatBoardScore(topCode.score)}` : ""}`
+                : "覆盖代码生成、排错与工程重构"}
+            </span>
+          </div>
+          <div className={styles.card} style={{ padding: "15px 18px", gap: 4 }}>
+            <span className="secondary-text" style={{ fontSize: 13.5 }}>最新上线模型（OpenRouter）</span>
+            <strong style={{ fontSize: 18, lineHeight: 1.3, color: "var(--forest)", overflowWrap: "anywhere" }}>
+              {latestRelease ? latestRelease.name : "等待首次同步"}
+            </strong>
+            <span className="secondary-text" style={{ fontSize: 13 }}>
+              {latestRelease
+                ? `${latestRelease.vendor} · ${formatDateOnly(latestRelease.releasedAt)} 上线 · 共追踪 ${releases.length} 款`
+                : "新模型发布后自动同步上线时间与 API 价格"}
+            </span>
+          </div>
+        </section>
+      )}
 
       {/* Main Tab Bar + Search */}
       <div className={styles.toolbar}>
