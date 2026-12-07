@@ -8,15 +8,6 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
-    id: 17,
-    version: "0.1.16",
-    publishedAt: "2026-12-07T18:36:00+08:00",
-    title: "新增「WorkBuddy 本机用量同步」（感谢 Qigai111 贡献）",
-    changes: [
-      { title: "WorkBuddy 本机用量同步接入账户与用量（Qigai111 · PR #11）", description: "在「账户与用量」新增「WorkBuddy 本机同步」页面（/ai/workbuddy-connector）及接入指引卡片。本机脚本只读扫描 ~/.workbuddy/projects 下的用量事件，按天 × 模型聚合 Token 与积分后上报（对话正文、代码与凭据不出本机）；支持 30 天上传密钥签发/撤销，并在「用量分析」中作为独立账户查看日/周/月趋势与模型排行。" },
-    ],
-  },
-  {
     id: 16,
     version: "0.1.15",
     publishedAt: "2026-12-07T16:48:00+08:00",
