@@ -107,6 +107,15 @@ describe("aggregateSiteModelUsage", () => {
     expect(rows[0]).toMatchObject({ requests: 3, tokens: 6, userCount: 3 });
     expect(rows[0]?.members.map(({ userId }) => userId)).toEqual([2, 3]);
   });
+
+  it("does not leak previous-period-only sources into current-period source badges", () => {
+    const [row] = aggregateSiteModelUsage([
+      record({ model: "claude-sonnet", date: "2026-11-30", requests: 4, tokens: 40, source: "pi" }),
+      record({ model: "claude-sonnet", date: "2026-12-01", requests: 6, tokens: 60, source: "sub2api" }),
+    ], { start: "2026-12-01", dates: ["2026-12-01"] });
+
+    expect(row?.sources).toEqual(["sub2api"]);
+  });
 });
 
 describe("metrics and deltas", () => {

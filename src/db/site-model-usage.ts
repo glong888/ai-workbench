@@ -1,6 +1,7 @@
 import { getDb, hasWorkspaceDb } from "@/db/client";
 import { getIdentityDb, getUserProfile, listWorkspaceUsers } from "@/db/identity";
 import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
+import { piConnectorEnabled } from "@/lib/pi-connector";
 import {
   aggregateSiteModelUsage,
   siteModelRanges,
@@ -154,6 +155,35 @@ function readDshRecords(start: string, end: string) {
   }));
 }
 
+interface PiRow {
+  user_id: number;
+  model: string;
+  usage_date: string;
+  requests: number | null;
+  tokens: number | null;
+}
+
+function readPiRecords(start: string, end: string) {
+  const rows = getIdentityDb().prepare(`
+    SELECT p.user_id, p.model, p.usage_date,
+      SUM(p.requests) AS requests,
+      SUM(p.total_tokens) AS tokens
+    FROM pi_usage_daily p
+    JOIN users u ON u.id = p.user_id
+    WHERE u.disabled_at IS NULL
+      AND p.usage_date BETWEEN ? AND ?
+    GROUP BY p.user_id, p.model, p.usage_date
+  `).all(start, end) as unknown as PiRow[];
+  return rows.map((row): SiteModelUsageRecord => ({
+    model: String(row.model),
+    userId: Number(row.user_id),
+    date: String(row.usage_date),
+    requests: row.requests === null ? null : Number(row.requests),
+    tokens: row.tokens === null ? null : Number(row.tokens),
+    source: "pi",
+  }));
+}
+
 function readGeminiRecords(start: string, end: string) {
   const startMs = Date.parse(`${start}T00:00:00+08:00`);
   const endMs = Date.parse(`${end}T00:00:00+08:00`) + 86_400_000;
@@ -201,6 +231,7 @@ export function readSiteModelUsage(period: UsagePeriod, date: string, today: str
     ...readCodexRecords(ranges.previousStart, ranges.end),
     ...readWorkbuddyRecords(ranges.previousStart, ranges.end),
     ...readDshRecords(ranges.previousStart, ranges.end),
+    ...(piConnectorEnabled() ? readPiRecords(ranges.previousStart, ranges.end) : []),
     ...readGeminiRecords(ranges.previousStart, ranges.end),
   ];
   const rows = aggregateSiteModelUsage(records, { start: ranges.start, dates: ranges.dates });

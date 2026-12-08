@@ -46,6 +46,7 @@ const SOURCE_LABELS: Record<SiteModelSource, string> = {
   gemini: "Gemini",
   workbuddy: "WorkBuddy",
   dsh: "DeepSeek Harness",
+  pi: "Pi Agent",
 };
 
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"] as const;

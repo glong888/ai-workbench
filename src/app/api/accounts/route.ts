@@ -12,10 +12,11 @@ import {
   sub2apiBaseUrl,
 } from "@/lib/validation";
 import { createAccount, listAccounts, queueSyncRequest } from "@/db/repositories";
-import { readCodexConnectors, readDshConnectors } from "@/db/identity";
+import { readCodexConnectors, readDshConnectors, readPiConnectors } from "@/db/identity";
 import { readHomeSharedQuotas } from "@/db/shared-quota";
 import { codexConnectorEnabled } from "@/lib/codex-connector";
 import { dshConnectorEnabled } from "@/lib/dsh-connector";
+import { piConnectorEnabled } from "@/lib/pi-connector";
 import { isSub2ApiKey } from "@/lib/sub2api";
 import { workspaceId } from "@/lib/workspace";
 
@@ -24,6 +25,9 @@ export const GET = withWorkspace(() => {
   const dshReport = dshConnectorEnabled()
     ? readDshConnectors(userId).find(({ mode }) => mode === "local")?.report ?? null
     : null;
+  const piReport = piConnectorEnabled()
+    ? readPiConnectors(userId).find(({ mode }) => mode === "local")?.report ?? null
+    : null;
   return NextResponse.json({
     accounts: listAccounts(),
     sharedQuotas: readHomeSharedQuotas(userId),
@@ -31,6 +35,7 @@ export const GET = withWorkspace(() => {
       ? { report: readCodexConnectors(userId).find(({ mode }) => mode === "local")?.report ?? null }
       : null,
     personalDsh: dshReport ? { report: dshReport } : null,
+    personalPi: piReport ? { report: piReport } : null,
   });
 });
 

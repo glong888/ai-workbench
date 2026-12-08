@@ -38,7 +38,8 @@ type GuideTarget =
   | "subscription"
   | "local_shared"
   | "workbuddy"
-  | "dsh";
+  | "dsh"
+  | "pi";
 
 interface ConnectGuideModalProps {
   initialTarget?: GuideTarget | null;
@@ -114,6 +115,13 @@ const SCENARIO_CARDS: ReadonlyArray<{
     title: "DeepSeek Harness 本机同步",
     badge: "仅官号防重算 · 峰谷估算",
     desc: "Windows 零依赖脚本扫描本机 DSH 会话缓存，默认仅统计 deepseek-official 避免与中转站重算。",
+    icon: "laptop",
+  },
+  {
+    id: "pi",
+    title: "Pi Agent 本机同步",
+    badge: "单文件脚本 · Tokens 全采集",
+    desc: "Windows 零依赖脚本扫描本机 pi 会话日志，自动汇总 Pi Agent / PI-Desktop 的 Tokens 与请求数。",
     icon: "laptop",
   },
 ];
@@ -335,6 +343,8 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
         ? "接入指引 · WorkBuddy 本机用量同步"
         : target === "dsh"
           ? "接入指引 · DeepSeek Harness 本机用量同步"
+        : target === "pi"
+          ? "接入指引 · Pi Agent 本机用量同步"
           : target === "local_shared"
           ? "接入指引 · Gemini（个人独享/共享）与 Codex 本机同步"
           : `接入指引 · ${activeGuide?.title ?? "接入账户"}`;
@@ -736,6 +746,39 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
             <div>
               <Link className="button small primary" href="/ai/dsh-connector" onClick={onClose}>
                 前往 DeepSeek 本机同步 <ArrowRight size={14} aria-hidden="true" />
+              </Link>
+            </div>
+          </div>
+
+          <div className={styles.wizardFooter}>
+            <button type="button" className="button" onClick={() => setTarget(null)}>
+              <ArrowLeft size={14} aria-hidden="true" />
+              返回上一页
+            </button>
+            <button type="button" className="button" onClick={onClose}>关闭</button>
+          </div>
+        </div>
+      )}
+
+      {target === "pi" && (
+        <div className={styles.wizardBody}>
+          <div className={styles.card} style={{ boxShadow: "none", background: "var(--accent-soft)", borderColor: "var(--accent-line)", gap: 10 }}>
+            <div className={styles.cardHead}>
+              <strong style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <Laptop size={16} style={{ color: "var(--cyan)" }} aria-hidden="true" />
+                Pi Agent（pi / PI-Desktop）Windows 本机同步
+              </strong>
+              <span className="tag cyan">Tokens · 本地定价 USD 估算</span>
+            </div>
+            <p className={styles.itemMuted}>
+              下载单文件 PowerShell 脚本后，在 Windows PowerShell 粘贴一键配置命令即可自动识别 <code>PI_CODING_AGENT_DIR</code> / <code>~/.pi/agent</code> 并注册每 5 分钟后台静默增量任务（无黑框）；默认<strong>采集全部 provider</strong>，按消息时间戳归入北京时间日期，全窗口幂等覆盖不重算。
+            </p>
+            <p className={styles.itemMuted}>
+              只读扫描 <code>sessions/*/*.jsonl</code> 中 assistant 消息的 <code>usage</code> 计数（input / output / cacheRead / cacheWrite / cost），绝不上传对话正文、代码或 API Key；pi 走的渠道若已作为中转站账户接入，可用白名单排除防止重复统计。
+            </p>
+            <div>
+              <Link className="button small primary" href="/ai/pi-connector" onClick={onClose}>
+                前往 Pi Agent 本机同步 <ArrowRight size={14} aria-hidden="true" />
               </Link>
             </div>
           </div>

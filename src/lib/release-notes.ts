@@ -8,6 +8,17 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 20,
+    version: "0.1.19",
+    publishedAt: "2026-12-08T14:13:57+08:00",
+    title: "新增 Pi Agent 本机用量同步，pi / PI-Desktop 的 Tokens 全站可查",
+    changes: [
+      { title: "Pi Agent（pi / PI-Desktop）Windows 本机同步", description: "在「账户与用量 → Pi Agent 本机同步」（/ai/pi-connector）提供零依赖单文件 Windows 脚本；只读扫描 ~/.pi/agent/sessions 会话日志中 assistant 消息的 usage 计数，默认采集全部 provider 的输入、输出与缓存读写 Tokens，按 pi 本地定价估算 USD 花费，对话正文与凭据不出本机。" },
+      { title: "打通全站统计口径", description: "Pi Agent 用量汇入首页总览与个人模型排行、用量分析独立账户、团队排行、每日冠军评选以及全站模型调用榜；按消息时间戳归入北京时间日期，全窗口幂等覆盖，跨天长会话不重算，支持多台电脑跨设备聚合。" },
+      { title: "每 5 分钟无黑框增量同步与防重算白名单", description: "沿用 wscript 静默计划任务与本地按文件增量缓存，无变动自动跳过上传；pi 走的渠道若已作为中转站账户接入，可在高级选项用 provider 白名单排除，避免重复统计。" },
+    ],
+  },
+  {
     id: 19,
     version: "0.1.18",
     publishedAt: "2026-12-08T11:20:00+08:00",

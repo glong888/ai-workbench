@@ -19,9 +19,17 @@ import {
   type DshConnectorState,
   type DshReport,
 } from "@/lib/dsh-connector";
+import {
+  piMockEnabled,
+  piReportSchema,
+  type PiConnectorMode,
+  type PiConnectorState,
+  type PiReport,
+} from "@/lib/pi-connector";
 import { upsertCodexUsageRows } from "@/db/codex-usage";
 import { readWorkbuddySnapshotRows, upsertWorkbuddyUsageRows } from "@/db/workbuddy-usage";
 import { readDshSnapshotRows, upsertDshUsageRows } from "@/db/dsh-usage";
+import { readPiSnapshotRows, upsertPiUsageRows } from "@/db/pi-usage";
 import { formatRetryWait, USERNAME_PATTERN, validateUsernameInput } from "@/lib/username-policy";
 
 const dummySalt = randomBytes(16);
@@ -233,6 +241,7 @@ export async function setLogin(username: string, password: string, reset = false
       db.prepare("UPDATE codex_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = (SELECT id FROM users WHERE username = ?)").run(username);
       db.prepare("UPDATE workbuddy_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = (SELECT id FROM users WHERE username = ?)").run(username);
       db.prepare("UPDATE dsh_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = (SELECT id FROM users WHERE username = ?)").run(username);
+      db.prepare("UPDATE pi_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = (SELECT id FROM users WHERE username = ?)").run(username);
       db.prepare("UPDATE shared_quota_members SET token_hash = NULL, token_expires_at = NULL WHERE user_id = (SELECT id FROM users WHERE username = ?)").run(username);
       db.prepare("DELETE FROM login_limits WHERE bucket = ?").run(`user:${username}`);
     } else {
@@ -492,6 +501,83 @@ export function recordDshReport(token: string, report: DshReport, now: number) {
   }
 }
 
+export function readPiConnectors(userId: number): PiConnectorState[] {
+  const rows = identity().prepare("SELECT mode, expires_at, report_json FROM pi_connectors WHERE user_id = ?").all(userId);
+  const modes: PiConnectorMode[] = piMockEnabled() ? ["local", "mock"] : ["local"];
+  const localUsage = readPiSnapshotRows(userId);
+  return modes.map((mode) => {
+    const row = rows.find((item) => item.mode === mode);
+    let report: PiReport | null = null;
+    if (typeof row?.report_json === "string") {
+      try {
+        const parsed = piReportSchema.parse(JSON.parse(row.report_json));
+        report = mode === "local" ? { ...parsed, usage: localUsage } : parsed;
+      } catch {
+        report = null;
+      }
+    }
+    return {
+      mode,
+      expiresAt: typeof row?.expires_at === "number" ? new Date(row.expires_at).toISOString() : null,
+      report,
+    };
+  });
+}
+
+export function issuePiConnector(userId: number, mode: PiConnectorMode) {
+  const token = `aiw_pi_${randomBytes(32).toString("base64url")}`;
+  const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
+  identity().prepare(`INSERT INTO pi_connectors (user_id, mode, token_hash, expires_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(user_id, mode) DO UPDATE SET token_hash = excluded.token_hash, expires_at = excluded.expires_at`)
+    .run(userId, mode, hashToken(token), expiresAt);
+  return { token, expiresAt: new Date(expiresAt).toISOString() };
+}
+
+export function revokePiConnector(userId: number, mode: PiConnectorMode) {
+  identity().prepare("UPDATE pi_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ? AND mode = ?").run(userId, mode);
+}
+
+export function hasActivePiToken(token: string, now: number): boolean {
+  return Boolean(
+    identity()
+      .prepare(`SELECT 1 FROM pi_connectors c JOIN users u ON u.id = c.user_id
+        WHERE c.token_hash = ? AND c.expires_at > ? AND u.disabled_at IS NULL`)
+      .get(hashToken(token), now),
+  );
+}
+
+export function recordPiReport(token: string, report: PiReport, now: number) {
+  const db = identity();
+  const hash = hashToken(token);
+  const { usage, replaceWindow, ...snapshotOnly } = report;
+  const serializedSnapshot = JSON.stringify(report.mode === "mock" ? report : snapshotOnly);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const active = db.prepare(`SELECT c.user_id FROM pi_connectors c JOIN users u ON u.id = c.user_id
+      WHERE c.token_hash = ? AND c.expires_at > ? AND c.mode = ? AND u.disabled_at IS NULL`)
+      .get(hash, now, report.mode);
+    if (!active) {
+      db.exec("ROLLBACK");
+      return "unauthorized";
+    }
+    const userId = Number(active.user_id);
+    const updated = db.prepare(`UPDATE pi_connectors SET event_id = ?, sampled_at = ?, report_json = ?
+      WHERE token_hash = ? AND expires_at > ? AND mode = ?
+      AND (sampled_at IS NULL OR (sampled_at < ? AND event_id <> ?))`)
+      .run(report.eventId, report.sampledAt, serializedSnapshot, hash, now, report.mode, report.sampledAt, report.eventId);
+
+    let usageStored = 0;
+    if (report.mode === "local" && Array.isArray(usage) && (usage.length > 0 || Boolean(replaceWindow))) {
+      usageStored = upsertPiUsageRows(db, userId, report.deviceId, usage, report.sampledAt, now, replaceWindow);
+    }
+    db.exec("COMMIT");
+    return updated.changes || usageStored > 0 ? "stored" : "ignored";
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
 const validToken = (token: string | undefined): token is string => typeof token === "string" && /^[A-Za-z0-9_-]{43}$/.test(token);
 
 export function sessionUser(token: string | undefined) {
@@ -583,6 +669,7 @@ export async function changeCredentials(
     db.prepare("UPDATE codex_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ?").run(session.id);
     db.prepare("UPDATE workbuddy_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ?").run(session.id);
     db.prepare("UPDATE dsh_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ?").run(session.id);
+    db.prepare("UPDATE pi_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ?").run(session.id);
     db.prepare("UPDATE shared_quota_members SET token_hash = NULL, token_expires_at = NULL WHERE user_id = ?").run(session.id);
     db.prepare("DELETE FROM login_limits WHERE bucket IN (?, ?)").run(`user:${session.username}`, `user:${username}`);
     db.exec("COMMIT");
@@ -714,6 +801,7 @@ export function setUserDisabled(userId: number, disabled: boolean): void {
       db.prepare("UPDATE codex_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ?").run(userId);
       db.prepare("UPDATE workbuddy_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ?").run(userId);
       db.prepare("UPDATE dsh_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ?").run(userId);
+      db.prepare("UPDATE pi_connectors SET token_hash = NULL, expires_at = NULL WHERE user_id = ?").run(userId);
       db.prepare("UPDATE shared_quota_members SET token_hash = NULL, token_expires_at = NULL WHERE user_id = ?").run(userId);
     } else {
       db.prepare("UPDATE users SET disabled_at = NULL WHERE id = ?").run(userId);
