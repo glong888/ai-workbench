@@ -31,7 +31,7 @@ export const GET = withWorkspace(() => {
   const codexDays = readUserCodexAnalyticsDays(workspaceId(), start, analyticsToday);
   const workbuddyDays = readUserWorkbuddyAnalyticsDays(workspaceId(), start, analyticsToday);
   const dshDays = readUserDshAnalyticsDays(workspaceId(), start, analyticsToday);
-  const piDays = readUserPiAnalyticsDays(workspaceId(), start, analyticsToday);
+  const piDays = piConnectorEnabled() ? readUserPiAnalyticsDays(workspaceId(), start, analyticsToday) : [];
   const usage = summarizeUsage(analyticsToday, usageAccounts.map(({ id, name, adapter, createdAt, archivedAt, firstDate }) => ({
     id,
     name,

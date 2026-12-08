@@ -8,6 +8,7 @@ import { readTeamPiUsageByUser } from "@/db/pi-usage";
 import { readTeamGeminiUsageByUser } from "@/db/shared-quota";
 import { readTeamUsage } from "@/db/team-usage";
 import { requestToken } from "@/lib/auth";
+import { piConnectorEnabled } from "@/lib/pi-connector";
 import { inWorkspace } from "@/lib/workspace";
 import { ANALYTICS_TIMEZONE, usageDates, usagePeriods, usageRange, type UsagePeriod } from "@/lib/usage-analytics";
 import { todayInTimezone } from "@/lib/time";
@@ -47,7 +48,7 @@ export async function GET(request: Request) {
   const codexByUser = readTeamCodexUsageByUser(start, end);
   const workbuddyByUser = readTeamWorkbuddyUsageByUser(start, end);
   const dshByUser = readTeamDshUsageByUser(start, end);
-  const piByUser = readTeamPiUsageByUser(start, end);
+  const piByUser = piConnectorEnabled() ? readTeamPiUsageByUser(start, end) : new Map();
   const users = listWorkspaceUsers().map(({ id, teamAlias, hideTeamSpend }) => inWorkspace(id, () => {
     const { requestDates, tokenDates, ...base } = hasWorkspaceDb() ? readTeamUsage(start, end) : emptySummary;
     const hideSpendForViewer = hideTeamSpend && id !== user.id;

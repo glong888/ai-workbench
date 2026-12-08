@@ -184,7 +184,6 @@ export function aggregateSiteModelUsage(
       states.set(key, state);
     }
     state.displayNames.set(display, (state.displayNames.get(display) ?? 0) + 1);
-    state.sources.add(record.source);
 
     if (record.date < start) {
       if (!state.previous) state.previous = { requests: 0, tokens: 0, costs: new Map() };
@@ -192,6 +191,7 @@ export function aggregateSiteModelUsage(
       continue;
     }
 
+    state.sources.add(record.source);
     addTotals(state, record);
     const member = state.members.get(record.userId) ?? { requests: 0, tokens: 0, costs: new Map<string, number>() };
     addTotals(member, record);

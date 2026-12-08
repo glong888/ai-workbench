@@ -24,7 +24,7 @@ export async function POST(request: Request) {
   }
   const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
   if (type !== "application/json") return reply({ error: "仅接受 JSON 快照" }, 415);
-  const parsed = piReportSchema.safeParse(await readAuthBody(request, 262_144).catch(() => null));
+  const parsed = piReportSchema.safeParse(await readAuthBody(request, 524_288).catch(() => null));
   if (!parsed.success) return reply({ error: "用量快照格式无效" }, 400);
   if (parsed.data.mode === "mock" && !piMockEnabled()) return reply({ error: "此实例未启用模拟上报" }, 400);
   const sampledAt = Date.parse(parsed.data.sampledAt);

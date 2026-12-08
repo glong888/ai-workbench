@@ -112,7 +112,7 @@ function CostRanking({ users, currency, periodDays }: { users: TeamMember[]; cur
   const hasAnySpend = ranked.some(({ cost }) => cost?.knownTotal != null);
   const hasAnyGemini = ranked.some(({ member }) => (member.gemini?.costUsd ?? 0) > 0);
   const hasAnyDsh = ranked.some(({ member }) => (member.dsh?.costCny ?? 0) > 0);
-  const hasAnyPi = ranked.some(({ member }) => (member.pi?.costUsd ?? 0) > 0);
+  const hasAnyPi = ranked.some(({ member }) => (member.pi?.requests ?? 0) > 0 || (member.pi?.tokens ?? 0) > 0);
 
   return <>
     {!hasAnySpend && (
@@ -124,7 +124,7 @@ function CostRanking({ users, currency, periodDays }: { users: TeamMember[]; cur
       const rank = cost?.knownTotal != null ? index + 1 : "—";
       const gem = member.gemini && member.gemini.costUsd > 0 ? member.gemini : null;
       const dsh = member.dsh && member.dsh.costCny > 0 ? member.dsh : null;
-      const pi = member.pi && member.pi.costUsd > 0 ? member.pi : null;
+      const pi = member.pi && (member.pi.requests > 0 || member.pi.tokens > 0) ? member.pi : null;
       const canExpand = Boolean(cost || gem || dsh || pi || member.unpricedApiRows > 0 || member.unknownPlanCurrency);
       const row = <>
         <span className={styles.rank} aria-hidden="true">{rank}</span>
@@ -172,8 +172,12 @@ function CostRanking({ users, currency, periodDays }: { users: TeamMember[]; cur
               <div>
                 <dt>Pi Agent 本地估算</dt>
                 <dd>
-                  {formatCnyFromUsd(pi.costUsd)}
-                  <small>${pi.costUsd.toFixed(2)} · {formatUsageCount(pi.tokens)} Tokens · {formatUsageCount(pi.requests)} 次（pi 本地定价）</small>
+                  {member.spendHidden ? "已隐藏" : pi.costUsd > 0 ? formatCnyFromUsd(pi.costUsd) : "未知"}
+                  <small>
+                    {!member.spendHidden && pi.costUsd > 0 ? `$${pi.costUsd.toFixed(2)} · ` : ""}
+                    {formatUsageCount(pi.tokens)} Tokens · {formatUsageCount(pi.requests)} 次
+                    {member.spendHidden ? "" : pi.costUsd > 0 ? "（pi 本地定价，按 1 USD ≈ ¥6.7 折算）" : "（缺少本地定价）"}
+                  </small>
                 </dd>
               </div>
             )}
@@ -194,7 +198,7 @@ function TeamRankings({ period, date, setToday, metric, setMetric, currencyChoic
   const hasForeignCurrency = Boolean(data?.currencies.some((c) => c !== "CNY"));
   const hasAnyGemini = Boolean(data?.users.some((u) => (u.gemini?.tokens ?? 0) > 0 || (u.gemini?.requests ?? 0) > 0));
   const hasAnyDsh = Boolean(data?.users.some((u) => (u.dsh?.costCny ?? 0) > 0));
-  const hasAnyPi = Boolean(data?.users.some((u) => (u.pi?.costUsd ?? 0) > 0));
+  const hasAnyPi = Boolean(data?.users.some((u) => (u.pi?.requests ?? 0) > 0 || (u.pi?.tokens ?? 0) > 0));
   const defaultCurrency = hasForeignCurrency ? CNY_UNIFIED : (data?.currencies[0] ?? (hasAnyGemini || hasAnyDsh || hasAnyPi ? "CNY" : undefined));
   const currency = currencyChoice === CNY_UNIFIED && hasForeignCurrency
     ? CNY_UNIFIED
@@ -248,9 +252,10 @@ function TeamRankings({ period, date, setToday, metric, setMetric, currencyChoic
       {currency ? <CostRanking users={data.users} currency={currency} periodDays={data.periodDays} /> : <p className="empty">本周期暂无带币种的花费记录</p>}
       {!currency && unknownCurrency > 0 && <p className={styles.disclosure}>{unknownCurrency} 条 API 记录缺少币种。</p>}
       {!currency && unknownPlanCurrency > 0 && <p className={styles.disclosure}>{unknownPlanCurrency} 项套餐缺少币种或历史价格。</p>}
-      {(currency || hasAnyGemini) && <details className={styles.disclosure}><summary>费用与 Gemini 统计口径</summary>
+      {(currency || hasAnyGemini || hasAnyPi) && <details className={styles.disclosure}><summary>费用与估算统计口径</summary>
         <p>中转站每 1 USD 记作 ¥1。月付订阅按当月天数、年付订阅按当年天数分摊。周榜和月榜逐日累计，已到期订阅仍计入有效日期。实际以外币支付的订阅按参考汇率折算，1 USD ≈ ¥{DEFAULT_USD_TO_CNY}。</p>
-        {hasAnyGemini && <p>Gemini 同步的请求数与 Tokens 计入用量榜。官方 API 等效消耗单独列在成员明细里，花费榜按中转实扣与订阅分摊排序。</p>}
+        {hasAnyGemini && <p>Gemini 同步的请求数与 Tokens 计入用量榜。官方 API 等效消耗按 1 USD ≈ ¥6.7 折算并单独列在成员明细里，不参与花费榜排序。</p>}
+        {hasAnyPi && <p>Pi Agent 同步的请求数与 Tokens 计入用量榜。本地模型定价估算按 1 USD ≈ ¥6.7 折算并单独列在成员明细里，缺少定价显示未知，不参与花费榜排序。</p>}
       </details>}
     </section>
   </>;

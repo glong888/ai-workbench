@@ -1,6 +1,7 @@
 import { getDb, hasWorkspaceDb } from "@/db/client";
 import { getIdentityDb, getUserProfile, listWorkspaceUsers } from "@/db/identity";
 import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
+import { piConnectorEnabled } from "@/lib/pi-connector";
 import {
   aggregateSiteModelUsage,
   siteModelRanges,
@@ -160,15 +161,13 @@ interface PiRow {
   usage_date: string;
   requests: number | null;
   tokens: number | null;
-  cost_usd: number | null;
 }
 
 function readPiRecords(start: string, end: string) {
   const rows = getIdentityDb().prepare(`
     SELECT p.user_id, p.model, p.usage_date,
       SUM(p.requests) AS requests,
-      SUM(p.total_tokens) AS tokens,
-      SUM(p.estimated_cost_usd) AS cost_usd
+      SUM(p.total_tokens) AS tokens
     FROM pi_usage_daily p
     JOIN users u ON u.id = p.user_id
     WHERE u.disabled_at IS NULL
@@ -182,8 +181,6 @@ function readPiRecords(start: string, end: string) {
     requests: row.requests === null ? null : Number(row.requests),
     tokens: row.tokens === null ? null : Number(row.tokens),
     source: "pi",
-    costCurrency: row.cost_usd !== null && Number(row.cost_usd) > 0 ? "USD" : null,
-    costAmount: row.cost_usd !== null && Number(row.cost_usd) > 0 ? Math.round(Number(row.cost_usd) * SUB2API_MONEY_SCALE) : null,
   }));
 }
 
@@ -234,7 +231,7 @@ export function readSiteModelUsage(period: UsagePeriod, date: string, today: str
     ...readCodexRecords(ranges.previousStart, ranges.end),
     ...readWorkbuddyRecords(ranges.previousStart, ranges.end),
     ...readDshRecords(ranges.previousStart, ranges.end),
-    ...readPiRecords(ranges.previousStart, ranges.end),
+    ...(piConnectorEnabled() ? readPiRecords(ranges.previousStart, ranges.end) : []),
     ...readGeminiRecords(ranges.previousStart, ranges.end),
   ];
   const rows = aggregateSiteModelUsage(records, { start: ranges.start, dates: ranges.dates });

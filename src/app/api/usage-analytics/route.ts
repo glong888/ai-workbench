@@ -5,6 +5,7 @@ import { readUserPiAnalyticsDays, readUserPiAnalyticsMeta } from "@/db/pi-usage"
 import { readUserGeminiAnalyticsDays, readUserGeminiAnalyticsMeta } from "@/db/shared-quota";
 import { isGlmAnalyticsAccount, listAnalyticsAccounts, readAnalyticsDays, readGlmAnalyticsDays } from "@/db/usage-analytics";
 import { withWorkspace } from "@/lib/auth";
+import { piConnectorEnabled } from "@/lib/pi-connector";
 import { todayInTimezone } from "@/lib/time";
 import { ANALYTICS_TIMEZONE, CODEX_ANALYTICS_ACCOUNT_ID, DSH_ANALYTICS_ACCOUNT_ID, GEMINI_ANALYTICS_ACCOUNT_ID, PI_ANALYTICS_ACCOUNT_ID, WORKBUDDY_ANALYTICS_ACCOUNT_ID, usagePeriods, usageRange, type UsagePeriod } from "@/lib/usage-analytics";
 import { isCalendarDate } from "@/lib/validation";
@@ -32,7 +33,9 @@ export const GET = withWorkspace((request) => {
   const codexMeta = readUserCodexAnalyticsMeta(userId);
   const workbuddyMeta = readUserWorkbuddyAnalyticsMeta(userId);
   const dshMeta = readUserDshAnalyticsMeta(userId);
-  const piMeta = readUserPiAnalyticsMeta(userId);
+  const piMeta = piConnectorEnabled()
+    ? readUserPiAnalyticsMeta(userId)
+    : { firstDate: null, hasData: false, estimatedCost30dUsd: null };
   const accounts = [
     ...sub2apiAccounts,
     ...(geminiMeta.hasData

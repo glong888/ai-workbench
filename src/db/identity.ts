@@ -549,7 +549,7 @@ export function hasActivePiToken(token: string, now: number): boolean {
 export function recordPiReport(token: string, report: PiReport, now: number) {
   const db = identity();
   const hash = hashToken(token);
-  const { usage, ...snapshotOnly } = report;
+  const { usage, replaceWindow, ...snapshotOnly } = report;
   const serializedSnapshot = JSON.stringify(report.mode === "mock" ? report : snapshotOnly);
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -567,8 +567,8 @@ export function recordPiReport(token: string, report: PiReport, now: number) {
       .run(report.eventId, report.sampledAt, serializedSnapshot, hash, now, report.mode, report.sampledAt, report.eventId);
 
     let usageStored = 0;
-    if (report.mode === "local" && usage && usage.length > 0) {
-      usageStored = upsertPiUsageRows(db, userId, report.deviceId, usage, report.sampledAt, now);
+    if (report.mode === "local" && Array.isArray(usage) && (usage.length > 0 || Boolean(replaceWindow))) {
+      usageStored = upsertPiUsageRows(db, userId, report.deviceId, usage, report.sampledAt, now, replaceWindow);
     }
     db.exec("COMMIT");
     return updated.changes || usageStored > 0 ? "stored" : "ignored";

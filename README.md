@@ -87,9 +87,9 @@ Sub2API 同步只调用 `GET /v1/usage` 读取站点已有的用量记录。多�
 
 ### Pi Agent 本机同步
 
-pi（含 PI-Desktop）的用量保存在本机 `~/.pi/agent/sessions/` 的会话日志里。登录 Workbench 后打开「账户与用量 → Pi Agent 本机同步」（`/ai/pi-connector`），下载 Windows PowerShell 同步脚本并粘贴一键配置命令，即可自动识别 `PI_CODING_AGENT_DIR` 或 `~/.pi/agent`，注册每 5 分钟后台静默增量任务。
+pi（含 PI-Desktop）的用量保存在本机 `~/.pi/agent/sessions/` 的会话日志里。服务端在 `.env.local` 设置 `AIW_PI_CONNECTOR_ENABLED=true` 并重启 Web 后（模拟上报另需 `AIW_PI_CONNECTOR_ALLOW_MOCK=true`），登录 Workbench 打开「账户与用量 → Pi Agent 本机同步」（`/ai/pi-connector`），下载 Windows PowerShell 同步脚本并粘贴一键配置命令，即可自动识别 `PI_CODING_AGENT_DIR` 或 `~/.pi/agent`，注册每 5 分钟后台静默增量任务。
 
-脚本只读提取 assistant 消息的 `usage` 计数（输入、输出、缓存读写 Tokens 与请求数），按消息时间戳归入北京时间日期，花费按 pi 本地模型定价估算为 USD（缺少定价时显示未知）。默认采集全部 provider；pi 走的渠道若已作为中转站账户接入，可在高级选项用 provider 白名单排除，避免重复统计。对话正文、代码与 API Key 不出本机。详细步骤见 [Pi Agent 本机用量同步](docs/pi-connector.md)。
+脚本只读提取 assistant 消息的 `usage` 计数（输入、输出、缓存读写 Tokens 与请求数），按消息时间戳归入北京时间日期，花费按 pi 本地模型定价估算为 USD（缺少定价时显示未知，不计入中转站 API 实扣）。默认采集全部 provider；pi 走的渠道若已作为中转站账户接入，建议在首次同步前通过高级选项设置 provider 白名单排除（后续调整白名单并在单批 2000 行、500 KB 以内且确认 `sessions` 目录存在时上报成功，也会自动替换清理最近 31 天窗口内的旧渠道记录；超限分批上传则保留旧行）。对话正文、代码与 API Key 不出本机。详细步骤见 [Pi Agent 本机用量同步](docs/pi-connector.md)。
 
 ## 月账单、预算与共享
 

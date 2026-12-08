@@ -27,6 +27,8 @@ export interface PiScanOptions {
 
 export interface PiScanResult {
   rows: PiUsageRow[];
+  windowStart: string;
+  windowEnd: string;
   summary: PiSummary;
   firstDate: string | null;
 }
@@ -216,7 +218,7 @@ export async function scanPiDirectory(agentDir: string, options: PiScanOptions =
       existing.outputTokens += outputTokens;
       existing.totalTokens += totalTokens;
       if (costUsd !== null) {
-        existing.estimatedCostUsd = roundUsd((existing.estimatedCostUsd ?? 0) + costUsd);
+        existing.estimatedCostUsd = (existing.estimatedCostUsd ?? 0) + costUsd;
       }
       dailyMap.set(key, existing);
     }
@@ -231,16 +233,15 @@ export async function scanPiDirectory(agentDir: string, options: PiScanOptions =
     }
   }
 
-  const allRows = [...dailyMap.values()]
+  const unroundedRows = [...dailyMap.values()]
     .filter((row) => row.requests > 0 || row.totalTokens > 0)
     .sort((a, b) => a.date.localeCompare(b.date) || a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model));
-  const rows = allRows.length > 400 ? allRows.slice(allRows.length - 400) : allRows;
 
   let costToday = 0;
   let hasCostToday = false;
   let costWindow = 0;
   let hasCostWindow = false;
-  for (const row of rows) {
+  const rows: PiUsageRow[] = unroundedRows.map((row) => {
     if (row.estimatedCostUsd !== null) {
       costWindow += row.estimatedCostUsd;
       hasCostWindow = true;
@@ -249,7 +250,11 @@ export async function scanPiDirectory(agentDir: string, options: PiScanOptions =
         hasCostToday = true;
       }
     }
-  }
+    return {
+      ...row,
+      estimatedCostUsd: row.estimatedCostUsd === null ? null : roundUsd(row.estimatedCostUsd),
+    };
+  });
 
   const ignoredProviders: PiIgnoredProvider[] = [...ignoredCounts.entries()]
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
@@ -258,6 +263,8 @@ export async function scanPiDirectory(agentDir: string, options: PiScanOptions =
 
   return {
     rows,
+    windowStart: minDate,
+    windowEnd: today,
     summary: {
       windowDays,
       sessionsScanned,

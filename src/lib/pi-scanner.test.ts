@@ -136,4 +136,37 @@ describe("pi session scanner", () => {
     expect(resolvePiAgentDir(root)).toBe(join(root, "agent"));
     expect(() => resolvePiAgentDir(join(root, "missing"))).toThrow(/找不到 Pi Agent 数据目录/);
   });
+
+  it("keeps more than 400 distinct buckets, preserves model case, and rounds cost once", async () => {
+    const { dir, projectDir } = makeTempAgentDir();
+    const baseTs = Date.parse("2026-12-08T02:00:00Z");
+    const messages: AssistantOpts[] = [];
+    for (let i = 0; i < 405; i++) {
+      messages.push({
+        timestampMs: baseTs,
+        provider: "anthropic",
+        model: `model-${String(i).padStart(3, "0")}`,
+        input: 10,
+        output: 5,
+      });
+    }
+    messages.push(
+      { timestampMs: baseTs, provider: "anthropic", model: "Model-Case", input: 10, output: 5, costUsd: 0.0000004 },
+      { timestampMs: baseTs, provider: "anthropic", model: "Model-Case", input: 10, output: 5, costUsd: 0.0000004 },
+      { timestampMs: baseTs, provider: "anthropic", model: "Model-Case", input: 10, output: 5, costUsd: 0.0000004 },
+      { timestampMs: baseTs, provider: "anthropic", model: "model-case", input: 20, output: 10, costUsd: 0.001 },
+    );
+    writeSession(projectDir, "many", messages);
+
+    const result = await scanPiDirectory(dir, { now: NOW });
+    expect(result.windowStart).toBe("2026-11-08");
+    expect(result.windowEnd).toBe("2026-12-08");
+    expect(result.rows).toHaveLength(407);
+    const upper = result.rows.find((r) => r.model === "Model-Case")!;
+    const lower = result.rows.find((r) => r.model === "model-case")!;
+    expect(upper.requests).toBe(3);
+    expect(upper.estimatedCostUsd).toBe(0.000001);
+    expect(lower.requests).toBe(1);
+    expect(lower.estimatedCostUsd).toBe(0.001);
+  });
 });

@@ -1,9 +1,10 @@
 import type { DatabaseSync } from "node:sqlite";
 import { getIdentityDb } from "@/db/identity";
-import type { PiUsageRow } from "@/lib/pi-connector";
+import type { PiReplaceWindow, PiUsageRow } from "@/lib/pi-connector";
 import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
 import { dateInTimezone } from "@/lib/time";
 import { ANALYTICS_TIMEZONE, shiftUsageDate, type AnalyticsDay } from "@/lib/usage-analytics";
+import { isCalendarDate } from "@/lib/validation";
 
 export interface PiAnalyticsMeta {
   firstDate: string | null;
@@ -27,11 +28,75 @@ export function upsertPiUsageRows(
   rows: PiUsageRow[],
   sampledAt: string,
   nowMs: number,
+  replaceWindow?: PiReplaceWindow,
 ): number {
-  if (!rows.length) return 0;
+  if (!rows.length && !replaceWindow) return 0;
   const today = dateInTimezone(new Date(nowMs), ANALYTICS_TIMEZONE);
   const minDate = shiftUsageDate(today, -31);
-  const maxDate = shiftUsageDate(today, 1);
+  const maxDate = today;
+
+  let stored = 0;
+  let effectiveStart: string | null = null;
+  let effectiveEnd: string | null = null;
+  if (replaceWindow && isCalendarDate(replaceWindow.startDate) && isCalendarDate(replaceWindow.endDate)) {
+    effectiveStart = replaceWindow.startDate < minDate ? minDate : replaceWindow.startDate;
+    effectiveEnd = replaceWindow.endDate > maxDate ? maxDate : replaceWindow.endDate;
+    if (effectiveStart <= effectiveEnd) {
+      const latestUsage = db.prepare(`
+        SELECT MAX(updated_at) AS latest_ts
+        FROM pi_usage_daily
+        WHERE user_id = ?
+          AND device_id = ?
+          AND usage_date BETWEEN ? AND ?
+      `).get(userId, deviceId, effectiveStart, effectiveEnd) as { latest_ts?: string | null } | undefined;
+      const latestWatermark = db.prepare(`
+        SELECT MAX(replaced_at) AS latest_ts
+        FROM pi_usage_watermarks
+        WHERE user_id = ?
+          AND device_id = ?
+          AND usage_date BETWEEN ? AND ?
+      `).get(userId, deviceId, effectiveStart, effectiveEnd) as { latest_ts?: string | null } | undefined;
+      const usageTs = typeof latestUsage?.latest_ts === "string" ? latestUsage.latest_ts : null;
+      const wmTs = typeof latestWatermark?.latest_ts === "string" ? latestWatermark.latest_ts : null;
+      const latestTs = usageTs && wmTs ? (usageTs > wmTs ? usageTs : wmTs) : (usageTs ?? wmTs);
+      if (latestTs && sampledAt <= latestTs) {
+        // Stale out-of-order full-window snapshot: do not wipe newer rows or resurrect cleared ones.
+        return 0;
+      }
+      const deleted = db.prepare(`
+        DELETE FROM pi_usage_daily
+        WHERE user_id = ?
+          AND device_id = ?
+          AND usage_date BETWEEN ? AND ?
+      `).run(userId, deviceId, effectiveStart, effectiveEnd);
+      stored += Number(deleted.changes ?? 0);
+
+      const wmStmt = db.prepare(`
+        INSERT INTO pi_usage_watermarks (user_id, device_id, usage_date, replaced_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(user_id, device_id, usage_date)
+        DO UPDATE SET replaced_at = excluded.replaced_at
+        WHERE excluded.replaced_at > pi_usage_watermarks.replaced_at
+      `);
+      for (let d = effectiveStart; d <= effectiveEnd; d = shiftUsageDate(d, 1)) {
+        const wmResult = wmStmt.run(userId, deviceId, d, sampledAt);
+        stored += Number(wmResult.changes ?? 0);
+      }
+    } else {
+      // Entire declared window falls outside acceptable [minDate, today] bounds.
+      return 0;
+    }
+  }
+
+  if (!rows.length) return stored;
+
+  const wmCheckStmt = replaceWindow
+    ? null
+    : db.prepare(`
+        SELECT replaced_at
+        FROM pi_usage_watermarks
+        WHERE user_id = ? AND device_id = ? AND usage_date = ?
+      `);
 
   const stmt = db.prepare(`
     INSERT INTO pi_usage_daily (
@@ -52,10 +117,14 @@ export function upsertPiUsageRows(
     WHERE excluded.updated_at > pi_usage_daily.updated_at
   `);
 
-  let stored = 0;
   for (const row of rows) {
-    if (row.date < minDate || row.date > maxDate) continue;
+    if (!isCalendarDate(row.date) || row.date < minDate || row.date > maxDate) continue;
+    if (effectiveStart && effectiveEnd && (row.date < effectiveStart || row.date > effectiveEnd)) continue;
     if (row.requests <= 0 && row.totalTokens <= 0) continue;
+    if (wmCheckStmt) {
+      const wm = wmCheckStmt.get(userId, deviceId, row.date) as { replaced_at?: string | null } | undefined;
+      if (typeof wm?.replaced_at === "string" && wm.replaced_at >= sampledAt) continue;
+    }
     const provider = row.provider.trim().toLowerCase() || "unknown";
     const totalTokens = Math.max(
       row.totalTokens,
@@ -81,21 +150,23 @@ export function upsertPiUsageRows(
   return stored;
 }
 
-export function readUserPiAnalyticsMeta(userId: number): PiAnalyticsMeta {
+export function readUserPiAnalyticsMeta(userId: number, now: Date = new Date()): PiAnalyticsMeta {
   const db = getIdentityDb();
+  const today = dateInTimezone(now, ANALYTICS_TIMEZONE);
   const firstRow = db.prepare(`
     SELECT MIN(usage_date) AS first_date
     FROM pi_usage_daily
     WHERE user_id = ?
+      AND usage_date <= ?
       AND (requests > 0 OR total_tokens > 0)
-  `).get(userId);
+  `).get(userId, today);
   const costRow = db.prepare(`
     SELECT SUM(estimated_cost_usd) AS cost_usd
     FROM pi_usage_daily
     WHERE user_id = ?
-      AND usage_date >= ?
+      AND usage_date BETWEEN ? AND ?
       AND estimated_cost_usd IS NOT NULL
-  `).get(userId, shiftUsageDate(dateInTimezone(new Date(), ANALYTICS_TIMEZONE), -30));
+  `).get(userId, shiftUsageDate(today, -30), today);
   const firstDate = firstRow?.first_date == null ? null : String(firstRow.first_date);
   const cost = costRow?.cost_usd == null ? null : Number(costRow.cost_usd);
   return {
@@ -108,9 +179,9 @@ export function readUserPiAnalyticsMeta(userId: number): PiAnalyticsMeta {
 /**
  * 回填快照展示用的聚合行。
  */
-export function readPiSnapshotRows(userId: number, windowDays = 31): PiUsageRow[] {
+export function readPiSnapshotRows(userId: number, windowDays = 31, now: Date = new Date()): PiUsageRow[] {
   const db = getIdentityDb();
-  const today = dateInTimezone(new Date(), ANALYTICS_TIMEZONE);
+  const today = dateInTimezone(now, ANALYTICS_TIMEZONE);
   const start = shiftUsageDate(today, -(windowDays - 1));
   const rows = db.prepare(`
     SELECT usage_date, provider, model,
@@ -123,10 +194,10 @@ export function readPiSnapshotRows(userId: number, windowDays = 31): PiUsageRow[
       SUM(estimated_cost_usd) AS estimated_cost_usd
     FROM pi_usage_daily
     WHERE user_id = ?
-      AND usage_date >= ?
+      AND usage_date BETWEEN ? AND ?
     GROUP BY usage_date, provider, model
     ORDER BY usage_date ASC, provider ASC, model ASC
-  `).all(userId, start);
+  `).all(userId, start, today);
 
   return rows.map((row) => ({
     date: String(row.usage_date),

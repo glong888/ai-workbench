@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isCalendarDate } from "@/lib/validation";
 
 /**
  * Pi Agent（pi coding agent / PI-Desktop）本机用量同步协议（与 WorkBuddy / DeepSeek Harness 本机同步同构）。
@@ -23,7 +24,7 @@ export const piUsageWindowDays = 31;
 const timestamp = z.iso.datetime({ precision: 3 });
 
 export const piUsageRowSchema = z.strictObject({
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCalendarDate, "无效日期"),
   provider: z.string().trim().min(1).max(64).optional().default("unknown"),
   model: z.string().trim().min(1).max(80),
   requests: z.number().int().min(0).max(1_000_000),
@@ -65,6 +66,13 @@ export const piDeviceSchema = z.strictObject({
   appVersion: z.string().trim().max(40).nullable().optional().default(null),
 });
 
+export const piReplaceWindowSchema = z.strictObject({
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCalendarDate, "无效开始日期"),
+  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCalendarDate, "无效结束日期"),
+}).refine((value) => value.startDate <= value.endDate, "窗口起止日期无效");
+
+export type PiReplaceWindow = z.infer<typeof piReplaceWindowSchema>;
+
 export const piReportSchema = z.strictObject({
   version: z.literal(1),
   mode: piConnectorMode,
@@ -73,7 +81,30 @@ export const piReportSchema = z.strictObject({
   deviceId: z.string().trim().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/),
   device: piDeviceSchema.optional(),
   summary: piSummarySchema,
-  usage: z.array(piUsageRowSchema).max(400).optional(),
+  replaceWindow: piReplaceWindowSchema.optional(),
+  usage: z.array(piUsageRowSchema).max(2000).optional(),
+}).superRefine((data, ctx) => {
+  if (!data.replaceWindow) return;
+  if (!Array.isArray(data.usage)) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["usage"],
+      message: "replaceWindow 请求必须显式提供 usage 数组",
+    });
+    return;
+  }
+  const { startDate, endDate } = data.replaceWindow;
+  for (let i = 0; i < data.usage.length; i++) {
+    const rowDate = data.usage[i]!.date;
+    if (rowDate < startDate || rowDate > endDate) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["usage", i, "date"],
+        message: "usage 行日期超出 replaceWindow 范围",
+      });
+      break;
+    }
+  }
 });
 
 export type PiReport = z.infer<typeof piReportSchema>;

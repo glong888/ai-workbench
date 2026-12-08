@@ -7,10 +7,14 @@ import { workspaceId } from "@/lib/workspace";
 
 const command = z.strictObject({ action: z.enum(["issue", "revoke"]), mode: piConnectorMode });
 
-export const GET = withWorkspace(() => Response.json({
-  enabled: piConnectorEnabled(),
-  connectors: readPiConnectors(workspaceId()),
-}));
+export const GET = withWorkspace(() => {
+  const enabled = piConnectorEnabled();
+  const connectors = readPiConnectors(workspaceId());
+  return Response.json({
+    enabled,
+    connectors: enabled ? connectors : connectors.map(({ mode, expiresAt }) => ({ mode, expiresAt, report: null })),
+  });
+});
 
 export const POST = withWorkspace(async (request) => {
   try { checkAuthOrigin(request); } catch { return Response.json({ error: "请在 HTTPS 或本机测试地址操作" }, { status: 403 }); }

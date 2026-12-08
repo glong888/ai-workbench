@@ -1,6 +1,8 @@
 "use client";
 
 import { piReportIsStale, type PiReport } from "@/lib/pi-connector";
+import { dateInTimezone } from "@/lib/time";
+import { ANALYTICS_TIMEZONE } from "@/lib/usage-analytics";
 
 function formatTokens(value: number) {
   if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)}B`;
@@ -51,7 +53,18 @@ export function PiSnapshot({ report, now, compact = false }: { report: PiReport;
   const days = new Set(rows.map((row) => row.date)).size;
   const inputTotal = totals.uncached + totals.cached;
   const cacheHitRate = inputTotal > 0 ? `${((totals.cached / inputTotal) * 100).toFixed(1)}%` : "—";
-  const windowCost = totals.hasCost ? totals.costUsd : report.summary.estimatedCostWindowUsd;
+  const todayStr = dateInTimezone(new Date(now), ANALYTICS_TIMEZONE);
+  const todayStats = rows.reduce(
+    (acc, row) => {
+      if (row.date !== todayStr || row.estimatedCostUsd === null) return acc;
+      return { costUsd: acc.costUsd + row.estimatedCostUsd, hasCost: true };
+    },
+    { costUsd: 0, hasCost: false },
+  );
+  const todayCost = rows.length > 0
+    ? (todayStats.hasCost ? todayStats.costUsd : null)
+    : (report.mode === "mock" ? report.summary.estimatedCostTodayUsd : null);
+  const windowCost = totals.hasCost ? totals.costUsd : (report.mode === "mock" ? report.summary.estimatedCostWindowUsd : null);
   const stale = piReportIsStale(report.sampledAt, now);
   const allProviders = report.summary.allowedProviders.length === 0;
 
@@ -65,7 +78,7 @@ export function PiSnapshot({ report, now, compact = false }: { report: PiReport;
           </div>
           <div>
             <dt>本地定价估算花费</dt>
-            <dd>{formatUsd(windowCost)}{report.summary.estimatedCostTodayUsd != null ? `（今日 ${formatUsd(report.summary.estimatedCostTodayUsd)}）` : ""}</dd>
+            <dd>{formatUsd(windowCost)}{todayCost != null ? `（今日 ${formatUsd(todayCost)}）` : ""}</dd>
           </div>
         </dl>
         <div className="resource-footer">
@@ -92,7 +105,7 @@ export function PiSnapshot({ report, now, compact = false }: { report: PiReport;
           </div>
         </div>
         <div>
-          <span className="secondary-text">设备</span>
+          <span className="secondary-text">最近上报设备</span>
           <div><strong>{report.device?.hostname ?? report.deviceId}</strong></div>
         </div>
         <div>
@@ -107,7 +120,7 @@ export function PiSnapshot({ report, now, compact = false }: { report: PiReport;
         </div>
         <div>
           <span className="secondary-text">今日估算</span>
-          <div><strong>{formatUsd(report.summary.estimatedCostTodayUsd)}</strong></div>
+          <div><strong>{formatUsd(todayCost)}</strong></div>
         </div>
         <div>
           <span className="secondary-text">请求 / Tokens</span>
@@ -119,7 +132,7 @@ export function PiSnapshot({ report, now, compact = false }: { report: PiReport;
         </div>
       </div>
       <div className="secondary-text" style={{ fontSize: "0.86rem" }}>
-        采集范围：<code>{allProviders ? "全部 provider" : report.summary.allowedProviders.join(", ")}</code>（纳入 {report.summary.sessionsIncluded} 个会话
+        最近上报设备采集范围：<code>{allProviders ? "全部 provider" : report.summary.allowedProviders.join(", ")}</code>（纳入 {report.summary.sessionsIncluded} 个会话
         {report.summary.sessionsIgnored > 0
           ? `；已按白名单忽略 ${report.summary.sessionsIgnored} 个会话：${report.summary.ignoredProviders.map((p) => `${p.provider} (${p.sessions})`).join("、")}`
           : ""}）

@@ -25,8 +25,8 @@ const dateLabel = (date: string) => date.slice(5).replace("-", "/");
 const countLabel = (value: number | null) => value === null ? "无数据" : formatUsageCount(value);
 const costLabel = (value: number, currency: string) => `${currency} ${formatUsageCost(value)}`;
 
-function UsageTrend({ dates, days, metric, currency, selected, onSelect }: {
-  dates: string[]; days: AnalyticsDay[]; metric: UsageMetric; currency: string; selected: string | null; onSelect: (date: string) => void;
+function UsageTrend({ dates, days, metric, metricLabel, currency, selected, onSelect }: {
+  dates: string[]; days: AnalyticsDay[]; metric: UsageMetric; metricLabel: string; currency: string; selected: string | null; onSelect: (date: string) => void;
 }) {
   const byDate = new Map(days.map((day) => [day.date, day]));
   const values = dates.map((date) => {
@@ -37,7 +37,7 @@ function UsageTrend({ dates, days, metric, currency, selected, onSelect }: {
   const min = Math.min(0, ...values.map((value) => value ?? 0));
   const span = max - min || 1;
   const axis = metric === "actualCost" ? formatUsageCost : formatUsageCount;
-  return <div className="analytics-chart" role="group" aria-label={`${metrics[metric]}每日趋势`}>
+  return <div className="analytics-chart" role="group" aria-label={`${metricLabel}每日趋势`}>
     <div className="analytics-axis" aria-hidden="true"><span>{axis(max)}</span><span>{axis(min)}</span></div>
     <div className="analytics-plot" style={{ "--day-count": dates.length, "--zero": `${100 * -min / span}%` } as CSSProperties}>
       {dates.map((date, index) => {
@@ -77,7 +77,6 @@ export default function UsageAnalyticsPage() {
   const currency = costs.some(([unit]) => unit === currencyChoice) ? currencyChoice : costs[0]?.[0] ?? "";
   const selected = selection && dates.includes(selection) ? selection : null;
   const selectedDay = data?.days.find(({ date }) => date === selected);
-  const selectedCost = selectedDay?.actualCost != null && selectedDay.currency ? costLabel(selectedDay.actualCost, selectedDay.currency) : "实扣无数据";
   const previous = data && stepUsagePeriod(period, data.start, -1);
   const next = data && stepUsagePeriod(period, data.start, 1);
   const navigate = (target: string) => { setDate(target === today ? "" : target); setSelection(null); };
@@ -94,6 +93,9 @@ export default function UsageAnalyticsPage() {
       : isPiSource
         ? { tokens: "Tokens", requests: "请求数", actualCost: "本地估算" }
         : metrics;
+  const selectedCost = selectedDay?.actualCost != null && selectedDay.currency
+    ? costLabel(selectedDay.actualCost, selectedDay.currency)
+    : `${metricLabels.actualCost}无数据`;
   const syncing = account && refreshing.has(account.id);
 
   return <ClientPage>
@@ -109,7 +111,7 @@ export default function UsageAnalyticsPage() {
         <select className="analytics-input" aria-label="用量账户" value={account?.id ?? ""} disabled={!meta?.accounts.length} onChange={(event) => {
           window.history.pushState(null, "", `/ai/usage?account=${encodeURIComponent(event.target.value)}`); setSelection(null);
         }}>
-          {!meta?.accounts.length && <option value="">{meta ? "暂无 Sub2API、Gemini、Codex、WorkBuddy、DeepSeek Harness 或 Pi Agent 同步数据" : "读取账户…"}</option>}
+          {!meta?.accounts.length && <option value="">{meta ? "暂无 Sub2API、Gemini、Codex、WorkBuddy、DeepSeek Harness 或 Pi Agent 同步数据" : error ? "无法读取账户" : "读取账户…"}</option>}
           {meta?.accounts.map((item) => <option key={item.id} value={item.id}>{item.name}{item.archived ? "（已归档）" : ""}</option>)}
         </select>
         <div className="filters" role="group" aria-label="统计周期">{entries(usagePeriods).map(([key, label]) => <button key={key} type="button" className={`filter${period === key ? " active" : ""}`} aria-pressed={period === key}
@@ -140,9 +142,9 @@ export default function UsageAnalyticsPage() {
         <section className="analytics-section" aria-labelledby="trend-heading">
           <div className="analytics-heading"><h2 id="trend-heading">每日趋势</h2><div className="analytics-control-group">
             <div className="filters" role="group" aria-label="趋势指标">{entries(metricLabels).map(([key, label]) => <button key={key} className={`filter${metric === key ? " active" : ""}`} aria-pressed={metric === key} onClick={() => setMetric(key)}>{label}</button>)}</div>
-            {metric === "actualCost" && (costs.length > 1 ? <select className="analytics-input" aria-label="实扣币种" value={currency} onChange={(event) => setCurrencyChoice(event.target.value)}>{costs.map(([unit]) => <option key={unit}>{unit}</option>)}</select> : currency && <span className="secondary-text">{currency}</span>)}
+            {metric === "actualCost" && (costs.length > 1 ? <select className="analytics-input" aria-label={`${metricLabels.actualCost}币种`} value={currency} onChange={(event) => setCurrencyChoice(event.target.value)}>{costs.map(([unit]) => <option key={unit}>{unit}</option>)}</select> : currency && <span className="secondary-text">{currency}</span>)}
           </div></div>
-          <UsageTrend dates={dates} days={data.days} metric={metric} currency={currency} selected={selected} onSelect={(day) => setSelection(selected === day ? null : day)} />
+          <UsageTrend dates={dates} days={data.days} metric={metric} metricLabel={metricLabels[metric]} currency={currency} selected={selected} onSelect={(day) => setSelection(selected === day ? null : day)} />
           <div className="analytics-chart-footer">
             {dates.length > 14 && <select className="analytics-input analytics-day-select" aria-label="查看单日模型" value={selected ?? ""} onChange={(event) => setSelection(event.target.value || null)}>
               <option value="">整个周期</option>
@@ -154,7 +156,7 @@ export default function UsageAnalyticsPage() {
           </div>
         </section>
         <ModelEfficiency key={`${data.accountId}:${data.start}:${data.end}:${selected ?? "period"}`}
-          days={data.days} metric={metric} currency={currency} selected={selected} clear={() => setSelection(null)} />
+          days={data.days} metric={metric} currency={currency} costMetricLabel={metricLabels.actualCost} isEstimatedCost={isLocalSynced} selected={selected} clear={() => setSelection(null)} />
       </div>
     </>}
     <p className="analytics-note">数据来源：Sub2API · 自然周从周一开始 · 不含 GLM Coding Plan 额度快照</p>

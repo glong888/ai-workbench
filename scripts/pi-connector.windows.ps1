@@ -15,6 +15,10 @@ param(
 
     [string[]] $AllowProviders,
 
+    [switch] $ClearAllowProviders,
+
+    [switch] $ForceRePair,
+
     [int] $IntervalMinutes = 5,
 
     [switch] $Quiet,
@@ -251,6 +255,15 @@ function Get-UtcFromEpochMs([long] $EpochMs) {
     return $epoch.AddMilliseconds([double]$EpochMs)
 }
 
+function Get-EpochMsFromUtc([DateTimeOffset] $Utc) {
+    $epoch = [DateTimeOffset]::new(1970, 1, 1, 0, 0, 0, [TimeSpan]::Zero)
+    return [long][Math]::Floor(($Utc.ToUniversalTime() - $epoch).TotalMilliseconds)
+}
+
+function Round-Usd([double] $Value) {
+    return [Math]::Round($Value, 6, [MidpointRounding]::AwayFromZero)
+}
+
 function Get-TaskName([string] $SelectedMode) {
     if ($SelectedMode -eq 'local') { return 'AIWorkbenchPiUsageSync' }
     return "AIWorkbenchPiUsageSync-$SelectedMode"
@@ -382,6 +395,7 @@ function Read-CachedPiFileEntry($Entry) {
 
 function Get-PiUsageScan([string] $AgentDir, [string[]] $AllowedProviders, [int] $WindowDays, [string] $CachePath = $null) {
     $utcNow = [DateTimeOffset]::UtcNow
+    $nowMs = Get-EpochMsFromUtc $utcNow
     $today = Get-BeijingDateFromUtc $utcNow
     $minDate = $utcNow.AddHours(8).AddDays(-($WindowDays - 1)).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
 
@@ -399,7 +413,7 @@ function Get-PiUsageScan([string] $AgentDir, [string[]] $AllowedProviders, [int]
             $cCutoff = [string](Get-Property $rawCache 'minDateCutoff')
             $cAllowKey = [string](Get-Property $rawCache 'allowKey')
             $rawFilesNode = Get-Property $rawCache 'files'
-            if ($cVer -eq 1L -and $cCutoff -and $cCutoff -le $minDate -and $cAllowKey -eq $allowKey -and $null -ne $rawFilesNode) {
+            if ($cVer -eq 3L -and $cCutoff -and $cCutoff -le $minDate -and $cAllowKey -eq $allowKey -and $null -ne $rawFilesNode) {
                 foreach ($prop in $rawFilesNode.PSObject.Properties) {
                     $prevFiles[$prop.Name] = $prop.Value
                 }
@@ -411,7 +425,7 @@ function Get-PiUsageScan([string] $AgentDir, [string[]] $AllowedProviders, [int]
         }
     }
 
-    $agg = @{}
+    $agg = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([System.StringComparer]::Ordinal)
     $nextFiles = @{}
     $sessionsScanned = 0
     $sessionsIncluded = 0
@@ -419,25 +433,38 @@ function Get-PiUsageScan([string] $AgentDir, [string[]] $AllowedProviders, [int]
     $ignoredCounts = @{}
     $firstDate = $null
     $scanComplete = $true
+    $windowReplaceSafe = $true
+    $malformedNotes = [System.Collections.Generic.List[string]]::new()
     $filesCached = 0
+    $recentCutoffUtc = $utcNow.AddDays(-($WindowDays + 4))
 
     $sessionsDir = Join-Path $AgentDir 'sessions'
-    if (Test-Path -LiteralPath $sessionsDir -PathType Container) {
+    $sessionsDirExists = $false
+    try {
+        $sessionsDirExists = Test-Path -LiteralPath $sessionsDir -PathType Container -ErrorAction Stop
+    } catch {
+        $scanComplete = $false
+    }
+    if ($sessionsDirExists) {
         $projectDirs = @()
         try {
-            $projectDirs = @(Get-ChildItem -LiteralPath $sessionsDir -Directory -ErrorAction Stop)
+            $projectDirs = @(Get-ChildItem -LiteralPath $sessionsDir -Directory -Force -ErrorAction Stop)
         } catch {
             $scanComplete = $false
         }
         foreach ($proj in $projectDirs) {
             $files = @()
             try {
-                $files = @(Get-ChildItem -LiteralPath $proj.FullName -Filter '*.jsonl' -File -ErrorAction Stop | Where-Object { $_.Length -le 536870912 })
+                $files = @(Get-ChildItem -LiteralPath $proj.FullName -Filter '*.jsonl' -File -Force -ErrorAction Stop)
             } catch {
                 $scanComplete = $false
                 continue
             }
             foreach ($file in $files) {
+                if ([long]$file.Length -gt 536870912L) {
+                    $scanComplete = $false
+                    continue
+                }
                 $sessionsScanned++
                 $fileKey = $file.FullName.ToLowerInvariant()
                 $mtimeTicksStr = [string]$file.LastWriteTimeUtc.Ticks
@@ -452,7 +479,9 @@ function Get-PiUsageScan([string] $AgentDir, [string[]] $AllowedProviders, [int]
                 if ($null -ne $cachedEntry) {
                     $cTicks = [string](Get-Property $cachedEntry 'mtimeTicks')
                     $cLen = Get-LongProp $cachedEntry 'length'
-                    if ($cTicks -eq $mtimeTicksStr -and $cLen -eq $fileLen) {
+                    $cRevalidateAfter = Get-LongProp $cachedEntry 'revalidateAfterMs'
+                    $deferredDue = ($cRevalidateAfter -gt 0L -and $nowMs -ge $cRevalidateAfter)
+                    if ($cTicks -eq $mtimeTicksStr -and $cLen -eq $fileLen -and (-not $deferredDue)) {
                         $hit = $true
                         $filesCached++
                         $restored = Read-CachedPiFileEntry $cachedEntry
@@ -464,20 +493,38 @@ function Get-PiUsageScan([string] $AgentDir, [string[]] $AllowedProviders, [int]
                 }
 
                 if (-not $hit) {
-                    $fileBuckets = @{}
+                    $fileBuckets = New-Object 'System.Collections.Generic.Dictionary[string,object]' ([System.StringComparer]::Ordinal)
                     $ignoredSet = @{}
+                    $earliestDeferredMs = 0L
                     $readOk = $true
+                    $lineNum = 0
+                    $isRecentFile = ($file.LastWriteTimeUtc -ge $recentCutoffUtc.UtcDateTime)
                     $stream = $null
                     $reader = $null
                     try {
                         $stream = [IO.FileStream]::new($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
                         $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $true)
                         while ($null -ne ($line = $reader.ReadLine())) {
+                            $lineNum++
                             if ([string]::IsNullOrWhiteSpace($line)) { continue }
+                            $trimmedLine = $line.Trim()
+                            if (-not ($trimmedLine.StartsWith('{') -and $trimmedLine.EndsWith('}'))) {
+                                $readOk = $false
+                                $windowReplaceSafe = $false
+                                if ($malformedNotes.Count -lt 5) { $null = $malformedNotes.Add("$($file.Name):$lineNum") }
+                                if ($isRecentFile) { $scanComplete = $false }
+                                continue
+                            }
                             if (-not $line.Contains('"assistant"') -or -not $line.Contains('"usage"')) { continue }
                             $entry = $null
                             try { $entry = ConvertFrom-Json -InputObject $line -ErrorAction Stop }
-                            catch { continue }
+                            catch {
+                                $readOk = $false
+                                $windowReplaceSafe = $false
+                                if ($malformedNotes.Count -lt 5) { $null = $malformedNotes.Add("$($file.Name):$lineNum") }
+                                if ($isRecentFile) { $scanComplete = $false }
+                                continue
+                            }
                             if ([string](Get-Property $entry 'type') -ne 'message') { continue }
                             $msg = Get-Property $entry 'message'
                             if ([string](Get-Property $msg 'role') -ne 'assistant') { continue }
@@ -493,9 +540,28 @@ function Get-PiUsageScan([string] $AgentDir, [string[]] $AllowedProviders, [int]
                                 $eventUtc = Try-ParseUtcIso (Get-Property $entry 'timestamp')
                             }
                             if ($null -eq $eventUtc) { continue }
-                            if ($eventUtc -gt $utcNow.AddMinutes(5)) { continue }
                             $date = Get-BeijingDateFromUtc $eventUtc
-                            if ($date -lt $minDate -or $date -gt $today) { continue }
+                            $tooFutureSkew = ($eventUtc -gt $utcNow.AddMinutes(5))
+                            $afterToday = ($date -gt $today)
+                            if ($tooFutureSkew -or $afterToday) {
+                                $eligibleMs = $nowMs + 1000L
+                                if ($tooFutureSkew) {
+                                    $skewMs = Get-EpochMsFromUtc ($eventUtc.AddMinutes(-5))
+                                    if ($skewMs -gt $eligibleMs) { $eligibleMs = $skewMs }
+                                }
+                                if ($afterToday) {
+                                    try {
+                                        $dayStartDto = [DateTimeOffset]::ParseExact("${date}T00:00:00+08:00", 'yyyy-MM-ddTHH:mm:sszzz', [Globalization.CultureInfo]::InvariantCulture)
+                                        $dayStartMs = Get-EpochMsFromUtc $dayStartDto
+                                        if ($dayStartMs -gt $eligibleMs) { $eligibleMs = $dayStartMs }
+                                    } catch { }
+                                }
+                                if ($earliestDeferredMs -eq 0L -or $eligibleMs -lt $earliestDeferredMs) {
+                                    $earliestDeferredMs = $eligibleMs
+                                }
+                                continue
+                            }
+                            if ($date -lt $minDate) { continue }
 
                             $provider = (Get-CleanLabel (Get-Property $msg 'provider') 'unknown' 64).ToLowerInvariant()
                             $model = Get-CleanLabel (Get-Property $msg 'model') 'unknown' 80
@@ -536,7 +602,7 @@ function Get-PiUsageScan([string] $AgentDir, [string[]] $AllowedProviders, [int]
                             $b.totalTokens = [long]$b.totalTokens + $total
                             if ($null -ne $cost) {
                                 $prevCost = if ($null -ne $b.estimatedCostUsd) { [double]$b.estimatedCostUsd } else { 0.0 }
-                                $b.estimatedCostUsd = [Math]::Round($prevCost + [double]$cost, 6)
+                                $b.estimatedCostUsd = $prevCost + [double]$cost
                             }
                         }
                     } catch {
@@ -549,13 +615,17 @@ function Get-PiUsageScan([string] $AgentDir, [string[]] $AllowedProviders, [int]
                     $bucketList = @($fileBuckets.Values)
                     $ignoredProv = @($ignoredSet.Keys)
                     if ($readOk) {
-                        $nextFiles[$fileKey] = @{
+                        $cacheRec = @{
                             mtimeTicks = $mtimeTicksStr
                             length = $fileLen
                             hadUsage = $hadUsage
                             ignoredProviders = $ignoredProv
                             buckets = $bucketList
                         }
+                        if ($earliestDeferredMs -gt 0L) {
+                            $cacheRec.revalidateAfterMs = $earliestDeferredMs
+                        }
+                        $nextFiles[$fileKey] = $cacheRec
                     } elseif ($null -ne $cachedEntry) {
                         # Never cache partial/failed reads; keep prior cached entry so next run retries.
                         $nextFiles[$fileKey] = $cachedEntry
@@ -594,7 +664,7 @@ function Get-PiUsageScan([string] $AgentDir, [string[]] $AllowedProviders, [int]
                     $a.totalTokens = [long]$a.totalTokens + [long]$b.totalTokens
                     if ($null -ne $b.estimatedCostUsd) {
                         $prevCost = if ($null -ne $a.estimatedCostUsd) { [double]$a.estimatedCostUsd } else { 0.0 }
-                        $a.estimatedCostUsd = [Math]::Round($prevCost + [double]$b.estimatedCostUsd, 6)
+                        $a.estimatedCostUsd = $prevCost + [double]$b.estimatedCostUsd
                     }
                 }
                 if ($fileIncluded) {
@@ -613,30 +683,29 @@ function Get-PiUsageScan([string] $AgentDir, [string[]] $AllowedProviders, [int]
     }
 
     $rows = [System.Collections.ArrayList]::new()
-    if ($agg.Count -gt 0) {
-        foreach ($k in @($agg.Keys | Sort-Object)) {
-            $null = $rows.Add($agg[$k])
-        }
-    }
-    $allRows = $rows.ToArray()
-    if ($allRows.Count -gt 400) {
-        $allRows = @($allRows[($allRows.Count - 400)..($allRows.Count - 1)])
-    }
-
     $costToday = 0.0
     $hasCostToday = $false
     $costWindow = 0.0
     $hasCostWindow = $false
-    foreach ($row in $allRows) {
-        if ($null -ne $row.estimatedCostUsd) {
-            $costWindow += [double]$row.estimatedCostUsd
-            $hasCostWindow = $true
-            if ($row.date -eq $today) {
-                $costToday += [double]$row.estimatedCostUsd
-                $hasCostToday = $true
+    if ($agg.Count -gt 0) {
+        $sortedKeys = [string[]](@($agg.Keys))
+        [Array]::Sort($sortedKeys, [System.StringComparer]::Ordinal)
+        foreach ($k in $sortedKeys) {
+            $item = $agg[$k]
+            if ($null -ne $item.estimatedCostUsd) {
+                $rawCost = [double]$item.estimatedCostUsd
+                $costWindow += $rawCost
+                $hasCostWindow = $true
+                if ($item.date -eq $today) {
+                    $costToday += $rawCost
+                    $hasCostToday = $true
+                }
+                $item.estimatedCostUsd = Round-Usd $rawCost
             }
+            $null = $rows.Add($item)
         }
     }
+    $allRows = $rows.ToArray()
 
     $ignoredList = [System.Collections.ArrayList]::new()
     if ($ignoredCounts.Count -gt 0) {
@@ -651,6 +720,11 @@ function Get-PiUsageScan([string] $AgentDir, [string[]] $AllowedProviders, [int]
 
     return @{
         rows = @($allRows)
+        windowStart = $minDate
+        windowEnd = $today
+        sessionsDirConfirmed = $sessionsDirExists
+        windowReplaceSafe = $windowReplaceSafe
+        malformedNotes = @($malformedNotes.ToArray())
         summary = @{
             windowDays = $WindowDays
             sessionsScanned = $sessionsScanned
@@ -658,11 +732,11 @@ function Get-PiUsageScan([string] $AgentDir, [string[]] $AllowedProviders, [int]
             sessionsIgnored = $sessionsIgnored
             allowedProviders = @($allowed)
             ignoredProviders = @($ignoredList.ToArray())
-            estimatedCostTodayUsd = if ($hasCostToday) { [Math]::Round($costToday, 6) } else { $null }
-            estimatedCostWindowUsd = if ($hasCostWindow) { [Math]::Round($costWindow, 6) } else { $null }
+            estimatedCostTodayUsd = if ($hasCostToday) { Round-Usd $costToday } else { $null }
+            estimatedCostWindowUsd = if ($hasCostWindow) { Round-Usd $costWindow } else { $null }
         }
         nextCache = @{
-            version = 1
+            version = 3
             minDateCutoff = $minDate
             allowKey = $allowKey
             files = $nextFiles
@@ -673,7 +747,7 @@ function Get-PiUsageScan([string] $AgentDir, [string[]] $AllowedProviders, [int]
     }
 }
 
-function Get-PiPayloadFingerprint($Summary, $Rows) {
+function Get-PiPayloadFingerprint($Summary, $Rows, [string] $WindowStart = '', [string] $WindowEnd = '', [bool] $SessionsDirConfirmed = $false) {
     $sb = [Text.StringBuilder]::new()
     $ct = Get-Property $Summary 'estimatedCostTodayUsd'
     $cw = Get-Property $Summary 'estimatedCostWindowUsd'
@@ -690,7 +764,8 @@ function Get-PiPayloadFingerprint($Summary, $Rows) {
         }
     }
     $ignoredStr = $ignoredParts -join ','
-    $null = $sb.Append("s=$(Get-LongProp $Summary 'windowDays')|$(Get-LongProp $Summary 'sessionsScanned')|$(Get-LongProp $Summary 'sessionsIncluded')|$(Get-LongProp $Summary 'sessionsIgnored')|$ctStr|$cwStr|$allowedStr|$ignoredStr`n")
+    $dirFlag = if ($SessionsDirConfirmed) { '1' } else { '0' }
+    $null = $sb.Append("w=$WindowStart|$WindowEnd|d=$dirFlag|s=$(Get-LongProp $Summary 'windowDays')|$(Get-LongProp $Summary 'sessionsScanned')|$(Get-LongProp $Summary 'sessionsIncluded')|$(Get-LongProp $Summary 'sessionsIgnored')|$ctStr|$cwStr|$allowedStr|$ignoredStr`n")
     $rowList = if ($null -ne $Rows) { @($Rows) } else { @() }
     $sorted = @($rowList | Sort-Object { [string](Get-Property $_ 'date') }, { [string](Get-Property $_ 'provider') }, { [string](Get-Property $_ 'model') })
     foreach ($r in $sorted) {
@@ -726,6 +801,8 @@ function Get-MockScan {
             totalTokens = 1360000L
             estimatedCostUsd = 0.42
         })
+        windowStart = $today
+        windowEnd = $today
         summary = @{
             windowDays = $script:WindowDays
             sessionsScanned = 2
@@ -906,13 +983,24 @@ function Send-Snapshot([string] $SelectedMode, $Config, [string] $Token, $PreSca
                 $scan = Get-PiUsageScan $homeDir $allowed $script:WindowDays (Get-CachePath $SelectedMode $scopeKey)
             }
         }
+        if ($SelectedMode -eq 'local' -and (-not $scan.scanComplete)) {
+            throw 'Pi Agent 本地会话目录存在无法读取的文件，为避免覆盖服务端已有统计，已取消本次上报，稍后将自动重试。'
+        }
         if ($SelectedMode -eq 'local' -and $scan.scanComplete -and $null -ne $scan.nextCache) {
             Persist-PiFileCache $SelectedMode $scopeKey $scan.nextCache
         }
 
+        $sessionsConfirmed = [bool](Get-Property $scan 'sessionsDirConfirmed')
+        $replaceSafe = if ($scan.ContainsKey('windowReplaceSafe')) { [bool]$scan.windowReplaceSafe } else { $true }
+        $windowEligible = ($SelectedMode -eq 'local' -and $sessionsConfirmed -and $replaceSafe -and (-not [string]::IsNullOrWhiteSpace([string]$scan.windowStart)) -and (-not [string]::IsNullOrWhiteSpace([string]$scan.windowEnd)))
+        if ($SelectedMode -eq 'local' -and (-not $replaceSafe) -and (-not $Background)) {
+            $bad = @($scan.malformedNotes) -join ', '
+            Write-Warning "检测到历史日志存在损坏行（$bad），已跳过整窗删除并仅执行增量上传。"
+        }
+
         $payloadHash = ''
         if ($SelectedMode -eq 'local') {
-            $payloadHash = Get-PiPayloadFingerprint $scan.summary $scan.rows
+            $payloadHash = Get-PiPayloadFingerprint $scan.summary $scan.rows ([string]$scan.windowStart) ([string]$scan.windowEnd) $windowEligible
             if ($Background -and $null -eq $PreScanned) {
                 $prevMeta = Read-SyncMeta $SelectedMode $scopeKey
                 if ($null -ne $prevMeta) {
@@ -935,8 +1023,75 @@ function Send-Snapshot([string] $SelectedMode, $Config, [string] $Token, $PreSca
         $uri = (Get-WorkbenchOrigin ([string]$Config.origin)) + $script:ReportPath
         $headers = @{ Authorization = "Bearer $Token" }
         $allRows = @($scan.rows)
-        $batchSize = 400
-        $batchCount = if ($allRows.Count -gt 0) { [int][Math]::Ceiling($allRows.Count / [double]$batchSize) } else { 1 }
+        $maxBatchRows = 2000
+        $maxPayloadBytes = 500000
+
+        $batches = [System.Collections.ArrayList]::new()
+        $canReplaceWindow = $false
+        if ($allRows.Count -le $maxBatchRows) {
+            $probeObj = @{
+                version = 1
+                mode = $SelectedMode
+                eventId = [Guid]::NewGuid().ToString()
+                sampledAt = $now.ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [Globalization.CultureInfo]::InvariantCulture)
+                deviceId = $device.deviceId
+                device = @{
+                    hostname = $device.hostname
+                    platform = $device.platform
+                    appVersion = $null
+                }
+                summary = $scan.summary
+                usage = [object[]]@($allRows)
+            }
+            if ($windowEligible) {
+                $probeObj.replaceWindow = @{
+                    startDate = [string]$scan.windowStart
+                    endDate = [string]$scan.windowEnd
+                }
+            }
+            $probeBytes = [Text.Encoding]::UTF8.GetByteCount((ConvertTo-Json -InputObject $probeObj -Compress -Depth 12))
+            if ($probeBytes -le $maxPayloadBytes) {
+                $null = $batches.Add(@($allRows))
+                $canReplaceWindow = $windowEligible
+            }
+        }
+        if ($batches.Count -eq 0) {
+            $baseObj = @{
+                version = 1
+                mode = $SelectedMode
+                eventId = [Guid]::NewGuid().ToString()
+                sampledAt = $now.ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [Globalization.CultureInfo]::InvariantCulture)
+                deviceId = $device.deviceId
+                device = @{
+                    hostname = $device.hostname
+                    platform = $device.platform
+                    appVersion = $null
+                }
+                summary = $scan.summary
+                usage = [object[]]@()
+            }
+            $overheadBytes = [Text.Encoding]::UTF8.GetByteCount((ConvertTo-Json -InputObject $baseObj -Compress -Depth 12)) + 256
+            $rowBudget = [Math]::Max(4096, $maxPayloadBytes - $overheadBytes)
+            $current = [System.Collections.ArrayList]::new()
+            $currentBytes = 0
+            foreach ($r in $allRows) {
+                $rBytes = [Text.Encoding]::UTF8.GetByteCount((ConvertTo-Json -InputObject $r -Compress -Depth 6)) + 1
+                if ($current.Count -gt 0 -and ($current.Count -ge $maxBatchRows -or ($currentBytes + $rBytes) -gt $rowBudget)) {
+                    $null = $batches.Add(@($current.ToArray()))
+                    $current = [System.Collections.ArrayList]::new()
+                    $currentBytes = 0
+                }
+                $null = $current.Add($r)
+                $currentBytes += $rBytes
+            }
+            if ($current.Count -gt 0 -or $batches.Count -eq 0) {
+                $null = $batches.Add(@($current.ToArray()))
+            }
+            if ($SelectedMode -eq 'local' -and (-not $Background)) {
+                Write-Warning "快照体积或行数（$($allRows.Count) 行）超过单批原子替换阈值（2000 行 / 500 KB，服务端上限 512 KiB），本次改用 $($batches.Count) 批增量覆盖上传（不会清除窗口内旧行）。"
+            }
+        }
+        $batchCount = $batches.Count
         $allStored = $true
         $lastReceiptStatus = 'stored'
         $lastSampledIso = $now.ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [Globalization.CultureInfo]::InvariantCulture)
@@ -944,12 +1099,7 @@ function Send-Snapshot([string] $SelectedMode, $Config, [string] $Token, $PreSca
         try {
             for ($bi = 0; $bi -lt $batchCount; $bi++) {
                 $batchSampledIso = $now.AddMilliseconds($bi).ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [Globalization.CultureInfo]::InvariantCulture)
-                $batchRows = @()
-                if ($allRows.Count -gt 0) {
-                    $startIdx = $bi * $batchSize
-                    $endIdx = [Math]::Min($allRows.Count - 1, $startIdx + $batchSize - 1)
-                    $batchRows = @($allRows[$startIdx..$endIdx])
-                }
+                $batchRows = @($batches[$bi])
                 $payloadObj = @{
                     version = 1
                     mode = $SelectedMode
@@ -963,8 +1113,14 @@ function Send-Snapshot([string] $SelectedMode, $Config, [string] $Token, $PreSca
                     }
                     summary = $scan.summary
                 }
-                if ($batchRows.Count -gt 0) {
-                    $payloadObj.usage = $batchRows
+                if ($canReplaceWindow) {
+                    $payloadObj.replaceWindow = @{
+                        startDate = [string]$scan.windowStart
+                        endDate = [string]$scan.windowEnd
+                    }
+                    $payloadObj.usage = [object[]]@($batchRows)
+                } elseif ($batchRows.Count -gt 0) {
+                    $payloadObj.usage = [object[]]@($batchRows)
                 }
                 $body = ConvertTo-Json -InputObject $payloadObj -Compress -Depth 12
                 $bodyBytes = [Text.Encoding]::UTF8.GetBytes($body)
@@ -1019,8 +1175,8 @@ function Invoke-Sync([string] $SelectedMode, [bool] $Background = $false, $Overr
                 $cfgAllowed = Get-Property $cfg 'allowedProviders'
                 $cfgScope = Resolve-ConfigScopeKey $cfg
             } catch { }
-            $targetHome = if ($PiHome) { $PiHome } else { $cfgHome }
-            $targetAllowed = if ($AllowProviders -and $AllowProviders.Count -gt 0) { $AllowProviders } else { $cfgAllowed }
+            $targetHome = if ($PiHome) { $PiHome } elseif (-not $ForceRePair) { $cfgHome } else { $null }
+            $targetAllowed = if ($ClearAllowProviders) { @() } elseif ($AllowProviders -and $AllowProviders.Count -gt 0) { $AllowProviders } elseif (-not $ForceRePair) { $cfgAllowed } else { @() }
             $resolved = Resolve-PiHome $targetHome
             Get-PiUsageScan $resolved (Get-NormalizedAllowedProviders $targetAllowed) $script:WindowDays (Get-CachePath $SelectedMode $cfgScope)
         }
@@ -1056,6 +1212,9 @@ function Invoke-Sync([string] $SelectedMode, [bool] $Background = $false, $Overr
 }
 
 function Setup-Connector([string] $SelectedMode, [string] $SiteUrl) {
+    if ($ClearAllowProviders -and $AllowProviders -and $AllowProviders.Count -gt 0) {
+        throw '不能同时指定 -AllowProviders 和 -ClearAllowProviders。'
+    }
     $origin = Get-WorkbenchOrigin $SiteUrl
     Test-WorkbenchConnection $origin
     $installDirectory = Get-InstallDirectory
@@ -1063,8 +1222,15 @@ function Setup-Connector([string] $SelectedMode, [string] $SiteUrl) {
 
     # Already paired for the same origin: hold mode lock across config read, upload validation, and config write.
     $existingPath = Get-SettingsPath $SelectedMode
-    if (Test-Path -LiteralPath $existingPath -PathType Leaf) {
+    $hadSettingsAtEntry = Test-Path -LiteralPath $existingPath -PathType Leaf
+    $entrySettingsTicks = if ($hadSettingsAtEntry) { try { [long](Get-Item -LiteralPath $existingPath -ErrorAction Stop).LastWriteTimeUtc.Ticks } catch { 0L } } else { 0L }
+    [string[]] $inheritedAllowedProviders = @()
+    $inheritedPiHome = $null
+    if ((-not $ForceRePair) -and (Test-Path -LiteralPath $existingPath -PathType Leaf)) {
         $upgradeLock = Enter-SyncLock $SelectedMode $true
+        if ($upgradeLock -is [bool] -and $upgradeLock -eq $false) {
+            throw '另一个 Pi Agent 同步进程正在运行，请稍后重试。'
+        }
         $upgradeLockAcquired = ($upgradeLock -is [IDisposable])
         try {
             $existingOrigin = $null
@@ -1075,11 +1241,16 @@ function Setup-Connector([string] $SelectedMode, [string] $SiteUrl) {
             } catch { }
             if ($existingOrigin -eq $origin) {
                 try {
+                    $inheritedAllowedProviders = Get-NormalizedAllowedProviders (Get-Property $existingConfig 'allowedProviders')
+                    $prevHomeStr = [string](Get-Property $existingConfig 'piHome')
+                    if (-not [string]::IsNullOrWhiteSpace($prevHomeStr)) { $inheritedPiHome = $prevHomeStr }
+                } catch { }
+                try {
                     $candidateConfig = $existingConfig
                     $configModified = $false
-                    if (($AllowProviders -and $AllowProviders.Count -gt 0) -or $PiHome) {
+                    if (($AllowProviders -and $AllowProviders.Count -gt 0) -or $ClearAllowProviders -or $PiHome) {
                         $nextHome = if ($PiHome) { Resolve-PiHome $PiHome } else { [string](Get-Property $existingConfig 'piHome') }
-                        [string[]] $nextAllowed = if ($AllowProviders -and $AllowProviders.Count -gt 0) { Get-NormalizedAllowedProviders $AllowProviders } else { Get-NormalizedAllowedProviders (Get-Property $existingConfig 'allowedProviders') }
+                        [string[]] $nextAllowed = if ($ClearAllowProviders) { @() } elseif ($AllowProviders -and $AllowProviders.Count -gt 0) { Get-NormalizedAllowedProviders $AllowProviders } else { Get-NormalizedAllowedProviders (Get-Property $existingConfig 'allowedProviders') }
                         $prevPairId = [string](Get-Property $existingConfig 'pairId')
                         $nextScope = if ($nextHome -eq [string](Get-Property $existingConfig 'piHome') -and -not [string]::IsNullOrWhiteSpace([string](Get-Property $existingConfig 'stateScope'))) {
                             [string](Get-Property $existingConfig 'stateScope')
@@ -1129,16 +1300,28 @@ function Setup-Connector([string] $SelectedMode, [string] $SiteUrl) {
     }
 
     $resolvedHome = $null
-    $allowedProviders = Get-NormalizedAllowedProviders $AllowProviders
+    [string[]] $allowedProviders = if ($ClearAllowProviders) {
+        @()
+    } elseif ($AllowProviders -and $AllowProviders.Count -gt 0) {
+        Get-NormalizedAllowedProviders $AllowProviders
+    } elseif ((-not $ForceRePair) -and $inheritedAllowedProviders.Count -gt 0) {
+        $inheritedAllowedProviders
+    } else {
+        @()
+    }
     $pairId = [Guid]::NewGuid().ToString('N')
     $scopeKey = ''
     $scan = $null
     if ($SelectedMode -eq 'local') {
-        $resolvedHome = Resolve-PiHome $PiHome
+        $effectivePiHome = if ($PiHome) { $PiHome } elseif ((-not $ForceRePair) -and $inheritedPiHome) { $inheritedPiHome } else { $null }
+        $resolvedHome = Resolve-PiHome $effectivePiHome
         $scopeKey = Get-StateScopeKey $origin $resolvedHome $pairId
         Write-Host "正在扫描本机 Pi Agent 会话日志（$resolvedHome）…"
-        # Fresh pairing builds a clean baseline without reusing prior pairing caches.
+        # Preview scan before prompting for token.
         $scan = Get-PiUsageScan $resolvedHome $allowedProviders $script:WindowDays $null
+        if (-not $scan.scanComplete) {
+            throw 'Pi Agent 本地会话目录存在无法读取的文件，为避免上传残缺统计，已取消配对。请关闭占用后重试。'
+        }
         $costText = if ($null -ne $scan.summary.estimatedCostWindowUsd) { "，近 $($script:WindowDays) 天本地定价估算 `$$([Math]::Round([double]$scan.summary.estimatedCostWindowUsd, 2))" } else { '' }
         $allowText = if ($allowedProviders.Count -gt 0) { "白名单 [$($allowedProviders -join ', ')] " } else { '全部渠道 ' }
         Write-Host "扫描完成：共 $($scan.summary.sessionsScanned) 个会话，${allowText}纳入 $($scan.summary.sessionsIncluded) 个，聚合 $($scan.rows.Count) 行${costText}（对话正文不出本机）。"
@@ -1171,19 +1354,50 @@ function Setup-Connector([string] $SelectedMode, [string] $SiteUrl) {
         pairId = $pairId
         stateScope = $scopeKey
     }
-    # Verify token and upload before persisting local pairing.
-    $receipt = Send-Snapshot $SelectedMode ([pscustomobject]$settings) $token $scan $false $false
-    if ($receipt.status -ne 'stored') {
-        throw "服务端未接收首次同步快照（status=$($receipt.status)），请重试配对。"
+    $pairLock = $null
+    $pairLockAcquired = $false
+    if ($SelectedMode -eq 'local') {
+        $null = New-Item -ItemType Directory -Path $installDirectory -Force
+        Protect-FileAcl $installDirectory
+        $pairLock = Enter-SyncLock $SelectedMode $true
+        if ($pairLock -is [bool] -and $pairLock -eq $false) {
+            $token = $null
+            throw '另一个 Pi Agent 同步进程正在运行，请稍后重试配对。'
+        }
+        $pairLockAcquired = ($pairLock -is [IDisposable])
     }
-    $token = $null
+    try {
+        if (-not $ForceRePair) {
+            $nowHasSettings = Test-Path -LiteralPath $existingPath -PathType Leaf
+            $nowSettingsTicks = if ($nowHasSettings) { try { [long](Get-Item -LiteralPath $existingPath -ErrorAction Stop).LastWriteTimeUtc.Ticks } catch { 0L } } else { 0L }
+            if ($nowHasSettings -ne $hadSettingsAtEntry -or $nowSettingsTicks -ne $entrySettingsTicks) {
+                throw '等待输入密钥期间检测到另一个配置进程已更新本机配对，为避免覆盖最新配置已中止；如需强制覆盖请加 -ForceRePair。'
+            }
+        }
+        # Re-scan after acquiring the lock so sampledAt reflects current disk state rather than pre-prompt data.
+        if ($SelectedMode -eq 'local') {
+            $scan = Get-PiUsageScan $resolvedHome $allowedProviders $script:WindowDays $null
+            if (-not $scan.scanComplete) {
+                throw 'Pi Agent 本地会话目录存在无法读取的文件，为避免上传残缺统计，已取消配对。请关闭占用后重试。'
+            }
+        }
+        # Verify token and upload before persisting local pairing.
+        $receipt = Send-Snapshot $SelectedMode ([pscustomobject]$settings) $token $scan $false $pairLockAcquired
+        if ($receipt.status -ne 'stored') {
+            throw "服务端未接收首次同步快照（status=$($receipt.status)），请重试配对。"
+        }
+        $token = $null
 
-    $null = New-Item -ItemType Directory -Path $installDirectory -Force
-    Protect-FileAcl $installDirectory
-    if ([IO.Path]::GetFullPath($PSCommandPath) -ne [IO.Path]::GetFullPath($installedScript)) {
-        Write-ConnectorFile $installedScript ([IO.File]::ReadAllText($PSCommandPath)) $true
+        $null = New-Item -ItemType Directory -Path $installDirectory -Force
+        Protect-FileAcl $installDirectory
+        if ([IO.Path]::GetFullPath($PSCommandPath) -ne [IO.Path]::GetFullPath($installedScript)) {
+            Write-ConnectorFile $installedScript ([IO.File]::ReadAllText($PSCommandPath)) $true
+        }
+        Write-ConnectorFile (Get-SettingsPath $SelectedMode) (ConvertTo-Json -InputObject $settings -Compress -Depth 6) $false
+    } finally {
+        $token = $null
+        if ($pairLock -is [IDisposable]) { $pairLock.Dispose() }
     }
-    Write-ConnectorFile (Get-SettingsPath $SelectedMode) (ConvertTo-Json -InputObject $settings -Compress -Depth 6) $false
 
     if (-not $SkipTask -and $SelectedMode -eq 'local' -and [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
         try {
@@ -1208,8 +1422,8 @@ function Show-Status([string] $SelectedMode) {
         $cfgAllowed = Get-Property $cfg 'allowedProviders'
         $cfgScope = Resolve-ConfigScopeKey $cfg
     } catch { }
-    $targetHome = if ($PiHome) { $PiHome } else { $cfgHome }
-    $targetAllowed = if ($AllowProviders -and $AllowProviders.Count -gt 0) { $AllowProviders } else { $cfgAllowed }
+    $targetHome = if ($PiHome) { $PiHome } elseif (-not $ForceRePair) { $cfgHome } else { $null }
+    $targetAllowed = if ($ClearAllowProviders) { @() } elseif ($AllowProviders -and $AllowProviders.Count -gt 0) { $AllowProviders } elseif (-not $ForceRePair) { $cfgAllowed } else { @() }
     $resolved = Resolve-PiHome $targetHome
     $scan = Get-PiUsageScan $resolved (Get-NormalizedAllowedProviders $targetAllowed) $script:WindowDays (Get-CachePath $SelectedMode $cfgScope)
     $summary = @{

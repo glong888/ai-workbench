@@ -21,19 +21,25 @@ function workbenchOrigin(value: string) {
 
 const MAX_ALLOWED_PROVIDERS = 20;
 
-function parseProviders(raw: string): { providers: string[]; exceeded: boolean } {
+function parseProviders(raw: string): { providers: string[]; invalid: string[]; exceeded: boolean } {
   const unique = new Set<string>();
+  const invalid: string[] = [];
   let exceeded = false;
-  for (const part of raw.split(/[,，\s]+/)) {
+  for (const part of raw.split(/[,，]+/)) {
     const clean = part.trim().toLowerCase();
-    if (!clean || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(clean) || unique.has(clean)) continue;
+    if (!clean) continue;
+    if (clean.length > 64 || /[\p{Cc}\p{Cf}'"‘’‚‛“”„`\s,$;|&<>(){}]/u.test(clean)) {
+      if (!invalid.includes(clean)) invalid.push(clean);
+      continue;
+    }
+    if (unique.has(clean)) continue;
     if (unique.size >= MAX_ALLOWED_PROVIDERS) {
       exceeded = true;
       continue;
     }
     unique.add(clean);
   }
-  return { providers: [...unique], exceeded };
+  return { providers: [...unique], invalid, exceeded };
 }
 
 export default function PiConnectorPage() {
@@ -43,7 +49,9 @@ export default function PiConnectorPage() {
   const [message, setMessage] = useState("");
   const [copied, setCopied] = useState<PiConnectorMode | null>(null);
   const [setupAddress, setSetupAddress] = useState<string | null>(null);
-  const [extraProviders, setExtraProviders] = useState("");
+  const [extraProvidersByMode, setExtraProvidersByMode] = useState<Record<PiConnectorMode, string>>({ local: "", mock: "" });
+  const [clearProvidersByMode, setClearProvidersByMode] = useState<Record<PiConnectorMode, boolean>>({ local: false, mock: false });
+  const [forceRePairByMode, setForceRePairByMode] = useState<Record<PiConnectorMode, boolean>>({ local: false, mock: false });
   const browserOrigin = useSyncExternalStore(subscribeToOrigin, () => window.location.origin, () => "");
   const setupUrl = setupAddress ?? browserOrigin;
   const validOrigin = workbenchOrigin(setupUrl);
@@ -62,14 +70,25 @@ export default function PiConnectorPage() {
     return findScript.join("\n");
   }
 
-  const parsedProviders = parseProviders(extraProviders);
+  function modeOptions(mode: PiConnectorMode) {
+    const raw = extraProvidersByMode[mode];
+    const clearProviders = clearProvidersByMode[mode];
+    const forceRePair = forceRePairByMode[mode];
+    const parsed = parseProviders(raw);
+    const hasInvalid = !clearProviders && parsed.invalid.length > 0;
+    return { raw, clearProviders, forceRePair, parsed, hasInvalid };
+  }
 
   function setupCommand(mode: PiConnectorMode) {
-    if (!validOrigin) return "";
-    const providerArg = parsedProviders.providers.length > 0
-      ? ` -AllowProviders ${parsedProviders.providers.map((p) => `'${p}'`).join(",")}`
-      : "";
-    return buildRunnerCommand(`-Action setup -Mode ${mode} -WorkbenchUrl '${validOrigin}'${providerArg}`);
+    const { clearProviders, forceRePair, parsed, hasInvalid } = modeOptions(mode);
+    if (!validOrigin || hasInvalid) return "";
+    const providerArg = clearProviders
+      ? " -ClearAllowProviders"
+      : parsed.providers.length > 0
+        ? ` -AllowProviders '${parsed.providers.join(",")}'`
+        : "";
+    const rePairArg = forceRePair ? " -ForceRePair" : "";
+    return buildRunnerCommand(`-Action setup -Mode ${mode} -WorkbenchUrl '${validOrigin}'${providerArg}${rePairArg}`);
   }
 
   async function manage(mode: PiConnectorMode, action: "issue" | "revoke") {
@@ -96,8 +115,10 @@ export default function PiConnectorPage() {
   }
 
   async function copyCommand(mode: PiConnectorMode, customText?: string, feedback?: string) {
+    const command = customText ?? setupCommand(mode);
+    if (!command) return;
     try {
-      await navigator.clipboard.writeText(customText ?? setupCommand(mode));
+      await navigator.clipboard.writeText(command);
       setCopied(customText ? null : mode);
       setMessage(feedback ?? "PowerShell 配置命令已复制。");
     } catch {
@@ -149,6 +170,8 @@ export default function PiConnectorPage() {
     <div className="resource-grid">
       {state.data.connectors.map(({ mode, expiresAt, report }) => {
         const active = Boolean(expiresAt && Date.parse(expiresAt) > now);
+        const savedAllowlist = report?.summary.allowedProviders ?? [];
+        const opts = modeOptions(mode);
         return <section className="resource-card" key={mode}>
           <h2>{mode === "local" ? "个人 Pi Agent 用量" : "模拟 Pi Agent 用量"}</h2>
           <p className="resource-sub">
@@ -180,9 +203,10 @@ export default function PiConnectorPage() {
                   </div>
                   <p className="connector-step-desc">点击下方复制按钮，粘贴到 PowerShell 窗口回车。本机若已配对过会自动免密钥升级并保持每 5 分钟静默增量同步（无黑框、无变动自动跳过），直接完成。</p>
                   {!validOrigin && <p className="secondary-text" style={{ margin: 0 }}>请在下方「高级选项」中填写有效的 HTTPS 根地址或本机 SSH 隧道地址。</p>}
+                  {opts.hasInvalid && <p className="secondary-text" style={{ margin: 0, color: "var(--danger)" }}>白名单包含无效渠道名（{opts.parsed.invalid.join("、")}），请修正后再复制命令。</p>}
                   <textarea id={`pi-windows-setup-${mode}`} className="connector-command" rows={4} readOnly value={setupCommand(mode)} onFocus={(event) => event.currentTarget.select()} />
                   <div className="detail-actions">
-                    <button className="button small primary" disabled={!validOrigin} onClick={() => void copyCommand(mode)}>{copied === mode ? "已复制命令" : "复制 PowerShell 命令"}</button>
+                    <button className="button small primary" disabled={!validOrigin || opts.hasInvalid} onClick={() => void copyCommand(mode)}>{copied === mode ? "已复制命令" : "复制 PowerShell 命令"}</button>
                   </div>
                 </div>
 
@@ -192,7 +216,7 @@ export default function PiConnectorPage() {
                     <span className="connector-step-title">粘贴上传密钥完成配对</span>
                     <span className="connector-step-tag">仅首次配对需要 · 升级跳过</span>
                   </div>
-                  <p className="connector-step-desc">当 PowerShell 提示输入上传密钥时，点下方按钮生成（自动复制到剪贴板），切回窗口右键粘贴回车（输入时隐藏不回显）。如需同时看账户剩余余额，可点击右上角「接入官 Key 查余额」互补。</p>
+                  <p className="connector-step-desc">当 PowerShell 提示输入上传密钥时，点下方按钮生成（自动复制到剪贴板），切回窗口右键粘贴回车（输入时隐藏不回显）。多台电脑配对同一账号请复用同一把上传密钥（重新生成会使旧密钥失效）；同机换绑其他爱之家账号请在下方「高级选项」勾选强制重新配对。</p>
                   <div className="detail-actions">
                     <button className="button small primary" disabled={busy || !state.data.enabled} onClick={() => {
                       if (!active || window.confirm("生成新上传密钥会立即使旧密钥失效。旧密钥还没配置到电脑时，可以继续。是否生成？")) void manage(mode, "issue");
@@ -213,16 +237,37 @@ export default function PiConnectorPage() {
               <details className="connector-tunnel">
                 <summary>高级选项（防重算渠道白名单、站点地址与内网 SSH 隧道）</summary>
                 <div className="field">
-                  <label htmlFor={`pi-extra-providers-${mode}`}>仅统计这些 provider（留空采集全部，最多 20 个；pi 走的渠道若已作为中转站账户接入，可在此排除防重复统计）</label>
-                  <input id={`pi-extra-providers-${mode}`} value={extraProviders} onChange={(event) => { setExtraProviders(event.target.value); setCopied(null); }} placeholder="留空统计全部，例如：anthropic,openai" autoComplete="off" spellCheck={false} />
-                  {parsedProviders.exceeded && <p className="secondary-text" style={{ margin: "4px 0 0", color: "var(--danger)" }}>已超过上限（最多 20 个），超出部分已自动截断。</p>}
+                  <label htmlFor={`pi-extra-providers-${mode}`}>仅统计这些 provider（最多 20 个，逗号分隔；pi 走的渠道若已作为中转站账户接入，可在此排除防重复统计）</label>
+                  <input id={`pi-extra-providers-${mode}`} value={opts.raw} disabled={opts.clearProviders} onChange={(event) => {
+                    const value = event.target.value;
+                    setExtraProvidersByMode((prev) => ({ ...prev, [mode]: value }));
+                    setCopied(null);
+                  }} placeholder="留空首次配对采集全部，例如：anthropic,openai" autoComplete="off" spellCheck={false} />
+                  {opts.hasInvalid && <p className="secondary-text" style={{ margin: "4px 0 0", color: "var(--danger)" }}>渠道名不能包含引号、空格或 Shell 特殊符号且最多 64 字符，请移除：{opts.parsed.invalid.join("、")}。</p>}
+                  {opts.parsed.exceeded && <p className="secondary-text" style={{ margin: "4px 0 0", color: "var(--danger)" }}>已超过上限（最多 20 个），超出部分已自动截断。</p>}
+                  <label style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6, fontWeight: 400 }}>
+                    <input type="checkbox" checked={opts.clearProviders} onChange={(event) => {
+                      const checked = event.target.checked;
+                      setClearProvidersByMode((prev) => ({ ...prev, [mode]: checked }));
+                      setCopied(null);
+                    }} />
+                    <span>清空本机已保存白名单并恢复采集全部 provider{savedAllowlist.length > 0 ? <>（最近上报设备：<code>{savedAllowlist.join(", ")}</code>）</> : ""}（普通升级不勾选且留空则保留本机现有白名单）</span>
+                  </label>
+                  <label style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6, fontWeight: 400 }}>
+                    <input type="checkbox" checked={opts.forceRePair} onChange={(event) => {
+                      const checked = event.target.checked;
+                      setForceRePairByMode((prev) => ({ ...prev, [mode]: checked }));
+                      setCopied(null);
+                    }} />
+                    <span>换绑爱之家账号 / 强制重新配对（生成带 <code>-ForceRePair</code> 的命令；不继承本机旧白名单，留空则采集全部，如需限制请在上方填写）</span>
+                  </label>
                 </div>
                 <div className="field">
                   <label htmlFor={`pi-workbench-url-${mode}`}>Windows 可访问的爱之家站点地址（默认当前站点）</label>
                   <input id={`pi-workbench-url-${mode}`} type="url" spellCheck={false} value={setupUrl} onChange={(event) => { setSetupAddress(event.target.value); setCopied(null); }} />
                 </div>
                 <p className="secondary-text" style={{ margin: 0 }}>
-                  只读扫描 <code>$PI_CODING_AGENT_DIR/sessions/*/*.jsonl</code> 中 assistant 消息的 <code>usage</code> 计数（不上传正文与凭据）；本地预览可追加 <code>-Action status</code> 或 <code>-Action sync -DryRun</code>。
+                  只读扫描 <code>$PI_CODING_AGENT_DIR/sessions/*/*.jsonl</code> 中 assistant 消息的 <code>usage</code> 计数（正文与凭据不出本机）；本地预览可将命令中的 <code>-Action setup</code> 替换为 <code>-Action status</code> 或 <code>-Action sync -DryRun</code>。
                 </p>
                 <div className="field">
                   <label htmlFor={`pi-ssh-target-${mode}`}>内网测试用 SSH 隧道主机（正式站 HTTPS 无需填写）</label>

@@ -6,6 +6,7 @@ import { readTeamPiUsageByUser } from "@/db/pi-usage";
 import { readTeamGeminiUsageByUser } from "@/db/shared-quota";
 import { readTeamUsage } from "@/db/team-usage";
 import { sendChampionNotification } from "@/lib/email";
+import { piConnectorEnabled } from "@/lib/pi-connector";
 import { todayInTimezone, dateInTimezone } from "@/lib/time";
 import { inWorkspace } from "@/lib/workspace";
 import { hasWorkspaceDb } from "@/db/client";
@@ -23,7 +24,7 @@ function getTopTokenUser(date: string): ChampionCandidate | null {
   const codexByUser = readTeamCodexUsageByUser(date, date);
   const workbuddyByUser = readTeamWorkbuddyUsageByUser(date, date);
   const dshByUser = readTeamDshUsageByUser(date, date);
-  const piByUser = readTeamPiUsageByUser(date, date);
+  const piByUser = piConnectorEnabled() ? readTeamPiUsageByUser(date, date) : new Map();
   let topUser: ChampionCandidate | null = null;
 
   for (const { id, teamAlias } of users) {
