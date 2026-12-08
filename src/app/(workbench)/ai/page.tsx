@@ -8,6 +8,7 @@ import { ClientPage, apiRequest, useApi } from "@/components/ClientPage";
 import { CodexQuota } from "@/components/CodexQuota";
 import { ConnectGuideModal } from "@/components/ConnectGuideModal";
 import { DshSnapshot } from "@/components/DshSnapshot";
+import { PiSnapshot } from "@/components/PiSnapshot";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { Modal } from "@/components/Modal";
 import { ResourceCard } from "@/components/ResourceCard";
@@ -18,11 +19,12 @@ import { useAccountRefresh } from "@/components/useAccountRefresh";
 import { ADAPTER_CONNECT_GUIDES, capabilityDisplayLabel } from "@/lib/connect-guides";
 import type { QuotaReport } from "@/lib/codex-connector";
 import type { DshReport } from "@/lib/dsh-connector";
+import type { PiReport } from "@/lib/pi-connector";
 import type { HomeSharedQuotaSummary } from "@/lib/shared-quota";
 import type { Account } from "@/lib/types";
 import discoverStyles from "@/app/(workbench)/discover/discover.module.css";
 
-interface AccountResponse { accounts: Account[]; sharedQuotas?: HomeSharedQuotaSummary[]; personalCodex?: { report: QuotaReport | null } | null; personalDsh?: { report: DshReport | null } | null; }
+interface AccountResponse { accounts: Account[]; sharedQuotas?: HomeSharedQuotaSummary[]; personalCodex?: { report: QuotaReport | null } | null; personalDsh?: { report: DshReport | null } | null; personalPi?: { report: PiReport | null } | null; }
 
 const initialAccount = { name: "", kind: "relay" as Account["kind"], adapter: "newapi" as Account["adapter"], baseUrl: "", currency: "USD", siteTimezone: "Asia/Shanghai", credential: "", credentialKind: "account_token" as "account_token" | "model_key" };
 
@@ -159,7 +161,7 @@ function AiPageInner() {
     </WorkspaceHeader>
     {accounts.error && <div className="notice page-error" role="alert">{accounts.error}</div>}
     <div className="page-grid"><section aria-label="中转站与套餐账户">
-      {accounts.data.accounts.length || accounts.data.sharedQuotas?.length || accounts.data.personalCodex?.report || accounts.data.personalDsh?.report ? <div className="resource-grid">
+      {accounts.data.accounts.length || accounts.data.sharedQuotas?.length || accounts.data.personalCodex?.report || accounts.data.personalDsh?.report || accounts.data.personalPi?.report ? <div className="resource-grid">
         {accounts.data.personalCodex?.report && (
           <article className="resource-card" aria-label="个人 Codex 额度">
             <div className="resource-top">
@@ -182,6 +184,18 @@ function AiPageInner() {
               <Link className="text-link" href="/ai/dsh-connector">同步设置 <ArrowUpRight size={14} /></Link>
             </div>
             <DshSnapshot report={accounts.data.personalDsh.report} now={now} compact />
+          </article>
+        )}
+        {accounts.data.personalPi?.report && (
+          <article className="resource-card" aria-label="个人 Pi Agent 用量">
+            <div className="resource-top">
+              <div>
+                <h3 className="resource-name">个人 Pi Agent 用量</h3>
+                <div className="resource-sub">pi / PI-Desktop · 本机定时同步</div>
+              </div>
+              <Link className="text-link" href="/ai/pi-connector">同步设置 <ArrowUpRight size={14} /></Link>
+            </div>
+            <PiSnapshot report={accounts.data.personalPi.report} now={now} compact />
           </article>
         )}
         {(accounts.data.sharedQuotas ?? []).map((pool) => <SharedQuotaCard key={`shared-${pool.poolId}`} pool={pool} weeklyResetNow={now} />)}

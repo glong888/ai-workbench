@@ -21,6 +21,7 @@ export const workspaces = {
       { label: "Codex 本机同步", href: "/ai/codex-connector" },
       { label: "WorkBuddy 本机同步", href: "/ai/workbuddy-connector" },
       { label: "DeepSeek 本机同步", href: "/ai/dsh-connector" },
+      { label: "Pi Agent 本机同步", href: "/ai/pi-connector" },
     ] as readonly WorkspaceView[],
   },
   finance: { label: "订阅与账单", href: "/finance", views: [] as readonly WorkspaceView[] },

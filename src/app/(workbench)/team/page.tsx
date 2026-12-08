@@ -112,18 +112,20 @@ function CostRanking({ users, currency, periodDays }: { users: TeamMember[]; cur
   const hasAnySpend = ranked.some(({ cost }) => cost?.knownTotal != null);
   const hasAnyGemini = ranked.some(({ member }) => (member.gemini?.costUsd ?? 0) > 0);
   const hasAnyDsh = ranked.some(({ member }) => (member.dsh?.costCny ?? 0) > 0);
+  const hasAnyPi = ranked.some(({ member }) => (member.pi?.costUsd ?? 0) > 0);
 
   return <>
     {!hasAnySpend && (
       <p className="empty">
-        {hasAnyGemini || hasAnyDsh ? "本周期暂无已知花费（展开成员可查看 Gemini / DeepSeek 估算消耗）" : "该币种本周期暂无已知金额"}
+        {hasAnyGemini || hasAnyDsh || hasAnyPi ? "本周期暂无已知花费（展开成员可查看 Gemini / DeepSeek / Pi Agent 估算消耗）" : "该币种本周期暂无已知金额"}
       </p>
     )}
     <ol className={`${styles.ranking} ${styles.costRanking}`} role="list">{ranked.map(({ member, cost }, index) => {
       const rank = cost?.knownTotal != null ? index + 1 : "—";
       const gem = member.gemini && member.gemini.costUsd > 0 ? member.gemini : null;
       const dsh = member.dsh && member.dsh.costCny > 0 ? member.dsh : null;
-      const canExpand = Boolean(cost || gem || dsh || member.unpricedApiRows > 0 || member.unknownPlanCurrency);
+      const pi = member.pi && member.pi.costUsd > 0 ? member.pi : null;
+      const canExpand = Boolean(cost || gem || dsh || pi || member.unpricedApiRows > 0 || member.unknownPlanCurrency);
       const row = <>
         <span className={styles.rank} aria-hidden="true">{rank}</span>
         <div className={styles.nameWrap}>
@@ -166,6 +168,15 @@ function CostRanking({ users, currency, periodDays }: { users: TeamMember[]; cur
                 </dd>
               </div>
             )}
+            {pi && (
+              <div>
+                <dt>Pi Agent 本地估算</dt>
+                <dd>
+                  {formatCnyFromUsd(pi.costUsd)}
+                  <small>${pi.costUsd.toFixed(2)} · {formatUsageCount(pi.tokens)} Tokens · {formatUsageCount(pi.requests)} 次（pi 本地定价）</small>
+                </dd>
+              </div>
+            )}
           </dl>
         </details> : <div className={styles.row}>{row}</div>}
       </li>;
@@ -183,7 +194,8 @@ function TeamRankings({ period, date, setToday, metric, setMetric, currencyChoic
   const hasForeignCurrency = Boolean(data?.currencies.some((c) => c !== "CNY"));
   const hasAnyGemini = Boolean(data?.users.some((u) => (u.gemini?.tokens ?? 0) > 0 || (u.gemini?.requests ?? 0) > 0));
   const hasAnyDsh = Boolean(data?.users.some((u) => (u.dsh?.costCny ?? 0) > 0));
-  const defaultCurrency = hasForeignCurrency ? CNY_UNIFIED : (data?.currencies[0] ?? (hasAnyGemini || hasAnyDsh ? "CNY" : undefined));
+  const hasAnyPi = Boolean(data?.users.some((u) => (u.pi?.costUsd ?? 0) > 0));
+  const defaultCurrency = hasForeignCurrency ? CNY_UNIFIED : (data?.currencies[0] ?? (hasAnyGemini || hasAnyDsh || hasAnyPi ? "CNY" : undefined));
   const currency = currencyChoice === CNY_UNIFIED && hasForeignCurrency
     ? CNY_UNIFIED
     : data?.currencies.includes(currencyChoice)

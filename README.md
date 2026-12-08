@@ -66,6 +66,7 @@ npm run dev:all
 | ChatGPT · Codex | 显示名称，随后在服务器上用 Codex CLI 完成设备授权 | ChatGPT 套餐类型、Codex 各窗口的剩余比例与重置时间、官方返回的用量积分余额 |
 | GLM Coding Plan | 已开通 Coding Plan 的智谱 API Key | 5 小时和周额度的剩余比例，以及 MCP 剩余次数与各窗口重置时间 |
 | OpenCode Go | 已开通 OpenCode Go 的 API Key | 5 小时、周和月额度及各窗口重置时间 |
+| Pi Agent 本机同步 | Windows 电脑一键配对（无需 API Key） | pi / PI-Desktop 的请求数、Tokens 分项与本地定价 USD 估算 |
 | New API / One API | 站点地址和账户级访问凭据 | 当前余额、今日消耗和站点支持的套餐信息 |
 | 手动账户 / 官方订阅 | 自行录入 | 额度记录或订阅价格、续费日期和手动用量 |
 
@@ -83,6 +84,12 @@ Sub2API 同步只调用 `GET /v1/usage` 读取站点已有的用量记录。多�
 每个账户的授权由 Codex 保存在该工作区的 `codex/<账户编号>/` 私有目录，位于默认忽略的 `data/` 下。迁移工作台后可以重新授权。用 `npm run codex -- logout owner 4` 退出该账户的授权并清除额度快照，已归档的账户也支持退出授权。
 
 用量积分余额按官方返回值显示，缺失时标记为未知。账户详情也提供 ChatGPT 钱包和 OpenAI API 账单入口，这两项余额目前在各自的官方页面查看。订阅价格和续费日期可在「订阅与账单」中维护。
+
+### Pi Agent 本机同步
+
+pi（含 PI-Desktop）的用量保存在本机 `~/.pi/agent/sessions/` 的会话日志里。登录 Workbench 后打开「账户与用量 → Pi Agent 本机同步」（`/ai/pi-connector`），下载 Windows PowerShell 同步脚本并粘贴一键配置命令，即可自动识别 `PI_CODING_AGENT_DIR` 或 `~/.pi/agent`，注册每 5 分钟后台静默增量任务。
+
+脚本只读提取 assistant 消息的 `usage` 计数（输入、输出、缓存读写 Tokens 与请求数），按消息时间戳归入北京时间日期，花费按 pi 本地模型定价估算为 USD（缺少定价时显示未知）。默认采集全部 provider；pi 走的渠道若已作为中转站账户接入，可在高级选项用 provider 白名单排除，避免重复统计。对话正文、代码与 API Key 不出本机。详细步骤见 [Pi Agent 本机用量同步](docs/pi-connector.md)。
 
 ## 月账单、预算与共享
 

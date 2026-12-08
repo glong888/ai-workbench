@@ -2,6 +2,7 @@ import { listWorkspaceUsers, getTodayChampion, setTodayChampion, getNotification
 import { readTeamCodexUsageByUser } from "@/db/codex-usage";
 import { readTeamWorkbuddyUsageByUser } from "@/db/workbuddy-usage";
 import { readTeamDshUsageByUser } from "@/db/dsh-usage";
+import { readTeamPiUsageByUser } from "@/db/pi-usage";
 import { readTeamGeminiUsageByUser } from "@/db/shared-quota";
 import { readTeamUsage } from "@/db/team-usage";
 import { sendChampionNotification } from "@/lib/email";
@@ -22,6 +23,7 @@ function getTopTokenUser(date: string): ChampionCandidate | null {
   const codexByUser = readTeamCodexUsageByUser(date, date);
   const workbuddyByUser = readTeamWorkbuddyUsageByUser(date, date);
   const dshByUser = readTeamDshUsageByUser(date, date);
+  const piByUser = readTeamPiUsageByUser(date, date);
   let topUser: ChampionCandidate | null = null;
 
   for (const { id, teamAlias } of users) {
@@ -34,8 +36,9 @@ function getTopTokenUser(date: string): ChampionCandidate | null {
     const codex = codexByUser.get(id);
     const workbuddy = workbuddyByUser.get(id);
     const dsh = dshByUser.get(id);
-    const tokens = api.tokens + (gemini?.tokens ?? 0) + (codex?.tokens ?? 0) + (workbuddy?.tokens ?? 0) + (dsh?.tokens ?? 0);
-    const requests = api.requests + (gemini?.requests ?? 0) + (codex?.requests ?? 0) + (workbuddy?.requests ?? 0) + (dsh?.requests ?? 0);
+    const pi = piByUser.get(id);
+    const tokens = api.tokens + (gemini?.tokens ?? 0) + (codex?.tokens ?? 0) + (workbuddy?.tokens ?? 0) + (dsh?.tokens ?? 0) + (pi?.tokens ?? 0);
+    const requests = api.requests + (gemini?.requests ?? 0) + (codex?.requests ?? 0) + (workbuddy?.requests ?? 0) + (dsh?.requests ?? 0) + (pi?.requests ?? 0);
     if (tokens <= 0) continue;
 
     if (
