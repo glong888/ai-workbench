@@ -10,7 +10,19 @@ import {
   markSharesBackfilled,
   removePublishedShare,
 } from "@/db/identity";
-import { kindsFor, type LibraryEntry, type LibraryFields, type LibraryMode } from "@/lib/library";
+import {
+  effectiveSkillDistribution,
+  isDemoRenderMode,
+  isSkillCategory,
+  isSkillDistribution,
+  kindsFor,
+  type DemoRenderMode,
+  type LibraryEntry,
+  type LibraryFields,
+  type LibraryMode,
+  type SkillCategory,
+  type SkillDistribution,
+} from "@/lib/library";
 import { nowIso } from "@/lib/time";
 import { inWorkspace, workspaceId } from "@/lib/workspace";
 
@@ -42,26 +54,98 @@ export function readPublishedDiscoverLibrary(): LibraryEntry[] {
         if (!hasWorkspaceDb()) return [];
         const rows = getDb()
           .prepare(
-            `SELECT ${columns} FROM library_entries
+            `SELECT ${listColumns} FROM library_entries
              WHERE kind IN ('channel', 'skill') AND published_at IS NOT NULL`,
           )
-          .all() as unknown as StoredEntry[];
-        return rows.map((row) => ({
-          ...row,
-          editable: false,
-          author: teamAlias || `成员 ${String(id).padStart(2, "0")}`,
-        }));
+          .all() as unknown as StoredListEntry[];
+        return rows.map((row) => normalizeListRow(row, id, teamAlias, 0, false));
       }),
     )
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
 }
 
-type StoredEntry = LibraryFields & { id: string; publishedAt: string | null; updatedAt: string };
-const columns = `id, kind, title, body, url, tags, tool, version, license, task, model, channel, outcome, prompt_example AS promptExample, pricing, region,
-  published_at AS publishedAt, updated_at AS updatedAt`;
+type StoredDetailEntry = LibraryFields & {
+  id: string;
+  publishedAt: string | null;
+  updatedAt: string;
+  demoLiveRaw: number;
+};
 
-function withAuthor(entry: StoredEntry, id: number, alias: string, viewer: number): LibraryEntry {
-  return { ...entry, editable: id === viewer, author: alias || `成员 ${String(id).padStart(2, "0")}` };
+type StoredListEntry = Omit<StoredDetailEntry, "demoBaseline" | "demoOutcome" | "licenseText"> & {
+  hasDemoRaw: number;
+  hasComparisonDemoRaw: number;
+};
+
+const commonColumns = `id, kind, title, body, url, tags, tool, version, license, task, model, channel, outcome, prompt_example AS promptExample, pricing, region,
+  category, distribution, install_cmd AS installCmd, prerequisites, demo_render_mode AS demoRenderMode, demo_live AS demoLiveRaw,
+  seed_key AS seedKey, source_commit AS sourceCommit, published_at AS publishedAt, updated_at AS updatedAt`;
+
+const listColumns = `${commonColumns},
+  CASE WHEN trim(demo_baseline) <> '' OR trim(demo_outcome) <> '' OR trim(outcome) <> '' OR trim(prompt_example) <> '' OR demo_live = 1 THEN 1 ELSE 0 END AS hasDemoRaw,
+  CASE WHEN trim(demo_baseline) <> '' AND (trim(demo_outcome) <> '' OR trim(outcome) <> '') THEN 1 ELSE 0 END AS hasComparisonDemoRaw`;
+
+const detailColumns = `${commonColumns},
+  demo_baseline AS demoBaseline, demo_outcome AS demoOutcome, license_text AS licenseText`;
+
+function normalizeSharedMeta(row: {
+  category?: string;
+  distribution?: string;
+  installCmd?: string;
+  body: string;
+  demoRenderMode?: string;
+  demoLiveRaw?: number;
+}) {
+  const category: SkillCategory | "" = isSkillCategory(row.category) ? row.category : "";
+  const distribution: SkillDistribution = isSkillDistribution(row.distribution)
+    ? row.distribution
+    : effectiveSkillDistribution({ distribution: undefined, installCmd: row.installCmd, body: row.body });
+  const demoRenderMode: DemoRenderMode = isDemoRenderMode(row.demoRenderMode) ? row.demoRenderMode : "text";
+  const demoLive = Boolean(Number(row.demoLiveRaw)) && distribution === "inline";
+  return { category, distribution, demoRenderMode, demoLive };
+}
+
+function normalizeListRow(
+  row: StoredListEntry,
+  id: number,
+  alias: string,
+  viewer: number,
+  allowEdit = true,
+): LibraryEntry {
+  const { hasDemoRaw, hasComparisonDemoRaw, demoLiveRaw, ...rest } = row;
+  const meta = normalizeSharedMeta({ ...row, demoLiveRaw });
+  return {
+    ...rest,
+    ...meta,
+    demoBaseline: "",
+    demoOutcome: "",
+    licenseText: "",
+    hasDemo: Boolean(Number(hasDemoRaw)),
+    hasComparisonDemo: Boolean(Number(hasComparisonDemoRaw)),
+    editable: allowEdit && id === viewer,
+    author: alias || `成员 ${String(id).padStart(2, "0")}`,
+  };
+}
+
+function normalizeDetailRow(row: StoredDetailEntry, id: number, alias: string, viewer: number): LibraryEntry {
+  const { demoLiveRaw, ...rest } = row;
+  const meta = normalizeSharedMeta({ ...row, demoLiveRaw });
+  const demoBaseline = row.demoBaseline ?? "";
+  const demoOutcome = row.demoOutcome ?? "";
+  const hasDemo = Boolean(
+    demoBaseline.trim() || demoOutcome.trim() || row.outcome.trim() || row.promptExample.trim() || meta.demoLive,
+  );
+  const hasComparisonDemo = Boolean(demoBaseline.trim() && (demoOutcome.trim() || row.outcome.trim()));
+  return {
+    ...rest,
+    ...meta,
+    demoBaseline,
+    demoOutcome,
+    licenseText: row.licenseText ?? "",
+    hasDemo,
+    hasComparisonDemo,
+    editable: id === viewer,
+    author: alias || `成员 ${String(id).padStart(2, "0")}`,
+  };
 }
 
 function ensurePublishedSharesBackfilled(): void {
@@ -81,10 +165,10 @@ export function readLibrary(mode: LibraryMode | "all", scope: "mine" | "team"): 
   const kinds = Object.keys(kindsFor(mode));
   return listWorkspaceUsers().filter(({ id }) => scope === "team" || id === owner).flatMap(({ id, teamAlias }) => inWorkspace(id, () => {
     if (!hasWorkspaceDb()) return [];
-    const rows = getDb().prepare(`SELECT ${columns} FROM library_entries
+    const rows = getDb().prepare(`SELECT ${listColumns} FROM library_entries
       WHERE kind IN (${kinds.map(() => "?").join(",")}) ${scope === "team" ? "AND published_at IS NOT NULL" : ""}`)
-      .all(...kinds) as unknown as StoredEntry[];
-    return rows.map((row) => withAuthor(row, id, teamAlias, owner));
+      .all(...kinds) as unknown as StoredListEntry[];
+    return rows.map((row) => normalizeListRow(row, id, teamAlias, owner));
   })).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
 }
 
@@ -101,37 +185,76 @@ export function readSharedEntry(entryId: string): LibraryEntry | null {
   }
   const row = inWorkspace(ownerId, () => {
     if (!hasWorkspaceDb()) return undefined;
-    return getDb().prepare(`SELECT ${columns} FROM library_entries WHERE id = ? AND published_at IS NOT NULL`).get(entryId);
-  }) as StoredEntry | undefined;
+    return getDb().prepare(`SELECT ${detailColumns} FROM library_entries WHERE id = ? AND published_at IS NOT NULL`).get(entryId);
+  }) as StoredDetailEntry | undefined;
   if (!row) {
-    removePublishedShare(entryId);
+    // Do NOT delete published_shares on the read path to avoid racing against concurrent re-publish.
     return null;
   }
-  return withAuthor(row, owner.id, owner.teamAlias, viewer);
+  return normalizeDetailRow(row, owner.id, owner.teamAlias, viewer);
 }
 
 export function readAccessibleEntry(entryId: string): LibraryEntry | null {
   const viewer = workspaceId();
   const self = findWorkspaceUser(viewer);
   if (hasWorkspaceDb()) {
-    const own = getDb().prepare(`SELECT ${columns} FROM library_entries WHERE id = ?`).get(entryId) as StoredEntry | undefined;
-    if (own) return withAuthor(own, viewer, self?.teamAlias ?? "", viewer);
+    const own = getDb().prepare(`SELECT ${detailColumns} FROM library_entries WHERE id = ?`).get(entryId) as StoredDetailEntry | undefined;
+    if (own) return normalizeDetailRow(own, viewer, self?.teamAlias ?? "", viewer);
   }
   return readSharedEntry(entryId);
 }
 
 export function saveLibrary(fields: LibraryFields, id?: string) {
   const now = nowIso();
-  const values = [fields.kind, fields.title, fields.body, fields.url, fields.tags, fields.tool, fields.version, fields.license,
-    fields.task, fields.model, fields.channel, fields.outcome, fields.promptExample, fields.pricing, fields.region];
+  const category = isSkillCategory(fields.category) ? fields.category : "";
+  const distribution = effectiveSkillDistribution(fields);
+  const installCmd = fields.installCmd?.trim() ?? "";
+  const prerequisites = fields.prerequisites?.trim() ?? "";
+  const demoBaseline = fields.demoBaseline ?? "";
+  const demoOutcome = fields.demoOutcome ?? "";
+  const demoRenderMode = isDemoRenderMode(fields.demoRenderMode) ? fields.demoRenderMode : "text";
+  const demoLive = fields.demoLive && distribution === "inline" ? 1 : 0;
+
   if (!id) {
-    getDb().prepare(`INSERT INTO library_entries(id, kind, title, body, url, tags, tool, version, license, task, model, channel, outcome, prompt_example, pricing, region, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(randomUUID(), ...values, now);
+    const seedKey = fields.seedKey?.trim() ?? "";
+    const sourceCommit = fields.sourceCommit?.trim() ?? "";
+    const licenseText = fields.licenseText ?? "";
+    getDb().prepare(`INSERT INTO library_entries(
+      id, kind, title, body, url, tags, tool, version, license, task, model, channel, outcome, prompt_example, pricing, region,
+      category, distribution, install_cmd, prerequisites, demo_baseline, demo_outcome, demo_render_mode, demo_live,
+      seed_key, source_commit, license_text, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      randomUUID(),
+      fields.kind, fields.title, fields.body, fields.url, fields.tags, fields.tool, fields.version, fields.license,
+      fields.task, fields.model, fields.channel, fields.outcome, fields.promptExample, fields.pricing, fields.region,
+      category, distribution, installCmd, prerequisites, demoBaseline, demoOutcome, demoRenderMode, demoLive,
+      seedKey, sourceCommit, licenseText, now,
+    );
     invalidateDiscoverLibraryCache();
     return true;
   }
-  const updated = Boolean(getDb().prepare(`UPDATE library_entries SET kind = ?, title = ?, body = ?, url = ?, tags = ?, tool = ?, version = ?, license = ?,
-    task = ?, model = ?, channel = ?, outcome = ?, prompt_example = ?, pricing = ?, region = ?, updated_at = ? WHERE id = ?`).run(...values, now, id).changes);
+
+  const existing = getDb()
+    .prepare("SELECT seed_key, source_commit, license_text FROM library_entries WHERE id = ?")
+    .get(id) as { seed_key?: string; source_commit?: string; license_text?: string } | undefined;
+  if (!existing) return false;
+
+  const seedKey = fields.seedKey !== undefined ? fields.seedKey.trim() : String(existing.seed_key ?? "");
+  const sourceCommit = fields.sourceCommit !== undefined ? fields.sourceCommit.trim() : String(existing.source_commit ?? "");
+  const licenseText = fields.licenseText !== undefined ? fields.licenseText : String(existing.license_text ?? "");
+
+  const updated = Boolean(getDb().prepare(`UPDATE library_entries SET
+    kind = ?, title = ?, body = ?, url = ?, tags = ?, tool = ?, version = ?, license = ?,
+    task = ?, model = ?, channel = ?, outcome = ?, prompt_example = ?, pricing = ?, region = ?,
+    category = ?, distribution = ?, install_cmd = ?, prerequisites = ?,
+    demo_baseline = ?, demo_outcome = ?, demo_render_mode = ?, demo_live = ?,
+    seed_key = ?, source_commit = ?, license_text = ?, updated_at = ?
+    WHERE id = ?`).run(
+    fields.kind, fields.title, fields.body, fields.url, fields.tags, fields.tool, fields.version, fields.license,
+    fields.task, fields.model, fields.channel, fields.outcome, fields.promptExample, fields.pricing, fields.region,
+    category, distribution, installCmd, prerequisites, demoBaseline, demoOutcome, demoRenderMode, demoLive,
+    seedKey, sourceCommit, licenseText, now, id,
+  ).changes);
   if (updated) invalidateDiscoverLibraryCache();
   return updated;
 }

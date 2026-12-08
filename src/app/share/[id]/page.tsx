@@ -4,7 +4,8 @@ import { AppShell } from "@/components/AppShell";
 import { EntryByline, EntryCopyAction, EntrySource, LibraryEntryContent } from "@/components/LibraryEntryContent";
 import { readSharedEntry } from "@/db/library";
 import { currentUser } from "@/lib/auth";
-import { informationKinds, librarySharePath } from "@/lib/library";
+import { effectiveSkillDistribution, informationKinds, librarySharePath } from "@/lib/library";
+import { CopyLibraryText } from "@/components/CopyLibraryText";
 import { inWorkspace } from "@/lib/workspace";
 
 export const metadata = { title: "团队分享 · 爱之家", robots: { index: false, follow: false } };
@@ -23,7 +24,12 @@ export default async function SharedEntryPage({ params }: { params: Promise<{ id
       <EntryByline entry={entry} /><h1>{entry.title}</h1>
       {entry.tags && <p className="secondary-text">标签 · {entry.tags}</p>}
       <LibraryEntryContent entry={entry} /><div className="library-actions">
-        {entry.kind === "skill" && <a className="button small primary" href={`/api/library/${entry.id}/download`}>下载 ZIP</a>}
+        {entry.kind === "skill" && effectiveSkillDistribution(entry) === "inline" && entry.body.trim() && (
+          <a className="button small primary" href={`/api/library/${entry.id}/download`}>下载 ZIP</a>
+        )}
+        {entry.kind === "skill" && effectiveSkillDistribution(entry) === "cli" && entry.installCmd && (
+          <CopyLibraryText text={entry.installCmd} label="复制安装命令" />
+        )}
         <EntrySource entry={entry} /><EntryCopyAction entry={entry} />
         {entry.kind === "channel" && <Link className="button small" href={`/resources?channel=${encodeURIComponent(entry.title)}`}>相关案例与指南</Link>}
       </div>

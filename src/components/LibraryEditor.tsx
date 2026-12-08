@@ -1,10 +1,26 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Sparkles } from "lucide-react";
 import { apiRequest, useApi } from "@/components/ClientPage";
 import { Modal } from "@/components/Modal";
-import { bodyLabel, informationKinds, isKnowledgeKind, resourceKinds, type LibraryEntry, type LibraryFields, type LibraryKind } from "@/lib/library";
+import {
+  bodyLabel,
+  DEMO_RENDER_MODES,
+  effectiveSkillDistribution,
+  inferSkillCategory,
+  informationKinds,
+  isKnowledgeKind,
+  resourceKinds,
+  SKILL_CATEGORIES,
+  SKILL_DEMO_MAX_CHARS,
+  type DemoRenderMode,
+  type LibraryEntry,
+  type LibraryFields,
+  type LibraryKind,
+  type SkillCategory,
+  type SkillDistribution,
+} from "@/lib/library";
 import styles from "@/app/(workbench)/discover/discover.module.css";
 
 interface EditorProps {
@@ -22,6 +38,7 @@ interface EditorProps {
 
 interface SiteAiMiniStatus {
   enabled: boolean;
+  isAdmin?: boolean;
   remainingToday: number;
 }
 
@@ -55,18 +72,101 @@ export function LibraryEditor({
     promptExample: entry?.promptExample ?? initialDraft?.promptExample ?? "",
     pricing: entry?.pricing ?? initialDraft?.pricing ?? "",
     region: entry?.region ?? initialDraft?.region ?? "",
+    category: entry?.category ?? initialDraft?.category ?? (entry ? inferSkillCategory(entry) : ""),
+    distribution: entry?.distribution ?? initialDraft?.distribution ?? (entry ? effectiveSkillDistribution(entry) : "inline"),
+    installCmd: entry?.installCmd ?? initialDraft?.installCmd ?? "",
+    prerequisites: entry?.prerequisites ?? initialDraft?.prerequisites ?? "",
+    demoBaseline: entry?.demoBaseline ?? initialDraft?.demoBaseline ?? "",
+    demoOutcome: entry?.demoOutcome || entry?.outcome || initialDraft?.demoOutcome || initialDraft?.outcome || "",
+    demoRenderMode: entry?.demoRenderMode ?? initialDraft?.demoRenderMode ?? "text",
+    demoLive: entry?.demoLive ?? initialDraft?.demoLive ?? false,
   }));
+  const [skillDist, setSkillDist] = useState<SkillDistribution>(
+    entry?.distribution ?? initialDraft?.distribution ?? (entry ? effectiveSkillDistribution(entry) : "inline"),
+  );
+  const [demoRenderMode, setDemoRenderMode] = useState<DemoRenderMode>(
+    entry?.demoRenderMode ?? initialDraft?.demoRenderMode ?? "text",
+  );
+  const [demoBaselineValue, setDemoBaselineValue] = useState<string>(
+    entry?.demoBaseline ?? initialDraft?.demoBaseline ?? "",
+  );
+  const [demoOutcomeValue, setDemoOutcomeValue] = useState<string>(
+    entry?.demoOutcome || entry?.outcome || initialDraft?.demoOutcome || initialDraft?.outcome || "",
+  );
+  const [demoLive, setDemoLive] = useState<boolean>(Boolean(entry?.demoLive ?? initialDraft?.demoLive ?? false));
   const [formKey, setFormKey] = useState(0);
+  const formRef = useRef<HTMLFormElement | null>(null);
   const [rawSource, setRawSource] = useState("");
   const [extracting, setExtracting] = useState(false);
   const [extractNotice, setExtractNotice] = useState("");
   const [extractError, setExtractError] = useState("");
+  const [generatingDemo, setGeneratingDemo] = useState(false);
+  const [demoGenNotice, setDemoGenNotice] = useState("");
+  const [demoGenError, setDemoGenError] = useState("");
 
-  const aiStatus = useApi<SiteAiMiniStatus>("/api/site-ai/config", { enabled: false, remainingToday: 0 });
+  const aiStatus = useApi<SiteAiMiniStatus>("/api/site-ai/config", { enabled: false, isAdmin: false, remainingToday: 0 });
+  const isAdmin = Boolean(aiStatus.data.isAdmin);
+  const skillPermPending = kind === "skill" && (aiStatus.loading || Boolean(aiStatus.error));
   const canExtract = aiStatus.data.enabled && extractableKinds.has(kind);
 
   const channel = kind === "channel";
   const optionalBody = kind === "link" || kind === "skill";
+
+  async function generateDemoComparison(formEl: HTMLFormElement | null) {
+    if (generatingDemo || !formEl) return;
+    const form = new FormData(formEl);
+    const title = String(form.get("title") ?? "").trim();
+    const body = String(form.get("body") ?? "").trim();
+    const prompt = String(form.get("promptExample") ?? "").trim();
+    const requestedRenderMode = (String(form.get("demoRenderMode") ?? "text") === "html" ? "html" : "text") as DemoRenderMode;
+    const initialBaseline = String(form.get("demoBaseline") ?? "");
+    const initialOutcome = String(form.get("demoOutcome") ?? "");
+    if (!title || body.length < 20 || prompt.length < 5) {
+      setDemoGenError("请先填写标题、Skill 正文（至少 20 字）以及触发指令示例（至少 5 字），再点击生成。");
+      return;
+    }
+    setGeneratingDemo(true);
+    setDemoGenError("");
+    setDemoGenNotice("");
+    try {
+      const res = await apiRequest<{
+        baseline: string;
+        outcome: string;
+        model: string;
+        remainingToday: number;
+      }>("/api/ai/skill-compare", {
+        method: "POST",
+        body: JSON.stringify({
+          mode: "admin_generate",
+          title,
+          body,
+          prompt,
+          renderMode: requestedRenderMode,
+        }),
+      });
+      // Verify neither source fields nor manual demo textareas changed while awaiting AI.
+      const currentForm = formRef.current ? new FormData(formRef.current) : null;
+      const changed =
+        !currentForm
+        || String(currentForm.get("title") ?? "").trim() !== title
+        || String(currentForm.get("body") ?? "").trim() !== body
+        || String(currentForm.get("promptExample") ?? "").trim() !== prompt
+        || String(currentForm.get("demoRenderMode") ?? "text") !== requestedRenderMode
+        || String(currentForm.get("demoBaseline") ?? "") !== initialBaseline
+        || String(currentForm.get("demoOutcome") ?? "") !== initialOutcome;
+      if (changed) {
+        setDemoGenError("生成期间你修改了标题、正文、渲染模式或演示内容，已保留手工编辑未覆盖，请确认后重新生成。");
+        return;
+      }
+      setDemoBaselineValue(res.baseline);
+      setDemoOutcomeValue(res.outcome);
+      setDemoGenNotice(`已由站点 AI（${res.model}）生成无/有对比样例并填入下方，请核对后保存（今日对比剩余 ${res.remainingToday} 次）。`);
+    } catch (cause) {
+      setDemoGenError(cause instanceof Error ? cause.message : "AI 生成对比失败");
+    } finally {
+      setGeneratingDemo(false);
+    }
+  }
 
   async function runAiExtract() {
     if (extracting || !rawSource.trim()) return;
@@ -84,6 +184,9 @@ export function LibraryEditor({
           Object.entries(result.fields).filter(([, value]) => typeof value === "string" && value.trim().length > 0),
         ),
       }));
+      if (typeof result.fields.outcome === "string" && result.fields.outcome.trim()) {
+        setDemoOutcomeValue(result.fields.outcome.trim());
+      }
       setFormKey((k) => k + 1);
       setExtractNotice(`已由站点 AI 自动提取并填入表单（今日剩余 ${result.remainingToday} 次），请核对后再保存。`);
     } catch (cause) {
@@ -95,9 +198,11 @@ export function LibraryEditor({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || skillPermPending) return;
     const form = new FormData(event.currentTarget);
     const text = (name: string) => String(form.get(name) ?? "").trim();
+    const nextDemoOutcome = kind === "skill" ? demoOutcomeValue.trim() : "";
+    const nextDemoBaseline = kind === "skill" ? demoBaselineValue.trim() : "";
     onSave({
       kind,
       title: text("title"),
@@ -110,10 +215,22 @@ export function LibraryEditor({
       task: text("task"),
       model: text("model"),
       channel: text("channel"),
-      outcome: text("outcome"),
+      outcome: kind === "skill" ? (text("outcome") || nextDemoOutcome.slice(0, 4000)) : text("outcome"),
       promptExample: text("promptExample"),
       pricing: text("pricing"),
       region: text("region"),
+      ...(kind === "skill"
+        ? {
+            category: text("category") as SkillCategory | "",
+            distribution: isAdmin ? skillDist : (skillDist === "cli" ? "link" : skillDist),
+            installCmd: isAdmin && skillDist === "cli" ? text("installCmd") : "",
+            prerequisites: text("prerequisites"),
+            demoBaseline: nextDemoBaseline,
+            demoOutcome: nextDemoOutcome,
+            demoRenderMode,
+            demoLive: isAdmin && skillDist === "inline" && demoLive,
+          }
+        : {}),
     });
   }
 
@@ -149,7 +266,7 @@ export function LibraryEditor({
         </details>
       )}
 
-      <form key={formKey} className="form" onSubmit={submit}>
+      <form ref={formRef} key={formKey} className="form" onSubmit={submit}>
         <div className="form-row">
           {!lockKind && (
             <div className="field">
@@ -196,21 +313,74 @@ export function LibraryEditor({
           </>
         )}
 
+        {kind === "skill" && (
+          <>
+            <div className="form-row">
+              <label className="field">
+                业务场景分类
+                <select name="category" defaultValue={draft.category ?? ""}>
+                  <option value="">自动按标签识别</option>
+                  {Object.entries(SKILL_CATEGORIES).map(([key, label]) => (
+                    <option key={key} value={key}>{label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                分发方式
+                <select
+                  value={skillDist}
+                  onChange={(e) => {
+                    const next = e.target.value as SkillDistribution;
+                    setSkillDist(next);
+                    if (next !== "inline") setDemoLive(false);
+                  }}
+                >
+                  <option value="inline">ZIP 即用（单文件 SKILL.md）</option>
+                  {isAdmin && <option value="cli">CLI 套件（一键安装命令，仅站长）</option>}
+                  <option value="link">官方源码（仅外链指引）</option>
+                </select>
+              </label>
+            </div>
+            {isAdmin && skillDist === "cli" && (
+              <label className="field">
+                官方 CLI / Git 安装命令（仅站长可配置）
+                <input
+                  name="installCmd"
+                  defaultValue={draft.installCmd}
+                  maxLength={400}
+                  required
+                  placeholder="例如 npx impeccable install 或 npx skills add remotion-dev/skills"
+                />
+              </label>
+            )}
+            <label className="field">
+              前置依赖说明（可选）
+              <input
+                name="prerequisites"
+                defaultValue={draft.prerequisites}
+                maxLength={240}
+                placeholder="例如 零依赖 / 需 FFmpeg 6.1+ 与 Python 3.10+ / 需 Node.js"
+              />
+            </label>
+          </>
+        )}
+
         <label className="field">
-          {channel ? "服务入口网址" : kind === "skill" ? "源码地址（与下方内容至少填一项）" : "来源链接"}
-          <input name="url" type="url" defaultValue={draft.url} maxLength={1000} required={channel || kind === "link"} placeholder="https://" />
+          {channel ? "服务入口网址" : kind === "skill" ? "官方源码地址" : "来源链接"}
+          <input name="url" type="url" defaultValue={draft.url} maxLength={1000} required={channel || kind === "link" || (kind === "skill" && skillDist === "link")} placeholder="https://" />
         </label>
 
         <label className="field">
           {bodyLabel(kind)}
           {optionalBody && kind !== "skill" && "（可选）"}
-          <textarea name="body" rows={kind === "skill" ? 8 : 5} defaultValue={draft.body} maxLength={60_000} required={!optionalBody} />
+          {kind === "skill" && skillDist !== "inline" && "（CLI/外链模式可留空或写摘要）"}
+          <textarea name="body" rows={kind === "skill" ? 8 : 5} defaultValue={draft.body} maxLength={60_000} required={!optionalBody || (kind === "skill" && skillDist === "inline")} />
         </label>
 
         {(kind === "case" || kind === "guide" || kind === "skill") && (
           <>
             <label className="field">
-              {kind === "skill" ? "效果演示 · 触发指令 / 用户输入示例（可选）" : "示例提示词（可选）"}
+              {kind === "skill" ? "效果对比 · 触发指令 / 用户输入示例（可选）" : "示例提示词（可选）"}
               <textarea
                 name="promptExample"
                 rows={3}
@@ -223,21 +393,87 @@ export function LibraryEditor({
                 }
               />
             </label>
-            <label className="field">
-              {kind === "skill" ? "效果演示 · 产出效果预览（可选）" : kind === "guide" ? "结果检查方法（可选）" : "实际效果与经验"}
-              <textarea
-                name="outcome"
-                rows={kind === "skill" ? 6 : 3}
-                defaultValue={draft.outcome}
-                maxLength={4000}
-                required={kind === "case"}
-                placeholder={
-                  kind === "skill"
-                    ? "粘贴启用该 Skill 后的真实输出样例或对比效果，成员在仓库里点「效果演示」即可直观预览"
-                    : undefined
-                }
-              />
-            </label>
+            {kind === "skill" ? (
+              <>
+                <div className="form-row">
+                  <label className="field">
+                    对比渲染模式
+                    <select name="demoRenderMode" value={demoRenderMode} onChange={(e) => setDemoRenderMode(e.target.value as DemoRenderMode)}>
+                      {Object.entries(DEMO_RENDER_MODES).map(([key, label]) => (
+                        <option key={key} value={key}>{label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  {isAdmin && skillDist === "inline" && (
+                    <label className="field" style={{ justifyContent: "flex-end" }}>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer", paddingTop: 18 }}>
+                        <input
+                          type="checkbox"
+                          checked={demoLive}
+                          onChange={(e) => setDemoLive(e.target.checked)}
+                        />
+                        <span>允许成员「换题调用本站 AI 现场对比」</span>
+                      </span>
+                    </label>
+                  )}
+                </div>
+
+                {isAdmin && aiStatus.data.enabled && (
+                  <div className={styles.aiExtractBox} style={{ padding: "10px 12px" }}>
+                    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                      <span className="secondary-text" style={{ fontSize: 13 }}>
+                        站长快捷工具：基于上方 Skill 正文与触发指令，自动跑一组「未装 vs 已装」基准对比填入下方
+                      </span>
+                      <button
+                        type="button"
+                        className="button small"
+                        disabled={generatingDemo}
+                        onClick={(e) => void generateDemoComparison(e.currentTarget.form)}
+                      >
+                        <Sparkles size={13} aria-hidden="true" />
+                        {generatingDemo ? "正在生成无/有对比…" : "AI 生成基准对比"}
+                      </button>
+                    </div>
+                    {demoGenError && <p className="notice" role="alert" style={{ margin: "6px 0 0" }}>{demoGenError}</p>}
+                    {demoGenNotice && <p className="secondary-text" role="status" style={{ margin: "6px 0 0" }}>{demoGenNotice}</p>}
+                  </div>
+                )}
+
+                <label className="field">
+                  未装 Skill · 基准对照输出（可选，上限 {SKILL_DEMO_MAX_CHARS.toLocaleString()} 字）
+                  <textarea
+                    name="demoBaseline"
+                    rows={5}
+                    value={demoBaselineValue}
+                    onChange={(e) => setDemoBaselineValue(e.target.value)}
+                    maxLength={SKILL_DEMO_MAX_CHARS}
+                    placeholder={demoRenderMode === "html" ? "粘贴未启用 Skill 时模型生成的普通 HTML 代码（内联样式，无外部资源）" : "粘贴未启用 Skill 时原生大模型的常规输出，用于左右对比"}
+                  />
+                </label>
+                <label className="field">
+                  启用 Skill · 升级产出预览（可选，上限 {SKILL_DEMO_MAX_CHARS.toLocaleString()} 字）
+                  <textarea
+                    name="demoOutcome"
+                    rows={6}
+                    value={demoOutcomeValue}
+                    onChange={(e) => setDemoOutcomeValue(e.target.value)}
+                    maxLength={SKILL_DEMO_MAX_CHARS}
+                    placeholder={demoRenderMode === "html" ? "粘贴启用该 Skill 后的精致 HTML 代码（内联样式，无外部资源）" : "粘贴启用该 Skill 后的真实产出样例，成员在仓库点「效果对比」即可秒看"}
+                  />
+                </label>
+              </>
+            ) : (
+              <label className="field">
+                {kind === "guide" ? "结果检查方法（可选）" : "实际效果与经验"}
+                <textarea
+                  name="outcome"
+                  rows={3}
+                  defaultValue={draft.outcome}
+                  maxLength={4000}
+                  required={kind === "case"}
+                />
+              </label>
+            )}
           </>
         )}
 
@@ -275,10 +511,16 @@ export function LibraryEditor({
         <p className="secondary-text">
           {entry?.publishedAt ? "保存后，已登录的团队成员会看到本次修改。" : "保存后仅自己可见，可在「我的条目」中发布给团队。"}
         </p>
+        {kind === "skill" && aiStatus.error && (
+          <div className="notice" role="alert" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <span>无法确认站长编辑权限（{aiStatus.error}），为防覆盖受限字段已暂停保存。</span>
+            <button type="button" className="button small" onClick={() => void aiStatus.refresh()}>重试</button>
+          </div>
+        )}
         {error && <p className="notice page-error" role="alert">{error}</p>}
         <div className="form-actions">
-          <button className="button primary" disabled={busy}>
-            {busy ? "保存中…" : entry?.publishedAt ? "保存到团队" : "保存私有"}
+          <button className="button primary" disabled={busy || skillPermPending}>
+            {busy ? "保存中…" : skillPermPending ? "校验权限中…" : entry?.publishedAt ? "保存到团队" : "保存私有"}
           </button>
         </div>
       </form>

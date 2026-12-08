@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Link2, Plus, Search, X } from "lucide-react";
 import { apiRequest, useApi } from "@/components/ClientPage";
 import { LibraryEditor } from "@/components/LibraryEditor";
+import type { SkillDemoDetail } from "@/components/SkillDemoPreview";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { EntryByline, EntryCopyAction, EntrySource, LibraryEntryContent } from "@/components/LibraryEntryContent";
 import { entryMatches, informationKinds, isChannelExperience, libraryFilter, librarySharePath, resourceKinds, searchFields, type LibraryEntry, type LibraryFields, type LibraryFilter, type SearchField } from "@/lib/library";
@@ -21,9 +22,11 @@ export function LibraryPage() {
   const [search, setSearch] = useState("");
   const [field, setField] = useState<SearchField>("all");
   const [editor, setEditor] = useState<LibraryEntry | "new" | null>(null);
+  const [loadingEditId, setLoadingEditId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const editSeqRef = useRef(0);
   const editing = editor === "new" ? null : editor;
   const matches = query.data.entries.filter((entry) => (!channel || isChannelExperience(entry, channel)) && entryMatches(entry, filter, search, field));
   const channels = [...new Set(query.data.entries.filter((entry) => entry.kind === "channel").map((entry) => entry.title))].sort();
@@ -40,9 +43,48 @@ export function LibraryPage() {
 
   function clearFilters() { setSearch(""); setField("all"); navigate("", scope); }
 
-  function open(entry: LibraryEntry | "new") {
+  async function open(entry: LibraryEntry | "new") {
+    const seq = ++editSeqRef.current;
     setError("");
-    setEditor(entry);
+    if (entry === "new" || entry.kind !== "skill") {
+      setLoadingEditId(null);
+      setEditor(entry);
+      return;
+    }
+    setLoadingEditId(entry.id);
+    try {
+      const detail = await apiRequest<SkillDemoDetail>(`/api/library/${entry.id}/demo`);
+      if (editSeqRef.current !== seq) return;
+      setEditor({
+        ...entry,
+        title: detail.title,
+        task: detail.task,
+        tool: detail.tool,
+        model: detail.model ?? entry.model,
+        channel: detail.channel ?? entry.channel,
+        tags: detail.tags,
+        url: detail.url,
+        version: detail.version,
+        license: detail.license,
+        body: detail.body ?? entry.body,
+        promptExample: detail.promptExample,
+        outcome: detail.outcome,
+        category: detail.rawCategory ?? detail.category,
+        distribution: detail.distribution,
+        installCmd: detail.installCmd,
+        prerequisites: detail.prerequisites,
+        demoBaseline: detail.demoBaseline,
+        demoOutcome: detail.demoOutcome,
+        demoRenderMode: detail.demoRenderMode,
+        demoLive: detail.demoLive,
+        updatedAt: detail.updatedAt,
+      });
+    } catch (cause) {
+      if (editSeqRef.current !== seq) return;
+      setError(cause instanceof Error ? `载入 Skill 完整演示数据失败，请重试：${cause.message}` : "载入 Skill 完整演示数据失败，请重试");
+    } finally {
+      if (editSeqRef.current === seq) setLoadingEditId(null);
+    }
   }
 
   async function write(body: object, success: string, moveToMine = false) {
@@ -110,7 +152,9 @@ export function LibraryPage() {
               if (window.confirm(`发布“${entry.title}”？所有已登录的团队成员都能查看，请确认内容中没有账号、密钥或私人信息。`)) void write({ action: "publish", id: entry.id }, "已发布到团队");
             }}>发布到团队</button>}
             <details className="entry-management"><summary>管理条目</summary><div className="library-actions">
-              <button type="button" className="button small" disabled={saving} onClick={() => open(entry)}>编辑</button>
+              <button type="button" className="button small" disabled={saving || Boolean(loadingEditId)} onClick={() => void open(entry)}>
+                {loadingEditId === entry.id ? "载入中…" : "编辑"}
+              </button>
               {entry.publishedAt && <button type="button" className="button small" disabled={saving} onClick={() => void write({ action: "withdraw", id: entry.id }, "已撤回，条目仅自己可见")}>撤回</button>}
               <button type="button" className="button small danger" disabled={saving} onClick={() => { if (window.confirm(`删除“${entry.title}”？`)) void write({ action: "delete", id: entry.id }, "已删除"); }}>删除</button>
             </div></details>
@@ -119,7 +163,7 @@ export function LibraryPage() {
         {(entry.body || entry.task || entry.tool || entry.model || entry.channel || entry.version || entry.license) && <details className="library-body" open={Object.hasOwn(informationKinds, entry.kind) || undefined}><summary>{entry.kind === "skill" ? "预览 Skill" : "查看内容"}</summary><LibraryEntryContent entry={entry} /></details>}
       </article>; })}
     </div></section>
-    {editor && <LibraryEditor entry={editing} initialKind={filter === "updates" ? "notice" : filter || (channel ? "case" : "link")} initialChannel={channel} channels={channels} busy={saving} error={error}
-      onClose={() => { if (!saving) setEditor(null); }} onSave={submit} />}
+    {editor && <LibraryEditor key={editing?.id ?? "new-entry"} entry={editing} initialKind={filter === "updates" ? "notice" : filter || (channel ? "case" : "link")} initialChannel={channel} channels={channels} busy={saving} error={error}
+      onClose={() => { if (!saving) { editSeqRef.current += 1; setEditor(null); } }} onSave={submit} />}
   </>;
 }

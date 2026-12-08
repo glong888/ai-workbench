@@ -89,13 +89,22 @@ interface HubResponse {
   skillsSummary: {
     total: number;
     publishedIds: string[];
+    publishedMeta?: Record<string, {
+      distribution: "inline" | "cli" | "link";
+      installCmd: string;
+      sourceUrl: string | null;
+      downloadHref: string | null;
+    }>;
     featured: Array<{
       id: string;
       title: string;
       task: string;
       tool: string;
       author: string;
-      downloadHref: string;
+      distribution?: "inline" | "cli" | "link";
+      installCmd?: string;
+      sourceUrl?: string | null;
+      downloadHref: string | null;
       shareHref: string;
     }>;
   };
@@ -704,7 +713,19 @@ function AiAdvisorWorkspace({
       : [];
 
     const verifiedSkills = hubReady
-      ? rawSkills.filter((sk) => liveSkillIds.has(sk.id))
+      ? rawSkills
+          .filter((sk) => liveSkillIds.has(sk.id))
+          .map((sk) => {
+            const liveMeta = hub.data.skillsSummary.publishedMeta?.[sk.id];
+            if (!liveMeta) return sk;
+            return {
+              ...sk,
+              distribution: liveMeta.distribution,
+              installCmd: liveMeta.installCmd || undefined,
+              downloadHref: liveMeta.downloadHref,
+              sourceUrl: liveMeta.sourceUrl,
+            };
+          })
       : [];
 
     if (ai) {
@@ -743,7 +764,7 @@ function AiAdvisorWorkspace({
       model: "",
       cached: false,
     };
-  }, [currentReport, hubReady, liveChannelById, liveSkillIds]);
+  }, [currentReport, hubReady, hub.data.skillsSummary.publishedMeta, liveChannelById, liveSkillIds]);
 
   const portalNeedle = portalSearch.trim().toLowerCase();
   const filteredPortalTools = useMemo(() => {
@@ -1237,10 +1258,17 @@ function AiAdvisorWorkspace({
                           <span>{[sk.tool, sk.subtitle].filter(Boolean).join(" · ")}</span>
                         </div>
                         <div className={styles.actionRow}>
-                          <a className="button small primary" href={sk.downloadHref}>
-                            <Download size={13} aria-hidden="true" />
-                            下载 ZIP
-                          </a>
+                          {sk.downloadHref ? (
+                            <a className="button small primary" href={sk.downloadHref}>
+                              <Download size={13} aria-hidden="true" />
+                              下载 ZIP
+                            </a>
+                          ) : sk.sourceUrl ? (
+                            <a className="button small primary" href={sk.sourceUrl} target="_blank" rel="noopener noreferrer">
+                              安装指引
+                              <ArrowUpRight size={13} aria-hidden="true" />
+                            </a>
+                          ) : null}
                           <Link className="button small" href={sk.shareHref}>详情</Link>
                         </div>
                       </div>
@@ -1589,10 +1617,16 @@ function AiAdvisorWorkspace({
               {hub.data.skillsSummary.featured.slice(0, 2).map((sk) => (
                 <div key={sk.id} className={styles.pulseSkillRow}>
                   <Link href={sk.shareHref} className="text-link" style={{ fontWeight: 600 }}>{sk.title}</Link>
-                  <a className="button small" href={sk.downloadHref}>
-                    <Download size={12} aria-hidden="true" />
-                    ZIP
-                  </a>
+                  {sk.downloadHref ? (
+                    <a className="button small" href={sk.downloadHref}>
+                      <Download size={12} aria-hidden="true" />
+                      ZIP
+                    </a>
+                  ) : (
+                    <Link className="button small" href={sk.shareHref}>
+                      查看
+                    </Link>
+                  )}
                 </div>
               ))}
             </div>

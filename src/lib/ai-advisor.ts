@@ -8,7 +8,7 @@ import {
   type AiToolAccess,
 } from "@/lib/ai-catalog";
 import type { DiscoverLiveContext, OwnedStackSummary } from "@/lib/discover-context";
-import type { LibraryEntry } from "@/lib/library";
+import { effectiveSkillDistribution, type LibraryEntry, type SkillDistribution } from "@/lib/library";
 import { scrubSensitiveForAi } from "@/lib/redact";
 
 export const PRIMARY_GOALS = [
@@ -391,7 +391,9 @@ export interface ResolvedSkillItem {
   subtitle: string;
   tool?: string;
   author: string;
-  downloadHref: string;
+  distribution: SkillDistribution;
+  installCmd?: string;
+  downloadHref: string | null;
   shareHref: string;
   sourceUrl: string | null;
 }
@@ -1488,13 +1490,17 @@ function toResolvedChannel(entry: LibraryEntry): ResolvedChannelItem {
 }
 
 function toResolvedSkill(entry: LibraryEntry): ResolvedSkillItem {
+  const distribution = effectiveSkillDistribution(entry);
+  const canZip = distribution === "inline" && Boolean(entry.body.trim());
   return {
     id: entry.id,
     title: entry.title,
     subtitle: entry.task || "团队共享 Skill",
     tool: entry.tool || undefined,
     author: entry.author,
-    downloadHref: `/api/library/${entry.id}/download`,
+    distribution,
+    installCmd: distribution === "cli" ? (entry.installCmd || undefined) : undefined,
+    downloadHref: canZip ? `/api/library/${entry.id}/download` : null,
     shareHref: `/share/${entry.id}`,
     sourceUrl: sanitizeExternalHref(entry.url),
   };
@@ -1770,17 +1776,21 @@ export function evaluateAiRecommendation(
     shareHref: `/share/${entry.id}`,
   }));
 
-  const matchedSkills: MatchedLibraryItem[] = pickedSkills.map((entry) => ({
-    id: entry.id,
-    kind: "skill",
-    title: entry.title,
-    subtitle: entry.task || "团队共享 Skill",
-    tool: entry.tool || undefined,
-    author: entry.author,
-    url: sanitizeExternalHref(entry.url),
-    shareHref: `/share/${entry.id}`,
-    downloadHref: `/api/library/${entry.id}/download`,
-  }));
+  const matchedSkills: MatchedLibraryItem[] = pickedSkills.map((entry) => {
+    const distribution = effectiveSkillDistribution(entry);
+    const canZip = distribution === "inline" && Boolean(entry.body.trim());
+    return {
+      id: entry.id,
+      kind: "skill",
+      title: entry.title,
+      subtitle: entry.task || "团队共享 Skill",
+      tool: entry.tool || undefined,
+      author: entry.author,
+      url: sanitizeExternalHref(entry.url),
+      shareHref: `/share/${entry.id}`,
+      downloadHref: canZip ? `/api/library/${entry.id}/download` : undefined,
+    };
+  });
 
   const strip = ({ id, title, buyingWay, usageMode, models, estimatedCost, summary, steps, keywords, toolIds, stepToolIds }: Playbook): RecommendationPlan => ({
     id,

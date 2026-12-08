@@ -9,13 +9,20 @@ import {
   readSiteAiCache,
   readTodaySiteAiSummary,
   readUserDailyAiCalls,
+  readUserDailySkillCompareCalls,
   recordSiteAiTokens,
+  reserveSkillCompareQuota,
   resolveSiteAiConfig,
+  SKILL_COMPARE_DAILY_LIMIT,
   SYSTEM_DAILY_SUMMARY_LIMIT,
   writeSiteAiCache,
   type ResolvedSiteAiConfig,
   type SiteAiFeature,
 } from "@/db/site-ai";
+import { SKILL_DEMO_MAX_CHARS, type DemoRenderMode } from "@/lib/library";
+import { scrubSensitiveForAi } from "@/lib/redact";
+import { sanitizeDemoHtml } from "@/lib/skill-demo-html";
+import { todayInTimezone } from "@/lib/time";
 
 export class SiteAiError extends Error {
   status: number;
@@ -428,6 +435,220 @@ export async function callSiteAiJson<T>(options: CallSiteAiJsonOptions<T>): Prom
     createdAt,
     remainingToday: quota.remaining,
   };
+}
+
+const SKILL_COMPARE_CONCURRENCY_LIMIT = 2;
+const SKILL_COMPARE_CACHE_TTL_MS = 24 * 60 * 60_000;
+const SKILL_BODY_PROMPT_CAP = 60_000;
+let activeSkillCompareRequests = 0;
+
+function stripThinkingAndExtractOutput(raw: string, renderMode: DemoRenderMode): string {
+  const withoutThinking = raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/^[\s\S]*?<\/think>/i, "")
+    .trim();
+  const output = renderMode === "html"
+    ? sanitizeDemoHtml((withoutThinking.match(/```(?:html|htm)?\s*([\s\S]*?)(?:```|$)/i)?.[1] ?? withoutThinking).trim())
+    : withoutThinking;
+  if (output.length > SKILL_DEMO_MAX_CHARS) {
+    throw new SiteAiError(`生成的对比内容超过 ${SKILL_DEMO_MAX_CHARS.toLocaleString()} 字上限，请精简题目后重试`, 502, "parse");
+  }
+  return output;
+}
+
+export interface CallSiteAiSkillCompareOptions {
+  userId: number;
+  skillId: string;
+  skillTitle: string;
+  skillBody: string;
+  skillVersionTag: string;
+  userPrompt: string;
+  renderMode: DemoRenderMode;
+  dailyLimit?: number;
+  bypassCache?: boolean;
+  fetchImpl?: AiFetchLike;
+}
+
+export interface SiteAiSkillCompareResult {
+  baseline: string;
+  outcome: string;
+  cached: boolean;
+  model: string;
+  createdAt: string;
+  remainingToday: number;
+  dailyLimit: number;
+}
+
+/**
+ * Runs a strict 2-request parallel comparison ("without Skill" vs "with Skill")
+ * using plain text completions (no JSON-mode fallback or retry amplification),
+ * with pre-flight atomic quota reservation, per-user isolated caching, and a concurrency guard.
+ */
+export async function callSiteAiSkillCompare(
+  options: CallSiteAiSkillCompareOptions,
+): Promise<SiteAiSkillCompareResult> {
+  const config = resolveSiteAiConfig();
+  if (!config.enabled || !config.configured) {
+    throw new SiteAiError("站长尚未启用或配置站点 AI 引擎，暂无法现场实测", 503, "disabled");
+  }
+
+  const dailyLimit = Math.max(1, options.dailyLimit ?? SKILL_COMPARE_DAILY_LIMIT);
+  const nowMs = Date.now();
+  const usageDate = todayInTimezone();
+  // Scrub ALL user-authored fields (title, Skill body, and prompt) before sending to external LLM or hashing cache.
+  const safeSkillTitle = scrubSensitiveForAi(options.skillTitle.trim()).text;
+  const safeSkillBody = scrubSensitiveForAi(options.skillBody.trim().slice(0, SKILL_BODY_PROMPT_CAP)).text;
+  const safeUserPrompt = scrubSensitiveForAi(options.userPrompt.trim()).text;
+  const normalizedEndpoint = buildChatCompletionsUrl(config.baseUrl);
+  const cacheKey = hashAiCacheKey({
+    userId: options.userId,
+    skillId: options.skillId,
+    skillTitle: safeSkillTitle,
+    skillVersionTag: options.skillVersionTag,
+    bodyHash: hashAiCacheKey(safeSkillBody),
+    prompt: safeUserPrompt,
+    renderMode: options.renderMode,
+    endpoint: normalizedEndpoint,
+    model: config.model,
+    v: 4,
+  });
+
+  if (!options.bypassCache) {
+    const hit = readSiteAiCache<{ baseline: string; outcome: string }>("skill_compare", cacheKey, nowMs);
+    if (
+      hit
+      && typeof hit.data?.baseline === "string"
+      && typeof hit.data?.outcome === "string"
+      && hit.data.baseline.length <= SKILL_DEMO_MAX_CHARS
+      && hit.data.outcome.length <= SKILL_DEMO_MAX_CHARS
+    ) {
+      const used = readUserDailySkillCompareCalls(options.userId, usageDate);
+      return {
+        baseline: hit.data.baseline,
+        outcome: hit.data.outcome,
+        cached: true,
+        model: hit.model || config.model,
+        createdAt: hit.createdAt,
+        remainingToday: Math.max(0, dailyLimit - used),
+        dailyLimit,
+      };
+    }
+  }
+
+  if (activeSkillCompareRequests >= SKILL_COMPARE_CONCURRENCY_LIMIT) {
+    throw new SiteAiError("当前同时进行在线对比的成员较多，请 10 秒后再试", 429, "quota");
+  }
+
+  // Reserve quota atomically BEFORE dispatching any upstream LLM call using the pinned usageDate.
+  const reservation = reserveSkillCompareQuota(options.userId, dailyLimit, usageDate);
+  if (!reservation.allowed) {
+    throw new SiteAiError(`今日 Skill 现场对比次数已达上限（${dailyLimit} 次/天），请明天再试`, 429, "quota");
+  }
+
+  const isHtml = options.renderMode === "html";
+  const maxTokens = isHtml ? 3200 : 1600;
+
+  const baselineSystem = isHtml
+    ? [
+        "你是一个普通 AI 助手（未加载任何设计 Skill）。",
+        "根据用户需求，直接输出一个自包含的 HTML 片段（仅用内联 <style> 和 HTML，严禁 <script>、外部 CDN 字体、外部图片 URL 或表单提交），展示默认常见风格的页面效果。",
+        "严格只输出 HTML 代码本身，不要解释。",
+      ].join("\n")
+    : [
+        "你是一个普通通用 AI 助手（未加载任何专项 Skill）。",
+        "直接用常规方式简洁回复用户请求，输出控制在 400~800 字以内。",
+      ].join("\n");
+
+  const withSkillSystem = isHtml
+    ? [
+        `你现在已启用专项 Skill「${safeSkillTitle}」。请严格遵守下方 <skill_specification> 中的全部美学、版式、约束与反模板化原则来完成用户需求。`,
+        "输出要求：生成一个高辨识度、精致且自包含的 HTML 片段（仅用内联 <style> 与纯 HTML/内联 SVG，严禁 <script>、外部字体/CSS/图片外链或表单提交），严格只输出 HTML 代码本身，不要解释。",
+        "<skill_specification>",
+        safeSkillBody,
+        "</skill_specification>",
+      ].join("\n")
+    : [
+        `你现在已启用专项 Skill「${safeSkillTitle}」。请严格按照下方 <skill_specification> 中的流程、规范与输出标准来完成用户请求。`,
+        "如果规范要求读取本地文件或执行本地命令，请根据用户提供的文字上下文直接交付最贴近真实使用场景的结构化产出（控制在 500~1000 字以内）。",
+        "<skill_specification>",
+        safeSkillBody,
+        "</skill_specification>",
+      ].join("\n");
+
+  activeSkillCompareRequests += 1;
+  try {
+    const [baseRes, skillRes] = await Promise.allSettled([
+      requestChatCompletion(
+        config,
+        [
+          { role: "system", content: baselineSystem },
+          { role: "user", content: safeUserPrompt },
+        ],
+        maxTokens,
+        0.5,
+        options.fetchImpl,
+        { jsonMode: false },
+      ),
+      requestChatCompletion(
+        config,
+        [
+          { role: "system", content: withSkillSystem },
+          { role: "user", content: safeUserPrompt },
+        ],
+        maxTokens,
+        0.4,
+        options.fetchImpl,
+        { jsonMode: false },
+      ),
+    ]);
+
+    const totalInputTokens =
+      (baseRes.status === "fulfilled" ? baseRes.value.inputTokens : 0)
+      + (skillRes.status === "fulfilled" ? skillRes.value.inputTokens : 0);
+    const totalOutputTokens =
+      (baseRes.status === "fulfilled" ? baseRes.value.outputTokens : 0)
+      + (skillRes.status === "fulfilled" ? skillRes.value.outputTokens : 0);
+    recordSiteAiTokens(options.userId, "skill_compare", totalInputTokens, totalOutputTokens, usageDate);
+
+    if (baseRes.status === "rejected" || skillRes.status === "rejected") {
+      const firstErr = baseRes.status === "rejected" ? baseRes.reason : (skillRes as PromiseRejectedResult).reason;
+      const sideLabel =
+        baseRes.status === "rejected" && skillRes.status === "rejected"
+          ? "两侧对比请求均失败"
+          : baseRes.status === "rejected"
+            ? "「未装 Skill」基线请求失败"
+            : "「启用 Skill」对照请求失败";
+      if (firstErr instanceof SiteAiError) {
+        throw new SiteAiError(`${sideLabel}：${firstErr.message}`, firstErr.status, firstErr.code);
+      }
+      throw new SiteAiError(`${sideLabel}，请稍后重试`, 502, "upstream");
+    }
+
+    if (baseRes.value.finishReason === "length" || skillRes.value.finishReason === "length") {
+      throw new SiteAiError("对比结果触发模型输出长度上限被截断，请缩短题目或换简洁场景后重试", 502, "upstream");
+    }
+
+    const baseline = stripThinkingAndExtractOutput(baseRes.value.content, options.renderMode);
+    const outcome = stripThinkingAndExtractOutput(skillRes.value.content, options.renderMode);
+    if (!baseline || !outcome) {
+      throw new SiteAiError("模型返回的对比内容为空，请调整输入后重试", 502, "parse");
+    }
+
+    const createdAt = new Date(nowMs).toISOString();
+    writeSiteAiCache("skill_compare", cacheKey, { baseline, outcome }, config.model, SKILL_COMPARE_CACHE_TTL_MS, nowMs);
+
+    return {
+      baseline,
+      outcome,
+      cached: false,
+      model: config.model,
+      createdAt,
+      remainingToday: reservation.remaining,
+      dailyLimit,
+    };
+  } finally {
+    activeSkillCompareRequests = Math.max(0, activeSkillCompareRequests - 1);
+  }
 }
 
 export async function testSiteAiConnection(

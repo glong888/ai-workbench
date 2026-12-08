@@ -2,10 +2,13 @@ import { getIdentityDb } from "@/db/identity";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { nowIso, todayInTimezone } from "@/lib/time";
 
-export type SiteAiFeature = "advisor" | "extract" | "spend_review" | "news_summary" | "test";
+export type SiteAiFeature = "advisor" | "extract" | "spend_review" | "news_summary" | "test" | "skill_compare";
 
 export const USER_AI_FEATURES: readonly SiteAiFeature[] = ["advisor", "extract", "spend_review"];
+export const USER_REPORTED_AI_FEATURES: readonly SiteAiFeature[] = ["advisor", "extract", "spend_review", "skill_compare"];
 export const DEFAULT_DAILY_USER_LIMIT = 20;
+export const SKILL_COMPARE_DAILY_LIMIT = 5;
+export const ADMIN_SKILL_COMPARE_DAILY_LIMIT = 30;
 export const SYSTEM_DAILY_SUMMARY_LIMIT = 150;
 
 export interface ResolvedSiteAiConfig {
@@ -218,6 +221,50 @@ export function readUserDailyAiCalls(userId: number, date = todayInTimezone()): 
   return Number(row?.total ?? 0);
 }
 
+export function readUserDailySkillCompareCalls(userId: number, date = todayInTimezone()): number {
+  const row = getIdentityDb()
+    .prepare("SELECT COALESCE(calls, 0) AS total FROM site_ai_usage WHERE user_id = ? AND usage_date = ? AND feature = 'skill_compare'")
+    .get(userId, date) as { total?: number } | undefined;
+  return Number(row?.total ?? 0);
+}
+
+/**
+ * Atomically reserves one skill_compare quota slot BEFORE calling upstream LLM,
+ * preventing concurrent requests from bypassing the per-user daily cap.
+ */
+export function reserveSkillCompareQuota(
+  userId: number,
+  limit = SKILL_COMPARE_DAILY_LIMIT,
+  date = todayInTimezone(),
+): { allowed: boolean; used: number; remaining: number } {
+  const db = getIdentityDb();
+  const now = nowIso();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const row = db
+      .prepare("SELECT COALESCE(calls, 0) AS total FROM site_ai_usage WHERE user_id = ? AND usage_date = ? AND feature = 'skill_compare'")
+      .get(userId, date) as { total?: number } | undefined;
+    const used = Number(row?.total ?? 0);
+    if (used >= limit) {
+      db.exec("ROLLBACK");
+      return { allowed: false, used, remaining: 0 };
+    }
+    db.prepare(`
+      INSERT INTO site_ai_usage (user_id, usage_date, feature, calls, input_tokens, output_tokens, updated_at)
+      VALUES (?, ?, 'skill_compare', 1, 0, 0, ?)
+      ON CONFLICT(user_id, usage_date, feature) DO UPDATE SET
+        calls = site_ai_usage.calls + 1,
+        updated_at = excluded.updated_at
+    `).run(userId, date, now);
+    db.exec("COMMIT");
+    const nextUsed = used + 1;
+    return { allowed: true, used: nextUsed, remaining: Math.max(0, limit - nextUsed) };
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
 export interface SiteAiTodaySummary {
   date: string;
   totalCalls: number;
@@ -256,7 +303,7 @@ export function readTodaySiteAiSummary(date = todayInTimezone()): SiteAiTodaySum
 }
 
 export function readAllUsersTodayAiCalls(date = todayInTimezone()): Record<number, number> {
-  const placeholders = USER_AI_FEATURES.map(() => "?").join(",");
+  const placeholders = USER_REPORTED_AI_FEATURES.map(() => "?").join(",");
   const rows = getIdentityDb()
     .prepare(`
       SELECT user_id, COALESCE(SUM(calls), 0) AS total
@@ -264,7 +311,7 @@ export function readAllUsersTodayAiCalls(date = todayInTimezone()): Record<numbe
       WHERE usage_date = ? AND user_id > 0 AND feature IN (${placeholders})
       GROUP BY user_id
     `)
-    .all(date, ...USER_AI_FEATURES) as Array<{ user_id: number; total: number }>;
+    .all(date, ...USER_REPORTED_AI_FEATURES) as Array<{ user_id: number; total: number }>;
   const map: Record<number, number> = {};
   for (const row of rows) {
     map[Number(row.user_id)] = Number(row.total ?? 0);

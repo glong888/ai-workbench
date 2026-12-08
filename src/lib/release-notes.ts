@@ -8,6 +8,17 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 21,
+    version: "0.1.20",
+    publishedAt: "2026-12-08T18:46:00+08:00",
+    title: "升级「Skill 仓库」场景分类、有/无 Skill 效果对比，并首批精选 15 款实用插件",
+    changes: [
+      { title: "按高频场景重构 Skill 分类与多维筛选", description: "「AI 发现 → Skill 仓库」（/discover/skills）现按前端 UI、PPT 演示、视频制作、文档报告、研发工作流与专业领域 6 大场景分类，附实时数量统计、适配工具、分发形态与「支持实时对比」筛选；按单文件 ZIP、CLI 套件命令与官方直达三类形态自动匹配主操作按钮。" },
+      { title: "新增「没用 Skill vs 用了 Skill」双栏效果对比与实时实测", description: "每条精选 Skill 均配备预生成的有/无 Skill 双栏对比视图（文本与 16:9 沙箱 HTML 预览，iframe 严格零脚本 CSP 隔离）；对纯提示词类单文件 Skill 额外开放「现场实时对比」，调用站点 AI 并发实测用户自定义需求（独立 5 次/日配额、24 小时缓存、不占用常规 20 次站点 AI 配额）。" },
+      { title: "首批上架 15 款实测精选插件（覆盖 PPT / 视频 / 文档 / 前端 UI）", description: "精选并验证 Web UI 反模板化设计、impeccable、UI UX Pro Max、Anthropic frontend-design、frontend-slides、Anthropic pptx、baoyu-slide-deck、ffmpeg-skill、Remotion Skills、Humanizer-zh、huashu-report、Anthropic doc-coauthoring 等 12 款主流开源插件，同步升级原有 Handoff、Learn OpenSource 与电赛协作包并补全对比示例与开源许可。" },
+    ],
+  },
+  {
     id: 20,
     version: "0.1.19",
     publishedAt: "2026-12-08T17:06:00+08:00",

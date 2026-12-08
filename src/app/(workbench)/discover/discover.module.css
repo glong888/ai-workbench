@@ -1025,10 +1025,177 @@
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
   font-size: 13px;
   line-height: 1.6;
-  max-height: 360px;
+  max-height: 400px;
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.skillDemoOutputMuted {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: var(--panel-soft);
+  color: var(--text);
+  border: 1px solid var(--line);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  font-size: 13px;
+  line-height: 1.6;
+  max-height: 400px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.skillCategoryBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.skillCategoryTab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.skillCategoryTab:hover {
+  border-color: var(--line-strong);
+  background: var(--panel-soft);
+}
+
+.skillCategoryTab[aria-selected="true"] {
+  border-color: var(--cyan);
+  background: var(--accent-soft);
+  color: var(--forest);
+  font-weight: 600;
+}
+
+.skillCategoryCount {
+  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--panel-soft);
+  color: var(--muted);
+}
+
+.skillCategoryTab[aria-selected="true"] .skillCategoryCount {
+  background: var(--panel);
+  color: var(--forest);
+}
+
+.skillInstallBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: var(--radius-md);
+  background: #17211d;
+  color: #e8f3ee;
+  border: 1px solid #263932;
+  font-size: 12.5px;
+  overflow-x: auto;
+}
+
+.skillInstallBar code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  white-space: nowrap;
+}
+
+.skillCompareGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.skillCompareCol {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  min-width: 0;
+}
+
+.skillCompareColAfter {
+  border-color: var(--accent-line);
+  background: linear-gradient(180deg, var(--accent-soft) 0%, var(--panel) 28%);
+}
+
+.skillCompareColHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.skillHtmlIframe {
+  width: 100%;
+  height: 410px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: #ffffff;
+  display: block;
+}
+
+.skillSlideStageWrap {
+  width: 100%;
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: #0d1117;
+}
+
+.skillSlideIframe {
+  width: 1920px;
+  height: 1080px;
+  border: 0;
+  transform-origin: top left;
+  display: block;
+  pointer-events: none;
+}
+
+.skillLiveBox {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.skillLiveTextarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 74px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+@media (max-width: 860px) {
+  .skillCompareGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* v6 Refactored Instant Advisor + One-Stop AI Launchpad */

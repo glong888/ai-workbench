@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { readPublishedDiscoverLibrary } from "@/db/library";
 import { readUserDailyAiCalls, resolveSiteAiConfig } from "@/db/site-ai";
 import { ACCESS_LABEL, AI_CATALOG, sanitizeExternalHref } from "@/lib/ai-catalog";
+import { effectiveSkillDistribution } from "@/lib/library";
 import { isCurrentSession, withWorkspace } from "@/lib/auth";
 import { detectUserOwnedStack, readSharedDiscoverPulse } from "@/lib/discover-context";
 import { workspaceId } from "@/lib/workspace";
@@ -72,18 +73,41 @@ export const GET = withWorkspace((request) => {
     }));
 
   const skills = libraryEntries.filter((entry) => entry.kind === "skill");
+  const publishedMeta: Record<string, {
+    distribution: "inline" | "cli" | "link";
+    installCmd: string;
+    sourceUrl: string | null;
+    downloadHref: string | null;
+  }> = {};
+  for (const entry of skills) {
+    const distribution = effectiveSkillDistribution(entry);
+    const canZip = distribution === "inline" && Boolean(entry.body.trim());
+    publishedMeta[entry.id] = {
+      distribution,
+      installCmd: distribution === "cli" ? (entry.installCmd ?? "") : "",
+      sourceUrl: sanitizeExternalHref(entry.url),
+      downloadHref: canZip ? `/api/library/${entry.id}/download` : null,
+    };
+  }
   const skillsSummary = {
     total: skills.length,
     publishedIds: skills.map((entry) => entry.id),
-    featured: skills.slice(0, 4).map((entry) => ({
-      id: entry.id,
-      title: entry.title,
-      task: entry.task,
-      tool: entry.tool,
-      author: entry.author,
-      downloadHref: `/api/library/${entry.id}/download`,
-      shareHref: `/share/${entry.id}`,
-    })),
+    publishedMeta,
+    featured: skills.slice(0, 4).map((entry) => {
+      const meta = publishedMeta[entry.id];
+      return {
+        id: entry.id,
+        title: entry.title,
+        task: entry.task,
+        tool: entry.tool,
+        author: entry.author,
+        distribution: meta.distribution,
+        installCmd: meta.installCmd,
+        sourceUrl: meta.sourceUrl,
+        downloadHref: meta.downloadHref,
+        shareHref: `/share/${entry.id}`,
+      };
+    }),
   };
 
   return NextResponse.json({
