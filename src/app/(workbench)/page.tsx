@@ -274,7 +274,7 @@ export default function HomePage() {
           <p className={discoverStyles.cardSub}>不知道该选哪款 AI 或哪种用法？或想逛最新模型动态与 Skill 仓库，从这里直达。</p>
         </div>
         <div className={discoverStyles.actionRow}>
-          <Link className="button small primary" href="/discover?wizard=1" data-ag-magnetic="0.18">开始 AI 选型</Link>
+          <Link className="button small primary" href="/discover?wizard=1" data-ag-magnetic="0.18">AI 选型与直达</Link>
           <Link className="button small" href="/team/models">全站模型调用榜</Link>
           <Link className="button small" href="/discover/rankings">AI 榜单与比价</Link>
           <Link className="button small" href="/discover/news">AI 早报与渠道</Link>

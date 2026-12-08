@@ -1,648 +1,1606 @@
 "use client";
 
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowUpRight, CheckCircle2, Compass, LoaderCircle, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles } from "lucide-react";
+import {
+  ArrowUpRight,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Compass,
+  Download,
+  ExternalLink,
+  LoaderCircle,
+  Newspaper,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  Trophy,
+  X,
+} from "lucide-react";
 import { useIsAdmin } from "@/components/AdminContext";
-import { AiAdvisorModal } from "@/components/AiAdvisorModal";
 import { apiRequest, useApi } from "@/components/ClientPage";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import {
   ADVISOR_BUDGETS,
+  ADVISOR_CONCERNS,
   ADVISOR_ENVIRONMENTS,
-  ADVISOR_PLAYBOOK_COUNT,
-  PRESET_CATEGORIES,
-  PRESET_PERSONAS,
-  labelOfGoal,
-  labelOfSub,
+  PRIMARY_GOALS,
+  QUICK_PROMPTS,
+  labelOfBudget,
+  labelOfEnv,
+  type AdvisorBudget,
+  type AdvisorConcern,
+  type AdvisorEnvironment,
   type AdvisorInput,
-  type AiEnhancedPlan,
   type DeterministicRecommendation,
-  type PresetPersona,
-  type RankedPlan,
+  type HydratedAiPlan,
+  type PrimaryGoal,
+  type QuickPromptPreset,
+  type ResolvedChannelItem,
 } from "@/lib/ai-advisor";
+import { AI_CATALOG_CATEGORIES, type AiCatalogCategory, type AiToolAccess } from "@/lib/ai-catalog";
+import type { OwnedStackSummary } from "@/lib/discover-context";
 import styles from "@/app/(workbench)/discover/discover.module.css";
 
+interface HubCatalogItem {
+  id: string;
+  name: string;
+  category: AiCatalogCategory;
+  tagline: string;
+  access: AiToolAccess;
+  accessLabel: string;
+  payment: "free" | "cn_pay" | "global_card";
+  priceHint: string;
+  url: string;
+  primaryLabel: string;
+  secondaryUrl: string | null;
+  secondaryLabel: string | null;
+  workbenchHref: string | null;
+  workbenchLabel: string | null;
+  featured: boolean;
+  owned: boolean;
+  hotBadge: string | null;
+}
+
+interface HubChannelItem {
+  id: string;
+  title: string;
+  task: string;
+  pricing: string;
+  region: string;
+  model: string;
+  tags: string;
+  author: string;
+  url: string | null;
+  shareHref: string;
+  updatedAt: string;
+}
+
+interface HubResponse {
+  userId: number;
+  aiConfig: { enabled: boolean; dailyUserLimit: number; remainingToday: number };
+  ownedStack: OwnedStackSummary;
+  catalog: HubCatalogItem[];
+  channels: HubChannelItem[];
+  skillsSummary: {
+    total: number;
+    publishedIds: string[];
+    featured: Array<{
+      id: string;
+      title: string;
+      task: string;
+      tool: string;
+      author: string;
+      downloadHref: string;
+      shareHref: string;
+    }>;
+  };
+  radarPulse: {
+    topText: { modelName: string; vendor: string; score: number | null } | null;
+    topCode: { modelName: string; vendor: string; score: number | null } | null;
+    latestRelease: { name: string; vendor: string; releasedAt: string } | null;
+    teamHotModels: Array<{ model: string; userCount: number; requests: number }>;
+  };
+  latestDigest: {
+    issueTitle: string;
+    publishedAt: string;
+    entryCount: number;
+    highlights: string[];
+    sourceUrl: string | null;
+  } | null;
+}
+
+type AiPlanWithMeta = HydratedAiPlan & { cached: boolean; model: string; createdAt: string };
+
 interface RecommendResponse {
+  userId?: number;
   baseline: DeterministicRecommendation;
-  aiPlan: (AiEnhancedPlan & { cached: boolean; model: string; createdAt: string }) | null;
+  aiPlan: AiPlanWithMeta | null;
   aiError?: string | null;
+  aiSkippedReason?: "strict_local" | null;
+  ownedStack?: OwnedStackSummary;
   aiMeta: { enabled: boolean; dailyLimit: number; remainingToday: number };
 }
 
-function buildCleanAdvisorPayload(
-  input: AdvisorInput,
-  overrides: { enhanceWithAi: boolean; bypassCache?: boolean },
-): AdvisorInput {
-  return {
-    goals: [...input.goals],
-    subScenarios: [...input.subScenarios],
-    budget: input.budget,
-    environment: input.environment,
-    concerns: Array.isArray(input.concerns) ? [...input.concerns] : [],
-    customNote: typeof input.customNote === "string" ? input.customNote.trim().slice(0, 200) : "",
-    enhanceWithAi: overrides.enhanceWithAi,
-    bypassCache: Boolean(overrides.bypassCache),
+interface SavedReport {
+  userId: number;
+  input: AdvisorInput;
+  baseline: DeterministicRecommendation;
+  aiPlan: AiPlanWithMeta | null;
+  aiSkippedReason?: "strict_local" | null;
+  sourceLabel: string;
+  presetId?: string;
+  savedAt: string;
+}
+
+interface SavedPrefs {
+  budget: AdvisorBudget;
+  environment: AdvisorEnvironment;
+}
+
+const emptyHub: HubResponse = {
+  userId: 0,
+  aiConfig: { enabled: false, dailyUserLimit: 20, remainingToday: 0 },
+  ownedStack: { ownedToolIds: [], ownedLabels: [], hasRelayAccount: false },
+  catalog: [],
+  channels: [],
+  skillsSummary: { total: 0, publishedIds: [], featured: [] },
+  radarPulse: { topText: null, topCode: null, latestRelease: null, teamHotModels: [] },
+  latestDigest: null,
+};
+
+const reportListeners = new Set<() => void>();
+const prefsListeners = new Set<() => void>();
+let reportCache: { key: string; raw: string | null; parsed: SavedReport | null } = {
+  key: "",
+  raw: null,
+  parsed: null,
+};
+let prefsCache: { key: string; raw: string | null; parsed: SavedPrefs | null } = {
+  key: "",
+  raw: null,
+  parsed: null,
+};
+
+function reportKeyForUser(userId: number): string {
+  return `aiw_advisor_report_v6_u${userId}`;
+}
+
+function prefsKeyForUser(userId: number): string {
+  return `aiw_advisor_prefs_v1_u${userId}`;
+}
+
+function subscribeReports(listener: () => void) {
+  reportListeners.add(listener);
+  return () => {
+    reportListeners.delete(listener);
   };
 }
 
-interface SavedReport {
-  input: AdvisorInput;
-  baseline: DeterministicRecommendation;
-  aiPlan: RecommendResponse["aiPlan"];
-  sourceLabel: string;
-  presetId?: string;
+function subscribePrefs(listener: () => void) {
+  prefsListeners.add(listener);
+  return () => {
+    prefsListeners.delete(listener);
+  };
 }
 
-const STORAGE_KEY = "aiw_advisor_report_v4";
-const reportListeners = new Set<() => void>();
-let cachedReportRaw: string | null = null;
-let cachedReportParsed: SavedReport | null = null;
-
-function subscribeSavedReport(listener: () => void) {
-  reportListeners.add(listener);
-  return () => { reportListeners.delete(listener); };
-}
-
-function getSavedReportSnapshot(): SavedReport | null {
+function readUserReport(userId: number): SavedReport | null {
+  if (!userId || typeof window === "undefined") return null;
+  const key = reportKeyForUser(userId);
+  let raw: string | null = null;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (raw === cachedReportRaw) return cachedReportParsed;
-    cachedReportRaw = raw;
-    if (!raw) {
-      cachedReportParsed = null;
-      return null;
-    }
-    const parsed = JSON.parse(raw) as SavedReport;
-    cachedReportParsed =
-      parsed?.baseline?.primary?.id &&
-      Array.isArray(parsed?.baseline?.alternatives) &&
-      Array.isArray(parsed?.baseline?.buyingMatrix) &&
-      Array.isArray(parsed?.input?.goals)
-        ? parsed
-        : null;
-    return cachedReportParsed;
+    raw = window.localStorage.getItem(key);
   } catch {
+    reportCache = { key, raw: null, parsed: null };
     return null;
   }
+  if (reportCache.key === key && reportCache.raw === raw) {
+    return reportCache.parsed;
+  }
+  let parsed: SavedReport | null = null;
+  if (raw) {
+    try {
+      const candidate = JSON.parse(raw) as SavedReport;
+      const b = candidate?.baseline;
+      const ai = candidate?.aiPlan;
+      const baselineValid =
+        Boolean(b?.primary?.id) &&
+        Array.isArray(b?.primary?.models) &&
+        Array.isArray(b?.fitReasons) &&
+        Array.isArray(b?.pitfalls) &&
+        Array.isArray(b?.buyingMatrix) &&
+        Array.isArray(b?.resolvedLaunchTools) &&
+        Array.isArray(b?.resolvedSteps) &&
+        Array.isArray(b?.resolvedAlternatives) &&
+        Array.isArray(b?.resolvedChannels) &&
+        Array.isArray(b?.resolvedSkills);
+      const aiValid =
+        ai === null ||
+        (Boolean(ai) &&
+          typeof ai.headline === "string" &&
+          Array.isArray(ai.primaryModels) &&
+          Array.isArray(ai.pitfalls) &&
+          Array.isArray(ai.resolvedLaunchTools) &&
+          Array.isArray(ai.resolvedSteps) &&
+          Array.isArray(ai.resolvedAlternatives) &&
+          Array.isArray(ai.resolvedChannels) &&
+          Array.isArray(ai.resolvedSkills));
+      if (candidate && candidate.userId === userId && baselineValid && aiValid) {
+        parsed = candidate;
+      }
+    } catch {
+      parsed = null;
+    }
+  }
+  reportCache = { key, raw, parsed };
+  return parsed;
 }
 
-function saveReportToStore(next: SavedReport) {
-  const raw = JSON.stringify(next);
-  cachedReportRaw = raw;
-  cachedReportParsed = next;
+function writeUserReport(userId: number, next: SavedReport | null) {
+  if (!userId || typeof window === "undefined") return;
+  const key = reportKeyForUser(userId);
   try {
-    window.localStorage.setItem(STORAGE_KEY, raw);
-  } catch {}
+    if (next === null) {
+      window.localStorage.removeItem(key);
+      reportCache = { key, raw: null, parsed: null };
+    } else {
+      const raw = JSON.stringify(next);
+      window.localStorage.setItem(key, raw);
+      reportCache = { key, raw, parsed: next };
+    }
+  } catch {
+    // Storage disabled or quota exceeded; callers also hold in-memory sessionReport state.
+  }
   for (const listener of reportListeners) listener();
 }
 
-function summarizeSelection(input: AdvisorInput): string[] {
-  const goalsText = input.goals.map(labelOfGoal).join(" + ");
-  const subsText = input.subScenarios.length <= 2
-    ? input.subScenarios.map(labelOfSub).join(" · ")
-    : `${labelOfSub(input.subScenarios[0])} 等 ${input.subScenarios.length} 项`;
-  const budget = ADVISOR_BUDGETS.find((b) => b.id === input.budget)?.label ?? input.budget;
-  const env = ADVISOR_ENVIRONMENTS.find((e) => e.id === input.environment)?.label ?? input.environment;
-  return [goalsText, subsText, budget, env];
+function readUserPrefs(userId: number): SavedPrefs | null {
+  if (!userId || typeof window === "undefined") return null;
+  const key = prefsKeyForUser(userId);
+  let raw: string | null = null;
+  try {
+    raw = window.localStorage.getItem(key);
+  } catch {
+    prefsCache = { key, raw: null, parsed: null };
+    return null;
+  }
+  if (prefsCache.key === key && prefsCache.raw === raw) {
+    return prefsCache.parsed;
+  }
+  let parsed: SavedPrefs | null = null;
+  if (raw) {
+    try {
+      const candidate = JSON.parse(raw) as Partial<SavedPrefs>;
+      const validBudgets = new Set<string>(ADVISOR_BUDGETS.map((b) => b.id));
+      const validEnvs = new Set<string>(ADVISOR_ENVIRONMENTS.map((e) => e.id));
+      if (
+        candidate.budget &&
+        validBudgets.has(candidate.budget) &&
+        candidate.environment &&
+        validEnvs.has(candidate.environment)
+      ) {
+        parsed = { budget: candidate.budget, environment: candidate.environment };
+      }
+    } catch {
+      parsed = null;
+    }
+  }
+  prefsCache = { key, raw, parsed };
+  return parsed;
 }
+
+function writeUserPrefs(userId: number, next: SavedPrefs) {
+  if (!userId || typeof window === "undefined") return;
+  const key = prefsKeyForUser(userId);
+  try {
+    const raw = JSON.stringify(next);
+    window.localStorage.setItem(key, raw);
+    prefsCache = { key, raw, parsed: next };
+  } catch {}
+  for (const listener of prefsListeners) listener();
+}
+
+function accessBadgeTone(access: AiToolAccess): string {
+  if (access === "cn_direct") return "cyan";
+  if (access === "proxy") return "warn";
+  return "";
+}
+
+type PortalTab = "featured" | AiCatalogCategory | "channels";
 
 export function AiAdvisor() {
   const isAdmin = useIsAdmin();
   const params = useSearchParams();
-  const autoOpen = params.get("wizard") === "1";
+  const autoFocusInput = params.get("wizard") === "1";
+  const hub = useApi<HubResponse>("/api/discover/hub", emptyHub);
 
-  const aiConfig = useApi<{ enabled: boolean; dailyUserLimit: number; remainingToday: number }>("/api/site-ai/config", {
-    enabled: false,
-    dailyUserLimit: 20,
-    remainingToday: 0,
-  });
+  // Remove legacy global (non-user-scoped) v4 storage key once so switching accounts never leaves residue.
+  useEffect(() => {
+    try {
+      window.localStorage.removeItem("aiw_advisor_report_v4");
+    } catch {}
+  }, []);
 
-  const report = useSyncExternalStore(subscribeSavedReport, getSavedReportSnapshot, () => null);
-  const [modalOpen, setModalOpen] = useState(autoOpen);
-  const [modalInitial, setModalInitial] = useState<Partial<AdvisorInput> | null>(null);
-  const [activePlanId, setActivePlanId] = useState<string | null>(null);
-  const [presetFilter, setPresetFilter] = useState<string>("all");
+  // Keying the workspace by userId guarantees complete reset of form state, overrides,
+  // in-memory report, and in-flight requests whenever the authenticated account switches.
+  return (
+    <AiAdvisorWorkspace
+      key={hub.data.userId}
+      hub={hub}
+      isAdmin={isAdmin}
+      autoFocusInput={autoFocusInput}
+    />
+  );
+}
+
+function AiAdvisorWorkspace({
+  hub,
+  isAdmin,
+  autoFocusInput,
+}: {
+  hub: { data: HubResponse; loading: boolean; error: string; refresh: () => Promise<void> };
+  isAdmin: boolean;
+  autoFocusInput: boolean;
+}) {
+  const userId = hub.data.userId;
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const storedReport = useSyncExternalStore(
+    subscribeReports,
+    () => readUserReport(userId),
+    () => null,
+  );
+  const savedPrefs = useSyncExternalStore(
+    subscribePrefs,
+    () => readUserPrefs(userId),
+    () => null,
+  );
+
+  // In-memory state carries freshly generated results even if localStorage is disabled/full.
+  const [sessionReport, setSessionReport] = useState<SavedReport | null>(null);
+  const [clearedStored, setClearedStored] = useState(false);
+
+  // Command bar inputs
+  const [queryText, setQueryText] = useState("");
+  const [budgetOverride, setBudgetOverride] = useState<AdvisorBudget | null>(null);
+  const [envOverride, setEnvOverride] = useState<AdvisorEnvironment | null>(null);
+  const [selectedGoals, setSelectedGoals] = useState<PrimaryGoal[]>([]);
+  const [selectedConcerns, setSelectedConcerns] = useState<AdvisorConcern[]>([]);
+  const [includeMyStack, setIncludeMyStack] = useState(true);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+
+  // Report & async request state
+  const [reportExpanded, setReportExpanded] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [enhancingAi, setEnhancingAi] = useState(false);
-  const [modalError, setModalError] = useState("");
   const [pageError, setPageError] = useState("");
   const [aiError, setAiError] = useState("");
-  const aiSeqRef = useRef(0);
 
-  async function fetchAiDeepReview(targetReport: SavedReport, bypassCache = false) {
-    const seq = ++aiSeqRef.current;
+  // Portal (One-Stop AI Launchpad) state
+  const [portalTab, setPortalTab] = useState<PortalTab>("featured");
+  const [portalSearch, setPortalSearch] = useState("");
+  const [portalCnOnly, setPortalCnOnly] = useState(false);
+  const [portalFreeOnly, setPortalFreeOnly] = useState(false);
+
+  // Concurrency & cross-account cancellation guards
+  const reqSeqRef = useRef(0);
+  const activeUserIdRef = useRef(userId);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const effectiveBudget: AdvisorBudget = budgetOverride ?? savedPrefs?.budget ?? "any";
+  const effectiveEnv: AdvisorEnvironment = envOverride ?? savedPrefs?.environment ?? "any";
+  const currentReport: SavedReport | null = clearedStored
+    ? null
+    : (sessionReport ?? (storedReport && storedReport.userId === userId ? storedReport : null));
+
+  useEffect(() => {
+    activeUserIdRef.current = userId;
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, [userId]);
+
+  useEffect(() => {
+    if (autoFocusInput) {
+      inputRef.current?.focus();
+    }
+  }, [autoFocusInput]);
+
+  function handleSelectBudget(next: AdvisorBudget) {
+    setBudgetOverride(next);
+    if (userId > 0) writeUserPrefs(userId, { budget: next, environment: effectiveEnv });
+  }
+
+  function handleSelectEnv(next: AdvisorEnvironment) {
+    setEnvOverride(next);
+    if (userId > 0) writeUserPrefs(userId, { budget: effectiveBudget, environment: next });
+  }
+
+  function toggleGoal(goal: PrimaryGoal) {
+    setSelectedGoals((prev) => (prev.includes(goal) ? prev.filter((g) => g !== goal) : [...prev, goal]));
+  }
+
+  function toggleConcern(concern: AdvisorConcern) {
+    setSelectedConcerns((prev) => (prev.includes(concern) ? prev.filter((c) => c !== concern) : [...prev, concern]));
+  }
+
+  async function fetchAiDeepReview(
+    targetReport: SavedReport,
+    seq: number,
+    signal: AbortSignal,
+    bypassCache: boolean,
+  ) {
     setEnhancingAi(true);
     setAiError("");
-    setPageError("");
     try {
-      const payload = buildCleanAdvisorPayload(targetReport.input, {
+      const payload: AdvisorInput = {
+        ...targetReport.input,
+        schemaVersion: 2,
+        expectedUserId: targetReport.userId,
         enhanceWithAi: true,
         bypassCache,
-      });
+      };
       const data = await apiRequest<RecommendResponse>("/api/ai/recommend", {
         method: "POST",
         body: JSON.stringify(payload),
+        signal,
       });
-      if (aiSeqRef.current !== seq) return;
-      saveReportToStore({
+      if (
+        signal.aborted ||
+        reqSeqRef.current !== seq ||
+        activeUserIdRef.current !== targetReport.userId ||
+        (data.userId !== undefined && data.userId !== targetReport.userId)
+      ) {
+        return;
+      }
+      const nextSkipped = data.aiSkippedReason ?? null;
+      const updatedReport: SavedReport = {
         ...targetReport,
         input: payload,
         baseline: data.baseline,
-        aiPlan: data.aiPlan ?? targetReport.aiPlan,
-      });
+        // Never keep a stale cloud aiPlan if the server short-circuited to strict_local!
+        aiPlan: nextSkipped === "strict_local" ? null : (data.aiPlan ?? targetReport.aiPlan),
+        aiSkippedReason: nextSkipped,
+        savedAt: new Date().toISOString(),
+      };
+      setClearedStored(false);
+      setSessionReport(updatedReport);
+      writeUserReport(targetReport.userId, updatedReport);
       if (data.aiError) {
         setAiError(data.aiError);
       }
-      await aiConfig.refresh();
+      await hub.refresh();
     } catch (cause) {
-      if (aiSeqRef.current !== seq) return;
-      setAiError(cause instanceof Error ? cause.message : "AI 深度点评暂时不可用，请重试");
+      if (signal.aborted || reqSeqRef.current !== seq || activeUserIdRef.current !== targetReport.userId) return;
+      const msg = cause instanceof Error ? cause.message : "站点 AI 深度点评暂时不可用，已保留规则直达方案";
+      if (msg.includes("登录账号已切换")) {
+        setSessionReport(null);
+        setClearedStored(true);
+        setReportExpanded(false);
+        void hub.refresh();
+      }
+      setAiError(msg);
     } finally {
-      if (aiSeqRef.current === seq) {
+      if (reqSeqRef.current === seq) {
         setEnhancingAi(false);
       }
     }
   }
 
-  async function runRecommendation(input: AdvisorInput, sourceLabel: string, presetId?: string) {
+  async function runRecommendation(
+    rawInput: AdvisorInput,
+    sourceLabel: string,
+    presetId?: string,
+    bypassCache = false,
+  ) {
+    const cleanQuery = (rawInput.query ?? "").trim();
+    if (cleanQuery.length < 2 && (rawInput.goals?.length ?? 0) === 0) {
+      setPageError("请先输入一句你想用 AI 做什么（至少 2 个字），或直接点击下方常用场景胶囊");
+      inputRef.current?.focus();
+      return;
+    }
+
+    const targetUserId = activeUserIdRef.current;
+    if (targetUserId <= 0) {
+      setPageError("正在初始化账号信息，请稍后再试");
+      return;
+    }
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const seq = ++reqSeqRef.current;
+
     setSubmitting(true);
-    setModalError("");
+    setEnhancingAi(false);
     setPageError("");
     setAiError("");
-    const wantAi = Boolean(input.enhanceWithAi && aiConfig.data.enabled);
-    const baselinePayload = buildCleanAdvisorPayload(input, { enhanceWithAi: false, bypassCache: false });
+
+    const basePayload: AdvisorInput = {
+      schemaVersion: 2,
+      expectedUserId: targetUserId,
+      query: cleanQuery.slice(0, 500),
+      goals: [...(rawInput.goals ?? [])],
+      subScenarios: [...(rawInput.subScenarios ?? [])],
+      budget: rawInput.budget ?? effectiveBudget,
+      environment: rawInput.environment ?? effectiveEnv,
+      concerns: [...(rawInput.concerns ?? [])],
+      customNote: "",
+      includeMyStack: rawInput.includeMyStack !== false,
+      enhanceWithAi: false,
+      bypassCache: false,
+    };
+
     try {
-      // Phase 1: instantly compute and display deterministic Top-3 playbooks & buying matrix.
       const data = await apiRequest<RecommendResponse>("/api/ai/recommend", {
         method: "POST",
-        body: JSON.stringify(baselinePayload),
+        body: JSON.stringify(basePayload),
+        signal: controller.signal,
       });
+      if (
+        controller.signal.aborted ||
+        reqSeqRef.current !== seq ||
+        activeUserIdRef.current !== targetUserId ||
+        (data.userId !== undefined && data.userId !== targetUserId)
+      ) {
+        return;
+      }
+
       const nextReport: SavedReport = {
-        input: { ...baselinePayload, enhanceWithAi: wantAi },
+        userId: targetUserId,
+        input: basePayload,
         baseline: data.baseline,
         aiPlan: null,
+        aiSkippedReason: data.aiSkippedReason ?? null,
         sourceLabel,
         presetId,
+        savedAt: new Date().toISOString(),
       };
-      saveReportToStore(nextReport);
-      setActivePlanId(data.baseline.alternatives[0]?.id ?? data.baseline.primary.id);
-      setModalOpen(false);
+      setClearedStored(false);
+      setSessionReport(nextReport);
+      writeUserReport(targetUserId, nextReport);
+      setReportExpanded(true);
       setSubmitting(false);
 
-      // Phase 2: automatically generate Site AI deep review by default when enabled.
-      if (wantAi || (input.enhanceWithAi && data.aiMeta.enabled)) {
-        void fetchAiDeepReview(nextReport, false);
-      } else {
-        aiSeqRef.current += 1;
-        setEnhancingAi(false);
-        await aiConfig.refresh();
+      // Phase 2: trigger Site AI deep review unless strict_local short-circuited or Site AI disabled
+      const canEnhance =
+        data.aiSkippedReason !== "strict_local" &&
+        basePayload.environment !== "strict_local" &&
+        data.aiMeta.enabled;
+      if (canEnhance) {
+        void fetchAiDeepReview(nextReport, seq, controller.signal, bypassCache);
       }
     } catch (cause) {
-      const msg = cause instanceof Error ? cause.message : "生成选型方案失败";
-      if (modalOpen) setModalError(msg);
-      else setPageError(msg);
+      if (controller.signal.aborted || reqSeqRef.current !== seq) return;
+      const msg = cause instanceof Error ? cause.message : "生成选型方案失败，请稍后重试";
+      if (msg.includes("登录账号已切换")) {
+        setSessionReport(null);
+        setClearedStored(true);
+        setReportExpanded(false);
+        void hub.refresh();
+      }
+      setPageError(msg);
       setSubmitting(false);
     }
   }
 
-  function requestAiReviewOnCurrentReport(bypassCache = false) {
-    if (!report || enhancingAi) return;
-    void fetchAiDeepReview(report, bypassCache);
-  }
-
-  function openWizard(initial?: Partial<AdvisorInput> | null) {
-    setModalError("");
-    setModalInitial(initial ?? report?.input ?? null);
-    setModalOpen(true);
-  }
-
-  function loadPreset(preset: PresetPersona) {
+  function handleFormSubmit() {
     void runRecommendation(
       {
-        ...preset.input,
+        schemaVersion: 2,
+        query: queryText,
+        goals: selectedGoals,
+        subScenarios: [],
+        budget: effectiveBudget,
+        environment: effectiveEnv,
+        concerns: selectedConcerns,
         customNote: "",
-        enhanceWithAi: aiConfig.data.enabled || aiConfig.loading,
+        includeMyStack,
+        enhanceWithAi: true,
         bypassCache: false,
       },
-      `典型方案 · ${preset.title}`,
-      preset.id,
+      "我的专属选型",
     );
   }
 
-  const alternatives: RankedPlan[] = report
-    ? report.baseline.alternatives.length > 0
-      ? report.baseline.alternatives
-      : [{ ...report.baseline.primary, roleLabel: "首选推荐", routeTag: report.baseline.primary.buyingWay }]
-    : [];
-  const selectedPlan: RankedPlan | null =
-    alternatives.find((alt) => alt.id === activePlanId) ?? alternatives[0] ?? null;
+  function handleQuickPrompt(preset: QuickPromptPreset) {
+    setQueryText(preset.query);
+    setBudgetOverride(preset.budget);
+    setEnvOverride(preset.environment);
+    setSelectedGoals(preset.goals);
+    setSelectedConcerns(preset.concerns);
+    if (userId > 0) {
+      writeUserPrefs(userId, { budget: preset.budget, environment: preset.environment });
+    }
+    void runRecommendation(
+      {
+        schemaVersion: 2,
+        query: preset.query,
+        goals: preset.goals,
+        subScenarios: preset.subScenarios,
+        budget: preset.budget,
+        environment: preset.environment,
+        concerns: preset.concerns,
+        customNote: "",
+        includeMyStack,
+        enhanceWithAi: true,
+        bypassCache: false,
+      },
+      `快捷场景 · ${preset.label}`,
+      preset.id,
+      false,
+    );
+  }
 
-  const filteredPresets = presetFilter === "all"
-    ? PRESET_PERSONAS
-    : PRESET_PERSONAS.filter((p) => p.category === presetFilter);
+  function handleRegenerateAi() {
+    if (!currentReport || submitting || enhancingAi || currentReport.aiSkippedReason === "strict_local") return;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const seq = ++reqSeqRef.current;
+    setReportExpanded(true);
+    void fetchAiDeepReview(currentReport, seq, controller.signal, true);
+  }
+
+  function handleClearReport() {
+    abortRef.current?.abort();
+    reqSeqRef.current += 1;
+    setSubmitting(false);
+    setEnhancingAi(false);
+    setAiError("");
+    setPageError("");
+    setSessionReport(null);
+    setClearedStored(true);
+    setReportExpanded(false);
+    if (userId > 0) writeUserReport(userId, null);
+  }
+
+  // Live published maps so historical localStorage reports never expose withdrawn/changed channel URLs or skills.
+  const liveChannelById = useMemo(
+    () => new Map(hub.data.channels.map((ch) => [ch.id, ch])),
+    [hub.data.channels],
+  );
+  const liveSkillIds = useMemo(
+    () => new Set(hub.data.skillsSummary.publishedIds),
+    [hub.data.skillsSummary.publishedIds],
+  );
+  const hubReady = !hub.loading && userId > 0;
+
+  // Unified view model merging AI plan (when ready) over Phase 1 baseline (no duplicate double reports!)
+  const activeView = useMemo(() => {
+    if (!currentReport) return null;
+    const ai = currentReport.aiPlan;
+    const base = currentReport.baseline;
+
+    const rawChannels = ai
+      ? (ai.resolvedChannels.length > 0 ? ai.resolvedChannels : base.resolvedChannels)
+      : base.resolvedChannels;
+    const rawSkills = ai
+      ? (ai.resolvedSkills.length > 0 ? ai.resolvedSkills : base.resolvedSkills)
+      : base.resolvedSkills;
+
+    // Cross-check saved channels against currently published hub channels (never render stale/withdrawn URLs)
+    const verifiedChannels: ResolvedChannelItem[] = hubReady
+      ? rawChannels
+          .map((ch): ResolvedChannelItem | null => {
+            const live = liveChannelById.get(ch.id);
+            if (!live) return null;
+            return {
+              id: live.id,
+              title: live.title,
+              subtitle: live.task || live.region || "团队分享渠道",
+              pricing: live.pricing || undefined,
+              region: live.region || undefined,
+              author: live.author,
+              url: live.url,
+              shareHref: live.shareHref,
+            };
+          })
+          .filter((item): item is ResolvedChannelItem => Boolean(item))
+      : [];
+
+    const verifiedSkills = hubReady
+      ? rawSkills.filter((sk) => liveSkillIds.has(sk.id))
+      : [];
+
+    if (ai) {
+      return {
+        isAi: true,
+        headline: ai.headline,
+        verdictSummary: ai.verdictSummary,
+        ownedStackNote: ai.ownedStackNote,
+        estimatedCost: ai.estimatedCost,
+        primaryModels: ai.primaryModels,
+        launchTools: ai.resolvedLaunchTools,
+        steps: ai.resolvedSteps,
+        alternatives: ai.resolvedAlternatives,
+        pitfalls: ai.pitfalls,
+        channels: verifiedChannels,
+        skills: verifiedSkills,
+        buyingMatrix: base.buyingMatrix,
+        model: ai.model,
+        cached: ai.cached,
+      };
+    }
+    return {
+      isAi: false,
+      headline: base.primary.title,
+      verdictSummary: base.fitReasons.join(" "),
+      ownedStackNote: "",
+      estimatedCost: base.primary.estimatedCost,
+      primaryModels: base.primary.models,
+      launchTools: base.resolvedLaunchTools,
+      steps: base.resolvedSteps,
+      alternatives: base.resolvedAlternatives,
+      pitfalls: base.pitfalls,
+      channels: verifiedChannels,
+      skills: verifiedSkills,
+      buyingMatrix: base.buyingMatrix,
+      model: "",
+      cached: false,
+    };
+  }, [currentReport, hubReady, liveChannelById, liveSkillIds]);
+
+  const portalNeedle = portalSearch.trim().toLowerCase();
+  const filteredPortalTools = useMemo(() => {
+    if (portalTab === "channels") return [];
+    return hub.data.catalog.filter((tool) => {
+      if (portalTab === "featured") {
+        if (!portalNeedle && !portalCnOnly && !portalFreeOnly && !tool.featured) return false;
+      } else if (tool.category !== portalTab) {
+        return false;
+      }
+      if (portalCnOnly && tool.access === "proxy") return false;
+      if (portalFreeOnly && tool.payment !== "free" && !/免费|¥0/.test(tool.priceHint)) return false;
+      if (portalNeedle) {
+        const hay = `${tool.name} ${tool.tagline} ${tool.priceHint} ${tool.accessLabel}`.toLowerCase();
+        if (!hay.includes(portalNeedle)) return false;
+      }
+      return true;
+    });
+  }, [hub.data.catalog, portalTab, portalNeedle, portalCnOnly, portalFreeOnly]);
+
+  const filteredPortalChannels = useMemo(() => {
+    if (portalTab !== "channels") return [];
+    return hub.data.channels.filter((ch) => {
+      const hay = `${ch.title} ${ch.task} ${ch.pricing} ${ch.region} ${ch.model} ${ch.tags} ${ch.author}`.toLowerCase();
+      if (portalCnOnly && !/(国内|直连|微信|支付宝|智谱|deepseek|通义|kimi|豆包)/.test(hay)) return false;
+      if (portalFreeOnly && !/(免费|¥0|\$0|零成本)/.test(hay)) return false;
+      if (portalNeedle && !hay.includes(portalNeedle)) return false;
+      return true;
+    });
+  }, [hub.data.channels, portalTab, portalNeedle, portalCnOnly, portalFreeOnly]);
+
+  const aiEnabled = hub.data.aiConfig.enabled;
+  const aiRemaining = hub.data.aiConfig.remainingToday;
+  const isStrictLocalSelected = effectiveEnv === "strict_local";
+  const submitLabel = submitting
+    ? "正在生成方案…"
+    : isStrictLocalSelected
+      ? "生成离线直达方案（不外发云端）"
+      : aiEnabled && aiRemaining > 0
+        ? "AI 推荐并生成直达方案"
+        : "生成直达选型方案（本地规则库）";
 
   return (
     <div className={styles.pageStack}>
       <WorkspaceHeader area="discover">
-        <button type="button" className="button primary" onClick={() => openWizard(report?.input ?? null)}>
-          <Compass size={15} aria-hidden="true" />
-          {report ? "重新选型" : "开始 AI 选型"}
-        </button>
-        <Link className="button" href="/discover/news?tab=channels">
+        <Link className="button small" href="/discover/rankings">
+          AI 榜单与比价 <ArrowUpRight size={14} aria-hidden="true" />
+        </Link>
+        <Link className="button small" href="/discover/news?tab=channels">
           便宜渠道 <ArrowUpRight size={14} aria-hidden="true" />
         </Link>
-        <Link className="button" href="/discover/skills">
+        <Link className="button small" href="/discover/skills">
           Skill 仓库 <ArrowUpRight size={14} aria-hidden="true" />
         </Link>
       </WorkspaceHeader>
 
-      {isAdmin && !aiConfig.loading && !aiConfig.data.enabled && (
+      {isAdmin && !hub.loading && !aiEnabled && (
         <div className={styles.adminHintBar}>
           <span>
-            <strong>站长提示：</strong>站点 AI 引擎尚未启用，目前选型运行在本地 20 套规则方案库；在管理后台 30 秒填入智谱免费层或复用已有账户 Key，即可开启个性化 AI 深度点评与账单体检。
+            <strong>站长提示：</strong>站点 AI 引擎尚未启用，目前选型运行在本地规则直达方案库；在管理后台 30 秒配置模型后即可开启结合实时榜单与用户已有工具的个性化深度点评。
           </span>
           <Link className="button small primary" href="/settings/admin">
             <Sparkles size={13} aria-hidden="true" />
-            去管理后台接入站点 AI
+            去配置站点 AI
           </Link>
         </div>
       )}
 
-      {pageError && <p className="notice" role="alert">{pageError}</p>}
-
-      {!report || !selectedPlan ? (
-        <section className={styles.advisorHero} aria-label="AI 选型引导">
-          <div className={styles.advisorHeroCopy}>
-            <span className="tag cyan" style={{ justifySelf: "start" }}>
-              5 步多选决策树 · {ADVISOR_PLAYBOOK_COUNT} 套落地路线库 · Top 3 方案对比
-            </span>
-            <h2>你到底适合哪一种 AI、哪种用法、怎么买最省钱？</h2>
-            <p>
-              不用自己挨个踩坑对比 ChatGPT、Claude、Gemini、DeepSeek、TRAE、GLM、中转站和合租路线。
-              点开选型向导回答 5 个大白话问题，立刻横向对比最匹配你的 3 套差异化组合与三路买法。
+      {/* 1. Hero Instant Advisor Command Bar (No Modal Wall!) */}
+      <section className={styles.commandHero} aria-label="一句话 AI 智能选型与直达">
+        <div className={styles.commandHead}>
+          <div>
+            <h2>说一句你想用 AI 做什么，立刻给出最优组合并一键直达</h2>
+            <p className={styles.cardSub}>
+              结合站内实时能力榜、团队近 30 天实测热用模型与你已接入的额度，跳过空话直接给可访问入口。
             </p>
           </div>
-          <div className={styles.advisorHeroActions}>
-            <button type="button" className="button primary" style={{ minHeight: 46, paddingInline: 22 }} onClick={() => openWizard(null)}>
-              <Sparkles size={16} aria-hidden="true" />
-              开始 30 秒 AI 选型向导
-            </button>
-          </div>
-        </section>
-      ) : (
-        <section className={styles.reportStack} aria-label="我的专属 AI 选型报告">
-          <div className={styles.reportBanner}>
-            <div className={styles.metaRow}>
-              <span className="tag cyan">{report.sourceLabel}</span>
-              {summarizeSelection(report.input).map((chip) => (
-                <span className="tag" key={chip}>{chip}</span>
-              ))}
-            </div>
+          {!hub.loading && (
+            <span className={`tag ${aiEnabled ? "cyan" : ""}`}>
+              <Sparkles size={13} aria-hidden="true" />
+              {aiEnabled ? `站点 AI 已就绪 · 今日剩 ${aiRemaining} 次` : "本地规则直达模式"}
+            </span>
+          )}
+        </div>
+
+        <div className={styles.commandInputWrap}>
+          <textarea
+            ref={inputRef}
+            className={styles.commandTextarea}
+            rows={2}
+            maxLength={500}
+            value={queryText}
+            onChange={(e) => {
+              setQueryText(e.target.value);
+              if (pageError) setPageError("");
+            }}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !submitting && userId > 0) {
+                e.preventDefault();
+                handleFormSubmit();
+              }
+            }}
+            placeholder="例如：写嵌入式 C 和 Python，平时要读几十页英文芯片手册，国内直连、月预算 50 元以内…"
+            aria-label="描述你的 AI 使用需求"
+          />
+          <div className={styles.commandActionsRow}>
+            <span className="secondary-text" style={{ fontSize: 13 }}>
+              {isStrictLocalSelected ? (
+                <>
+                  <ShieldCheck size={14} style={{ display: "inline", verticalAlign: "-2px", marginRight: 4, color: "var(--cyan)" }} aria-hidden="true" />
+                  涉密离线模式：需求绝不外发云端，仅在本机规则引擎生成离线方案
+                </>
+              ) : (
+                "支持 Ctrl / ⌘ + Enter 快速提交 · 推荐结果自动附带可点击直达入口"
+              )}
+            </span>
             <div className={styles.actionRow}>
               <button
                 type="button"
                 className="button small"
-                onClick={() => openWizard(report.input)}
+                aria-expanded={showAdvanced}
+                onClick={() => setShowAdvanced((v) => !v)}
               >
-                <RotateCcw size={14} aria-hidden="true" />
-                重新选型 / 微调条件
+                <SlidersHorizontal size={14} aria-hidden="true" />
+                细化用途/痛点{selectedGoals.length + selectedConcerns.length > 0 ? ` (${selectedGoals.length + selectedConcerns.length})` : ""}
               </button>
               <button
                 type="button"
-                className="button small primary"
-                disabled={enhancingAi || !aiConfig.data.enabled}
-                onClick={() => requestAiReviewOnCurrentReport(Boolean(report.aiPlan))}
-                title={aiConfig.data.enabled ? `今日剩余 ${aiConfig.data.remainingToday} 次` : "站长在管理后台启用站点 AI 后可用"}
+                className="button primary"
+                disabled={submitting || hub.loading || userId <= 0}
+                onClick={handleFormSubmit}
               >
-                {enhancingAi ? <LoaderCircle size={14} className="sync-spinner" aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />}
-                {enhancingAi ? "AI 点评生成中…" : report.aiPlan ? "重新生成 AI 点评" : "立即生成 AI 深度点评"}
+                {submitting ? <LoaderCircle size={15} className="sync-spinner" aria-hidden="true" /> : <Compass size={15} aria-hidden="true" />}
+                {submitLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Inline Quick Constraint Chips */}
+        <div className={styles.constraintStrip}>
+          <div className={styles.constraintGroup}>
+            <span className={styles.constraintLabel}>网络：</span>
+            <div className={styles.chipRow} role="group" aria-label="网络与隐私条件">
+              {ADVISOR_ENVIRONMENTS.map((env) => (
+                <button
+                  key={env.id}
+                  type="button"
+                  className={styles.chipBtn}
+                  aria-pressed={effectiveEnv === env.id}
+                  title={env.desc}
+                  onClick={() => handleSelectEnv(env.id)}
+                >
+                  {env.shortLabel}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className={styles.constraintGroup}>
+            <span className={styles.constraintLabel}>预算：</span>
+            <div className={styles.chipRow} role="group" aria-label="月预算范围">
+              {ADVISOR_BUDGETS.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  className={styles.chipBtn}
+                  aria-pressed={effectiveBudget === b.id}
+                  title={b.desc}
+                  onClick={() => handleSelectBudget(b.id)}
+                >
+                  {b.shortLabel}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {hub.data.ownedStack.ownedLabels.length > 0 && (
+            <label className="check-label" style={{ fontSize: 13.5 }}>
+              <input
+                type="checkbox"
+                checked={includeMyStack}
+                onChange={(e) => setIncludeMyStack(e.target.checked)}
+              />
+              <span>
+                优先复用工作台已有工具（已识别 {hub.data.ownedStack.ownedLabels.length} 项，避免重复花钱）
+              </span>
+            </label>
+          )}
+        </div>
+
+        {/* Optional Inline Multi-Goal / Concerns Drawer */}
+        {showAdvanced && (
+          <div className={styles.advancedDrawer}>
+            <div className={styles.constraintGroup}>
+              <span className={styles.constraintLabel}>用途方向（可多选）：</span>
+              <div className={styles.chipRow} role="group" aria-label="用途方向">
+                {PRIMARY_GOALS.map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    className={styles.chipBtn}
+                    aria-pressed={selectedGoals.includes(g.id)}
+                    onClick={() => toggleGoal(g.id)}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className={styles.constraintGroup}>
+              <span className={styles.constraintLabel}>最在意的点（可多选）：</span>
+              <div className={styles.chipRow} role="group" aria-label="关注痛点">
+                {ADVISOR_CONCERNS.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className={styles.chipBtn}
+                    aria-pressed={selectedConcerns.includes(c.id)}
+                    onClick={() => toggleConcern(c.id)}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 8 One-Click Scenario Prompt Chips */}
+        <div className={styles.quickPromptsRow}>
+          <span className={styles.constraintLabel}>直接试一句：</span>
+          <div className={styles.chipRow} role="group" aria-label="高频选型场景">
+            {QUICK_PROMPTS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className={styles.quickPromptChip}
+                disabled={submitting || hub.loading || userId <= 0}
+                aria-pressed={currentReport?.presetId === preset.id}
+                onClick={() => handleQuickPrompt(preset)}
+              >
+                <span>{preset.label}</span>
+                <small>{preset.tag}</small>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {pageError && <p className="notice" role="alert" style={{ margin: 0 }}>{pageError}</p>}
+      </section>
+
+      {/* 2. Unified Recommendation Result & One-Stop Launch Workspace */}
+      {currentReport && activeView && !reportExpanded && (
+        <section className={styles.historySummaryBar} aria-label="上次选型摘要">
+          <div className={styles.historySummaryMain}>
+            <div className={styles.metaRow}>
+              <span className="tag cyan">{activeView.isAi ? "上次 AI 点评" : "上次选型方案"}</span>
+              <span className="tag">{activeView.estimatedCost}</span>
+              <strong style={{ fontSize: 15, color: "var(--forest)" }}>{activeView.headline}</strong>
+            </div>
+            <div className={styles.actionRow}>
+              {activeView.launchTools.slice(0, 2).map((tool) => (
+                <a
+                  key={tool.toolId}
+                  className="button small primary"
+                  href={tool.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {tool.primaryLabel} <ArrowUpRight size={13} aria-hidden="true" />
+                </a>
+              ))}
+              <button type="button" className="button small" onClick={() => setReportExpanded(true)}>
+                <ChevronDown size={14} aria-hidden="true" />
+                展开完整点评
+              </button>
+              <button
+                type="button"
+                className="button small ghost"
+                onClick={handleClearReport}
+                aria-label="清空上次选型结果"
+                title="清空"
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {currentReport && activeView && reportExpanded && (
+        <section className={styles.unifiedReportCard} aria-label="AI 选型与一站式直达方案">
+          {/* Top Status & Controls */}
+          <div className={styles.cardHead}>
+            <div className={styles.metaRow}>
+              {currentReport.aiSkippedReason === "strict_local" ? (
+                <span className="tag cyan">
+                  <ShieldCheck size={13} aria-hidden="true" />
+                  涉密离线保护 · 需求未外发云端
+                </span>
+              ) : activeView.isAi ? (
+                <span className="tag cyan">
+                  <Sparkles size={13} aria-hidden="true" />
+                  站点 AI 定制点评 · {activeView.model}
+                </span>
+              ) : (
+                <span className="tag">规则直达基线</span>
+              )}
+              {activeView.isAi && (
+                <span className="tag">
+                  {enhancingAi ? "正在重新生成…" : activeView.cached ? "24h 缓存命中" : "实时生成"}
+                </span>
+              )}
+              <span className="tag">{labelOfEnv(currentReport.input.environment ?? "any")}</span>
+              <span className="tag">{labelOfBudget(currentReport.input.budget ?? "any")}</span>
+            </div>
+
+            <div className={styles.actionRow}>
+              {currentReport.aiSkippedReason !== "strict_local" && aiEnabled && (
+                <button
+                  type="button"
+                  className="button small"
+                  disabled={submitting || enhancingAi}
+                  onClick={handleRegenerateAi}
+                  title={`今日剩余 ${aiRemaining} 次`}
+                >
+                  {enhancingAi ? <LoaderCircle size={13} className="sync-spinner" aria-hidden="true" /> : <RefreshCw size={13} aria-hidden="true" />}
+                  {enhancingAi ? "AI 点评生成中…" : activeView.isAi ? "重新生成 AI 点评" : "生成 AI 点评"}
+                </button>
+              )}
+              <button type="button" className="button small" onClick={() => setReportExpanded(false)}>
+                <ChevronUp size={14} aria-hidden="true" />
+                收起
+              </button>
+              <button type="button" className="button small ghost" onClick={handleClearReport}>
+                清空
               </button>
             </div>
           </div>
 
-          {enhancingAi && !report.aiPlan && (
-            <div className={styles.aiBox} aria-label="站点 AI 正在生成深度点评" role="status">
-              <div className={styles.cardHead}>
-                <span className={styles.aiBadge}>
-                  <LoaderCircle size={15} className="sync-spinner" aria-hidden="true" />
-                  站点 AI 正在结合你的多选条件生成专属深度点评…
-                </span>
-                <span className="tag">规则报告已就绪，可先浏览下方对比</span>
-              </div>
-              <p className={styles.itemMuted}>
-                正在综合你的预算、网络环境、痛点以及站内渠道与 Skill 清单定制落地建议（通常需 3–10 秒）。
-              </p>
+          {enhancingAi && !activeView.isAi && (
+            <div className={styles.aiProgressStrip} role="status">
+              <LoaderCircle size={15} className="sync-spinner" aria-hidden="true" />
+              <span>站点 AI 正在结合站内实时榜单、团队热用模型与你的条件深化点评（可先直接使用下方直达入口）…</span>
             </div>
           )}
 
           {aiError && !enhancingAi && (
-            <div className={styles.aiBox} role="alert" style={{ borderColor: "var(--amber)" }}>
-              <div className={styles.cardHead}>
-                <span className={styles.aiBadge} style={{ color: "var(--amber)" }}>
-                  <Sparkles size={15} aria-hidden="true" />
-                  站点 AI 深度点评本次未完成（已保留完整规则报告）
-                </span>
-                <button
-                  type="button"
-                  className="button small primary"
-                  disabled={enhancingAi || !aiConfig.data.enabled}
-                  onClick={() => requestAiReviewOnCurrentReport(false)}
-                >
+            <div className={styles.aiErrorStrip} role="alert">
+              <span>{aiError}</span>
+              {aiEnabled && currentReport.aiSkippedReason !== "strict_local" && (
+                <button type="button" className="button small" disabled={submitting} onClick={handleRegenerateAi}>
                   <RefreshCw size={13} aria-hidden="true" />
-                  重试 AI 点评
+                  重试
                 </button>
-              </div>
-              <p className={styles.itemSummary}>{aiError}</p>
-            </div>
-          )}
-
-          {report.aiPlan && (
-            <div className={styles.aiBox} aria-label="站点 AI 定制点评">
-              <div className={styles.cardHead}>
-                <span className={styles.aiBadge}>
-                  <Sparkles size={15} aria-hidden="true" />
-                  站点 AI 深度点评 · {report.aiPlan.model}
-                </span>
-                <span className="tag">{enhancingAi ? "正在重新生成…" : report.aiPlan.cached ? "24h 缓存命中" : "实时生成"}</span>
-              </div>
-              <h3 className={styles.resultTitle}>{report.aiPlan.headline}</h3>
-              <div className={styles.resultMeta}>
-                <span className="tag cyan">{report.aiPlan.primaryTitle}</span>
-                <span className="tag">{report.aiPlan.estimatedCost}</span>
-                {report.aiPlan.primaryModels.map((m) => <span className="tag" key={m}>{m}</span>)}
-              </div>
-              <p className={styles.itemSummary}><strong>落地方式：</strong>{report.aiPlan.primaryMode}</p>
-              <p className={styles.itemSummary}>{report.aiPlan.whyFit}</p>
-              <ol className={styles.stepList}>
-                {report.aiPlan.actionSteps.map((s, i) => <li key={i}>{s}</li>)}
-              </ol>
-              <p className={styles.itemMuted}><strong>省钱/备选退路：</strong>{report.aiPlan.backupTip}</p>
-              {report.aiPlan.pitfalls.length > 0 && (
-                <div>
-                  <p className={styles.itemMuted} style={{ marginBottom: 4 }}><strong>AI 重点提醒</strong></p>
-                  <ul className={styles.warnList}>
-                    {report.aiPlan.pitfalls.map((tip, i) => <li key={i}>{tip}</li>)}
-                  </ul>
-                </div>
-              )}
-              {(report.aiPlan.recommendedChannels.length > 0 || report.aiPlan.recommendedSkills.length > 0) && (
-                <div className={styles.metaRow}>
-                  {report.aiPlan.recommendedChannels.map((ch) => (
-                    <Link className="tag cyan" key={`ch-${ch}`} href="/discover/news?tab=channels">
-                      推荐渠道 · {ch}
-                    </Link>
-                  ))}
-                  {report.aiPlan.recommendedSkills.map((sk) => (
-                    <Link className="tag" key={`sk-${sk}`} href="/discover/skills">
-                      推荐 Skill · {sk}
-                    </Link>
-                  ))}
-                </div>
               )}
             </div>
           )}
 
-          {/* Core Verdict Card with Top-3 Switcher */}
-          <article className={styles.card}>
-            {alternatives.length > 1 && (
-              <div style={{ display: "grid", gap: 8 }}>
-                <div className="section-heading" style={{ marginBottom: 0 }}>
-                  <h3>为你筛出 {alternatives.length} 套差异化路线（点击切换对比）</h3>
-                  <span className="secondary-text">从 {ADVISOR_PLAYBOOK_COUNT} 套落地组合中按预算、网络与用途排序</span>
-                </div>
-                <div className={styles.planTabsGrid} role="group" aria-label="推荐方案切换">
-                  {alternatives.map((plan) => {
-                    const isActive = plan.id === selectedPlan.id;
-                    return (
-                      <button
-                        key={plan.id}
-                        type="button"
-                        className={styles.planTabBtn}
-                        aria-pressed={isActive}
-                        onClick={() => setActivePlanId(plan.id)}
-                      >
-                        <div className={styles.metaRow}>
-                          <span className={`tag ${isActive ? "cyan" : ""}`}>{plan.roleLabel}</span>
-                          <span className="tag">{plan.routeTag}</span>
-                        </div>
-                        <span className={styles.planTabTitle}>{plan.title}</span>
-                        <span className={styles.planTabCost}>{plan.estimatedCost}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+          {/* Core Verdict */}
+          <div className={styles.verdictHero}>
+            <div className={styles.cardHead}>
+              <h3 className={styles.resultTitle}>{activeView.headline}</h3>
+              <span className="tag cyan" style={{ fontSize: 14, fontWeight: 700 }}>{activeView.estimatedCost}</span>
+            </div>
+
+            {activeView.ownedStackNote && (
+              <div className={styles.ownedNoteCallout}>
+                <CheckCircle2 size={15} aria-hidden="true" />
+                <span><strong>省钱复用：</strong>{activeView.ownedStackNote}</span>
               </div>
             )}
 
-            <div className={styles.resultHero}>
-              <div className={styles.cardHead}>
-                <div>
-                  <div className={styles.metaRow} style={{ marginBottom: 8 }}>
-                    <span className="tag cyan">{selectedPlan.roleLabel}</span>
-                    <span className="tag">{selectedPlan.buyingWay}</span>
-                  </div>
-                  <h2 className={styles.resultTitle}>{selectedPlan.title}</h2>
-                </div>
-                <span className="tag" style={{ fontSize: 14.5, fontWeight: 600 }}>{selectedPlan.estimatedCost}</span>
-              </div>
-              <p className={styles.itemSummary}><strong>最适合的使用方式：</strong>{selectedPlan.usageMode}</p>
+            <p className={styles.itemSummary}>{activeView.verdictSummary}</p>
+
+            {activeView.primaryModels.length > 0 && (
               <div className={styles.resultMeta}>
-                {selectedPlan.models.map((m) => <span className="tag" key={m}>{m}</span>)}
+                <span className="secondary-text" style={{ fontSize: 13 }}>推荐模型：</span>
+                {activeView.primaryModels.map((m) => (
+                  <span className="tag" key={m}>{m}</span>
+                ))}
               </div>
-              <p className={styles.itemSummary}>{selectedPlan.summary}</p>
-              {selectedPlan.id === report.baseline.primary.id && (
-                <div>
-                  <p className={styles.itemMuted} style={{ marginBottom: 6 }}><strong>为什么这套最适合你</strong></p>
-                  <ul className={styles.fitList}>
-                    {report.baseline.fitReasons.map((reason, idx) => <li key={idx}>{reason}</li>)}
-                  </ul>
+            )}
+          </div>
+
+          {/* ONE-STOP LAUNCH STRIP: Verified Direct Access Cards */}
+          <div className={styles.reportSection}>
+            <div className="section-heading" style={{ marginBottom: 0 }}>
+              <h3>一站式直达访问（已校验官方入口）</h3>
+              <span className="secondary-text">点按钮直接打开官网、下载客户端或接入工作台追踪额度</span>
+            </div>
+            <div className={styles.launchGrid}>
+              {activeView.launchTools.map((tool) => (
+                <article
+                  key={tool.toolId}
+                  className={`${styles.launchCard} ${tool.role === "primary" ? styles.launchCardPrimary : ""}`}
+                >
+                  <div className={styles.metaRow}>
+                    <span className={`tag ${tool.role === "primary" ? "cyan" : ""}`}>{tool.roleLabel}</span>
+                    <span className={`tag ${accessBadgeTone(tool.access)}`}>{tool.accessLabel}</span>
+                    {tool.owned && <span className="tag cyan">已在工作台追踪</span>}
+                  </div>
+                  <div className={styles.launchCardHead}>
+                    <strong>{tool.name}</strong>
+                    <span className={styles.launchPrice}>{tool.priceHint}</span>
+                  </div>
+                  <p className={styles.itemMuted} style={{ margin: 0 }}>{tool.howToUse}</p>
+                  <div className={styles.cardFooter}>
+                    <div className={styles.actionRow}>
+                      <a
+                        className={`button small ${tool.role === "primary" ? "primary" : ""}`}
+                        href={tool.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {tool.primaryLabel} <ArrowUpRight size={13} aria-hidden="true" />
+                      </a>
+                      {tool.secondaryUrl && tool.secondaryLabel && (
+                        <a
+                          className="button small"
+                          href={tool.secondaryUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {tool.secondaryLabel} <ExternalLink size={12} aria-hidden="true" />
+                        </a>
+                      )}
+                      {tool.workbenchHref && tool.workbenchLabel && (
+                        <Link className="button small" href={tool.workbenchHref}>
+                          {tool.workbenchLabel}
+                        </Link>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </div>
+
+          {/* Matched Team Cheap Channels & Skills with DIRECT Launch / ZIP Download */}
+          {(activeView.channels.length > 0 || activeView.skills.length > 0) && (
+            <div className={styles.reportTwoCol}>
+              {activeView.channels.length > 0 && (
+                <div className={styles.subPanel}>
+                  <div className="section-heading" style={{ marginBottom: 0 }}>
+                    <h4>匹配到的团队便宜渠道</h4>
+                    <Link className="text-link" href="/discover/news?tab=channels">全部渠道 <ArrowUpRight size={13} /></Link>
+                  </div>
+                  <div className={styles.matchList}>
+                    {activeView.channels.map((ch) => (
+                      <div key={ch.id} className={styles.matchItem} style={{ background: "var(--panel)" }}>
+                        <div className={styles.matchInfo}>
+                          <div className={styles.metaRow}>
+                            <strong>{ch.title}</strong>
+                            <span className="tag">团队分享 · {ch.author}</span>
+                          </div>
+                          <span>
+                            {[ch.pricing, ch.region, ch.subtitle].filter(Boolean).join(" · ")}
+                          </span>
+                        </div>
+                        <div className={styles.actionRow}>
+                          {ch.url ? (
+                            <>
+                              <a className="button small primary" href={ch.url} target="_blank" rel="noopener noreferrer">
+                                直达渠道 <ArrowUpRight size={13} aria-hidden="true" />
+                              </a>
+                              <Link className="button small" href={ch.shareHref}>看攻略</Link>
+                            </>
+                          ) : (
+                            <Link className="button small primary" href={ch.shareHref}>查看开通指南</Link>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {activeView.skills.length > 0 && (
+                <div className={styles.subPanel}>
+                  <div className="section-heading" style={{ marginBottom: 0 }}>
+                    <h4>推荐顺手安装的 Skill</h4>
+                    <Link className="text-link" href="/discover/skills">Skill 仓库 <ArrowUpRight size={13} /></Link>
+                  </div>
+                  <div className={styles.matchList}>
+                    {activeView.skills.map((sk) => (
+                      <div key={sk.id} className={styles.matchItem} style={{ background: "var(--panel)" }}>
+                        <div className={styles.matchInfo}>
+                          <strong>{sk.title}</strong>
+                          <span>{[sk.tool, sk.subtitle].filter(Boolean).join(" · ")}</span>
+                        </div>
+                        <div className={styles.actionRow}>
+                          <a className="button small primary" href={sk.downloadHref}>
+                            <Download size={13} aria-hidden="true" />
+                            下载 ZIP
+                          </a>
+                          <Link className="button small" href={sk.shareHref}>详情</Link>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
+          )}
 
-            {/* Three-way Buying Comparison Matrix */}
-            <div>
-              <div className="section-heading">
-                <h3>三种买法横评（结合你的预算与网络条件）</h3>
-                <span className="secondary-text">帮你避开花冤枉钱和封号坑</span>
-              </div>
-              <div className={styles.buyingGrid}>
-                {report.baseline.buyingMatrix.map((opt) => (
-                  <div
-                    key={opt.id}
-                    className={`${styles.buyingCard} ${
-                      opt.verdict === "recommended"
-                        ? styles.buyingCardRecommended
-                        : opt.verdict === "avoid"
-                          ? styles.buyingCardAvoid
-                          : ""
-                    }`}
-                  >
-                    <div className={styles.cardHead}>
-                      <strong>{opt.label}</strong>
-                      <span className={`tag ${opt.verdict === "recommended" ? "cyan" : opt.verdict === "avoid" ? "danger" : ""}`}>
-                        {opt.verdictLabel}
-                      </span>
+          {/* Action Steps (with inline direct launch!) + Pitfalls & Alternatives */}
+          <div className={styles.reportTwoCol}>
+            <div className={styles.subPanel}>
+              <h4>今天就能照抄的落地步骤</h4>
+              <ol className={styles.actionStepList}>
+                {activeView.steps.map((step, idx) => (
+                  <li key={idx} className={styles.actionStepItem}>
+                    <div className={styles.actionStepBody}>
+                      <strong>{step.title}</strong>
+                      <p>{step.detail}</p>
                     </div>
-                    <div className={styles.buyingPrice}>{opt.estimatedCost}</div>
-                    <p className={styles.itemSummary}><strong>优势：</strong>{opt.pros}</p>
-                    <p className={styles.itemMuted}><strong>注意：</strong>{opt.risk}</p>
-                  </div>
+                    {(step.toolUrl || step.workbenchHref) && (
+                      <div className={styles.actionRow}>
+                        {step.toolUrl && step.toolName && (
+                          <a
+                            className="button small"
+                            href={step.toolUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            打开 {step.toolName} <ArrowUpRight size={12} aria-hidden="true" />
+                          </a>
+                        )}
+                        {step.workbenchHref && step.workbenchLabel && (
+                          <Link className="button small" href={step.workbenchHref}>
+                            {step.workbenchLabel}
+                          </Link>
+                        )}
+                      </div>
+                    )}
+                  </li>
                 ))}
-              </div>
+              </ol>
             </div>
 
-            {/* Steps + Pitfalls & Matched Library */}
-            <div className={styles.reportTwoCol}>
-              <div className={styles.card} style={{ boxShadow: "none", background: "var(--panel-soft)" }}>
-                <h3>今天就能照抄的 3 步（{selectedPlan.roleLabel}）</h3>
-                <ol className={styles.stepList}>
-                  {selectedPlan.steps.map((step, i) => <li key={i}>{step}</li>)}
-                </ol>
-                {selectedPlan.id === report.baseline.primary.id && report.baseline.backup.id !== selectedPlan.id && (
-                  <div className={styles.matchItem} style={{ background: "var(--panel)" }}>
-                    <div className={styles.matchInfo}>
-                      <strong>{report.baseline.backupLabel}：{report.baseline.backup.title}</strong>
-                      <span>{report.baseline.backup.buyingWay} · {report.baseline.backup.estimatedCost}</span>
-                    </div>
-                    <button
-                      type="button"
-                      className="button small"
-                      onClick={() => setActivePlanId(report.baseline.backup.id)}
-                    >
-                      切过去看
-                    </button>
-                  </div>
-                )}
-              </div>
+            <div className={styles.subPanel}>
+              <h4>针对性避坑提醒</h4>
+              <ul className={styles.warnList}>
+                {activeView.pitfalls.map((tip, i) => <li key={i}>{tip}</li>)}
+              </ul>
 
-              <div className={styles.card} style={{ boxShadow: "none", background: "var(--panel-soft)" }}>
-                <h3>针对你的避坑提醒</h3>
-                <ul className={styles.warnList}>
-                  {report.baseline.pitfalls.map((tip, i) => <li key={i}>{tip}</li>)}
-                </ul>
-
-                {report.baseline.matchedChannels.length > 0 && (
-                  <div>
-                    <div className="section-heading">
-                      <h3>站内匹配的便宜渠道</h3>
-                      <Link className="text-link" href="/discover/news?tab=channels">全部 <ArrowUpRight size={14} /></Link>
-                    </div>
-                    <div className={styles.matchList}>
-                      {report.baseline.matchedChannels.map((item) => (
-                        <div key={item.id} className={styles.matchItem} style={{ background: "var(--panel)" }}>
-                          <div className={styles.matchInfo}>
-                            <strong>{item.title}</strong>
-                            <span>{item.pricing ? `${item.pricing} · ` : ""}{item.subtitle}</span>
-                          </div>
-                          <Link className="button small" href={item.shareHref}>查看</Link>
+              {activeView.alternatives.length > 0 && (
+                <div style={{ display: "grid", gap: 8, marginTop: 6 }}>
+                  <h4>差异化对比路线</h4>
+                  {activeView.alternatives.map((alt, idx) => (
+                    <div key={idx} className={styles.altCompareCard}>
+                      <div className={styles.cardHead} style={{ gap: 6 }}>
+                        <div className={styles.metaRow}>
+                          <span className="tag">{alt.label}</span>
+                          <strong>{alt.title}</strong>
                         </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {report.baseline.matchedSkills.length > 0 && (
-                  <div>
-                    <div className="section-heading">
-                      <h3>推荐顺手装的 Skill</h3>
-                      <Link className="text-link" href="/discover/skills">Skill 仓库 <ArrowUpRight size={14} /></Link>
-                    </div>
-                    <div className={styles.matchList}>
-                      {report.baseline.matchedSkills.map((item) => (
-                        <div key={item.id} className={styles.matchItem} style={{ background: "var(--panel)" }}>
-                          <div className={styles.matchInfo}>
-                            <strong>
-                              <CheckCircle2 size={14} style={{ display: "inline", verticalAlign: "-2px", marginRight: 5, color: "var(--cyan)" }} aria-hidden="true" />
-                              {item.title}
-                            </strong>
-                            <span>{item.tool ? `${item.tool} · ` : ""}{item.subtitle}</span>
-                          </div>
-                          <a className="button small" href={`/api/library/${item.id}/download`}>下载 ZIP</a>
+                        <span className="secondary-text" style={{ fontSize: 13, fontWeight: 600 }}>{alt.estimatedCost}</span>
+                      </div>
+                      <p className={styles.itemMuted} style={{ margin: 0 }}>{alt.tradeoff}</p>
+                      {alt.tools.length > 0 && (
+                        <div className={styles.chipRow}>
+                          {alt.tools.map((t) => (
+                            <a
+                              key={t.toolId}
+                              className={styles.inlineLaunchPill}
+                              href={t.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              {t.name}
+                              <ArrowUpRight size={12} aria-hidden="true" />
+                            </a>
+                          ))}
                         </div>
-                      ))}
+                      )}
                     </div>
-                  </div>
-                )}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
-          </article>
+          </div>
+
+          {/* Collapsible Three-Way Buying Matrix */}
+          <details className={styles.buyingDetails}>
+            <summary>展开三种买法横评（海外官订 / 按量中转 / 国产免费）</summary>
+            <div className={styles.buyingGrid} style={{ marginTop: 12 }}>
+              {activeView.buyingMatrix.map((opt) => (
+                <div
+                  key={opt.id}
+                  className={`${styles.buyingCard} ${
+                    opt.verdict === "recommended"
+                      ? styles.buyingCardRecommended
+                      : opt.verdict === "avoid"
+                        ? styles.buyingCardAvoid
+                        : ""
+                  }`}
+                >
+                  <div className={styles.cardHead}>
+                    <strong>{opt.label}</strong>
+                    <span className={`tag ${opt.verdict === "recommended" ? "cyan" : opt.verdict === "avoid" ? "danger" : ""}`}>
+                      {opt.verdictLabel}
+                    </span>
+                  </div>
+                  <div className={styles.buyingPrice}>{opt.estimatedCost}</div>
+                  <p className={styles.itemSummary}><strong>优势：</strong>{opt.pros}</p>
+                  <p className={styles.itemMuted}><strong>注意：</strong>{opt.risk}</p>
+                </div>
+              ))}
+            </div>
+          </details>
         </section>
       )}
 
-      {/* Always-available Quick-Copy Presets with Category Filter */}
-      <section className={styles.pageStack} style={{ gap: 12 }} aria-label="常见典型人群抄作业方案">
+      {/* 3. Always-Visible Everyday One-Stop AI Launchpad */}
+      <section className={styles.pageStack} style={{ gap: 14 }} aria-label="常用 AI 一站式导航墙">
         <div className="section-heading" style={{ marginBottom: 0 }}>
           <div>
-            <h2>懒得答题？直接抄常见人群的成熟方案（{PRESET_PERSONAS.length} 套）</h2>
-            <p className="secondary-text" style={{ marginTop: 3 }}>按场景筛选，点任意一张卡立刻看 Top 3 方案对比与三路买法横评，也可带着预设进向导微调。</p>
+            <h2>常用 AI 一站式直达导航</h2>
+            <p className="secondary-text" style={{ marginTop: 3 }}>
+              全部内置入口均为人工核验官网地址，标注网络条件、团队实测热度与工作台额度追踪状态；也可直接切到团队分享的便宜渠道。
+            </p>
           </div>
         </div>
-        <div className={styles.chipRow} role="group" aria-label="按场景筛选典型方案">
-          {PRESET_CATEGORIES.map((cat) => (
+
+        <div className={styles.toolbar}>
+          <div className={styles.chipRow} role="group" aria-label="导航分类筛选">
             <button
-              key={cat.id}
               type="button"
               className={styles.chipBtn}
-              aria-pressed={presetFilter === cat.id}
-              onClick={() => setPresetFilter(cat.id)}
+              aria-pressed={portalTab === "featured"}
+              onClick={() => setPortalTab("featured")}
             >
-              {cat.label}
+              精选常用
             </button>
-          ))}
+            {AI_CATALOG_CATEGORIES.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                className={styles.chipBtn}
+                aria-pressed={portalTab === cat.id}
+                onClick={() => setPortalTab(cat.id)}
+              >
+                {cat.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              className={styles.chipBtn}
+              aria-pressed={portalTab === "channels"}
+              onClick={() => setPortalTab("channels")}
+            >
+              团队便宜渠道 ({hub.data.channels.length})
+            </button>
+          </div>
+
+          <div className={styles.portalRightControls}>
+            <label className="check-label" style={{ fontSize: 13.5 }}>
+              <input type="checkbox" checked={portalCnOnly} onChange={(e) => setPortalCnOnly(e.target.checked)} />
+              <span>仅国内/本地</span>
+            </label>
+            <label className="check-label" style={{ fontSize: 13.5 }}>
+              <input type="checkbox" checked={portalFreeOnly} onChange={(e) => setPortalFreeOnly(e.target.checked)} />
+              <span>免费可用</span>
+            </label>
+            <label className="library-search" style={{ minWidth: 210, maxWidth: 280 }}>
+              <Search size={14} aria-hidden="true" />
+              <input
+                type="search"
+                value={portalSearch}
+                onChange={(e) => setPortalSearch(e.target.value)}
+                placeholder="搜工具、模型或渠道…"
+                aria-label="搜索 AI 工具或渠道"
+              />
+            </label>
+          </div>
         </div>
-        <div className={styles.presetGrid}>
-          {filteredPresets.map((preset) => {
-            const active = report?.presetId === preset.id;
-            return (
-              <article key={preset.id} className={`${styles.presetCard} ${active ? styles.presetCardActive : ""}`}>
-                <div className={styles.cardHead}>
-                  <h3 className={styles.itemTitle}>{preset.title}</h3>
-                  <span className="tag cyan">{preset.tag}</span>
+
+        {hub.error && <p className="notice" role="alert" style={{ margin: 0 }}>{hub.error}</p>}
+
+        {portalTab !== "channels" ? (
+          filteredPortalTools.length === 0 ? (
+            <div className={styles.card}>
+              <p className="empty">
+                {hub.loading ? "正在加载 AI 一站式导航…" : "当前筛选条件下没有匹配的工具，试试清空搜索词或放宽条件。"}
+              </p>
+            </div>
+          ) : (
+            <div className={styles.portalGrid}>
+              {filteredPortalTools.map((tool) => (
+                <article key={tool.id} className={styles.portalCard} data-ag-spotlight="">
+                  <div className={styles.portalCardTop}>
+                    <h3 className={styles.portalCardTitle}>
+                      <a href={tool.url} target="_blank" rel="noopener noreferrer">
+                        {tool.name}
+                      </a>
+                    </h3>
+                    <div className={styles.metaRow}>
+                      <span className={`tag ${accessBadgeTone(tool.access)}`}>{tool.accessLabel}</span>
+                      {tool.owned && <span className="tag cyan">已接入</span>}
+                      {tool.hotBadge && <span className="tag">{tool.hotBadge}</span>}
+                    </div>
+                  </div>
+                  <p className={styles.itemMuted} style={{ margin: 0, fontSize: 13.5 }}>{tool.tagline}</p>
+                  <div className={styles.portalPriceLine}>{tool.priceHint}</div>
+                  <div className={styles.cardFooter}>
+                    <div className={styles.actionRow}>
+                      <a
+                        className="button small primary"
+                        href={tool.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {tool.primaryLabel} <ArrowUpRight size={13} aria-hidden="true" />
+                      </a>
+                      {tool.workbenchHref && tool.workbenchLabel ? (
+                        <Link className="button small" href={tool.workbenchHref}>
+                          {tool.workbenchLabel}
+                        </Link>
+                      ) : tool.secondaryUrl && tool.secondaryLabel ? (
+                        <a
+                          className="button small"
+                          href={tool.secondaryUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {tool.secondaryLabel} <ExternalLink size={12} aria-hidden="true" />
+                        </a>
+                      ) : null}
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )
+        ) : filteredPortalChannels.length === 0 ? (
+          <div className={styles.card}>
+            <p className="empty">
+              {hub.data.channels.length === 0
+                ? "团队还没有发布便宜订阅渠道，去「AI 早报与渠道 → 便宜订阅渠道」添加第一个吧。"
+                : "当前筛选条件下没有匹配的团队渠道。"}
+            </p>
+          </div>
+        ) : (
+          <div className={styles.portalGrid}>
+            {filteredPortalChannels.map((ch) => (
+              <article key={ch.id} className={styles.portalCard} data-ag-spotlight="">
+                <div className={styles.portalCardTop}>
+                  <h3 className={styles.portalCardTitle}>
+                    <Link href={ch.shareHref}>{ch.title}</Link>
+                  </h3>
+                  <div className={styles.metaRow}>
+                    <span className="tag">团队分享 · {ch.author}</span>
+                    {ch.pricing && <span className="tag cyan">{ch.pricing}</span>}
+                    {ch.region && <span className="tag">{ch.region}</span>}
+                  </div>
                 </div>
-                <p className={styles.itemMuted}>{preset.tagline}</p>
-                <p className={styles.itemSummary}><strong>组合：</strong>{preset.quickStack}</p>
+                {ch.task && <p className={styles.itemMuted} style={{ margin: 0, fontSize: 13.5 }}>{ch.task}</p>}
                 <div className={styles.cardFooter}>
-                  <span className={styles.buyingPrice}>{preset.estimatedCost}</span>
                   <div className={styles.actionRow}>
-                    <button
-                      type="button"
-                      className="button small"
-                      disabled={submitting}
-                      onClick={() => openWizard({ ...preset.input, customNote: "" })}
-                    >
-                      <SlidersHorizontal size={13} aria-hidden="true" />
-                      微调
-                    </button>
-                    <button
-                      type="button"
-                      className={`button small ${active ? "" : "primary"}`}
-                      disabled={submitting}
-                      onClick={() => loadPreset(preset)}
-                    >
-                      {active ? "当前展示" : "查看方案"}
-                    </button>
+                    {ch.url ? (
+                      <>
+                        <a className="button small primary" href={ch.url} target="_blank" rel="noopener noreferrer">
+                          打开渠道入口 <ArrowUpRight size={13} aria-hidden="true" />
+                        </a>
+                        <Link className="button small" href={ch.shareHref}>看攻略</Link>
+                      </>
+                    ) : (
+                      <Link className="button small primary" href={ch.shareHref}>查看开通指南</Link>
+                    )}
                   </div>
                 </div>
               </article>
-            );
-          })}
-        </div>
+            ))}
+          </div>
+        )}
       </section>
 
-      {modalOpen && (
-        <AiAdvisorModal
-          initial={modalInitial}
-          aiEnabled={aiConfig.data.enabled}
-          aiRemainingToday={aiConfig.data.remainingToday}
-          busy={submitting}
-          error={modalError}
-          onClose={() => setModalOpen(false)}
-          onComplete={(input) => void runRecommendation(input, "我的专属定制结果")}
-        />
-      )}
+      {/* 4. Bottom 3-Column Live Pulse Strip Connecting the Other Discover Sub-pages */}
+      <section className={styles.pulseGrid} aria-label="站内发现实时动态">
+        <article className={styles.pulseCard}>
+          <div className={styles.cardHead}>
+            <span className={styles.pulseEyebrow}>
+              <Trophy size={14} aria-hidden="true" />
+              实时榜单与比价
+            </span>
+            <Link className="text-link" href="/discover/rankings">
+              完整榜单 <ArrowUpRight size={13} />
+            </Link>
+          </div>
+          <div className={styles.pulseLines}>
+            <div>
+              <span className="secondary-text">综合 #1：</span>
+              <strong>{hub.data.radarPulse.topText?.modelName || "等待同步"}</strong>
+            </div>
+            <div>
+              <span className="secondary-text">编程 #1：</span>
+              <strong>{hub.data.radarPulse.topCode?.modelName || "等待同步"}</strong>
+            </div>
+            {hub.data.radarPulse.teamHotModels.length > 0 && (
+              <div className="secondary-text" style={{ fontSize: 13 }}>
+                本站热用：{hub.data.radarPulse.teamHotModels.slice(0, 3).map((m) => m.model).join(" · ")}
+              </div>
+            )}
+          </div>
+        </article>
+
+        <article className={styles.pulseCard}>
+          <div className={styles.cardHead}>
+            <span className={styles.pulseEyebrow}>
+              <Newspaper size={14} aria-hidden="true" />
+              每日 AI 早报
+            </span>
+            <Link className="text-link" href="/discover/news">
+              阅读早报 <ArrowUpRight size={13} />
+            </Link>
+          </div>
+          {hub.data.latestDigest ? (
+            <div className={styles.pulseLines}>
+              <strong>{hub.data.latestDigest.issueTitle}</strong>
+              {hub.data.latestDigest.highlights.slice(0, 2).map((line, i) => (
+                <div key={i} className="secondary-text" style={{ fontSize: 13 }}>· {line}</div>
+              ))}
+            </div>
+          ) : (
+            <p className="secondary-text" style={{ margin: 0, fontSize: 13.5 }}>暂无已同步早报，前往早报页查看或触发同步。</p>
+          )}
+        </article>
+
+        <article className={styles.pulseCard}>
+          <div className={styles.cardHead}>
+            <span className={styles.pulseEyebrow}>
+              <Sparkles size={14} aria-hidden="true" />
+              团队 Skill 仓库（{hub.data.skillsSummary.total}）
+            </span>
+            <Link className="text-link" href="/discover/skills">
+              全部 Skill <ArrowUpRight size={13} />
+            </Link>
+          </div>
+          {hub.data.skillsSummary.featured.length > 0 ? (
+            <div className={styles.pulseLines}>
+              {hub.data.skillsSummary.featured.slice(0, 2).map((sk) => (
+                <div key={sk.id} className={styles.pulseSkillRow}>
+                  <Link href={sk.shareHref} className="text-link" style={{ fontWeight: 600 }}>{sk.title}</Link>
+                  <a className="button small" href={sk.downloadHref}>
+                    <Download size={12} aria-hidden="true" />
+                    ZIP
+                  </a>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="secondary-text" style={{ margin: 0, fontSize: 13.5 }}>团队暂未发布 Skill，前往仓库导入或新建。</p>
+          )}
+        </article>
+      </section>
     </div>
   );
 }

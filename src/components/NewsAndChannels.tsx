@@ -25,6 +25,7 @@ import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import type { NewsItem, NewsSource } from "@/db/news";
 import type { DigestEntry } from "@/lib/rss";
 import { librarySharePath, type LibraryEntry, type LibraryFields } from "@/lib/library";
+import { sanitizeExternalHref } from "@/lib/ai-catalog";
 import styles from "@/app/(workbench)/discover/discover.module.css";
 
 type Tab = "daily" | "channels";
@@ -646,11 +647,14 @@ export function NewsAndChannels() {
 
                     <div className={styles.cardFooter}>
                       <div className={styles.actionRow}>
-                        {entry.url && (
-                          <a className="button small primary" href={entry.url} target="_blank" rel="noopener noreferrer">
-                            打开入口 <ArrowUpRight size={14} aria-hidden="true" />
-                          </a>
-                        )}
+                        {(() => {
+                          const safeChannelUrl = sanitizeExternalHref(entry.url);
+                          return safeChannelUrl ? (
+                            <a className="button small primary" href={safeChannelUrl} target="_blank" rel="noopener noreferrer">
+                              打开入口 <ArrowUpRight size={14} aria-hidden="true" />
+                            </a>
+                          ) : null;
+                        })()}
                         {sharePath && <Link className="button small" href={sharePath}>查看完整指南</Link>}
                       </div>
                       {entry.editable && (

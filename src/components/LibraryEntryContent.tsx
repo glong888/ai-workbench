@@ -1,4 +1,5 @@
 import { ArrowUpRight } from "lucide-react";
+import { sanitizeExternalHref } from "@/lib/ai-catalog";
 import { bodyLabel, libraryKinds, type LibraryEntry } from "@/lib/library";
 import { CopyLibraryText } from "@/components/CopyLibraryText";
 
@@ -14,9 +15,10 @@ export function EntryByline({ entry, mine = false, compact = false }: { entry: L
 }
 
 export function EntrySource({ entry }: { entry: LibraryEntry }) {
-  if (!entry.url) return null;
+  const safeHref = sanitizeExternalHref(entry.url);
+  if (!safeHref) return null;
   const label = entry.kind === "channel" ? "打开服务入口" : entry.kind === "skill" ? "打开源码" : "打开来源链接";
-  return <a className="button small" href={entry.url} target="_blank" rel="noopener noreferrer">{label}<ArrowUpRight size={14} aria-hidden="true" /></a>;
+  return <a className="button small" href={safeHref} target="_blank" rel="noopener noreferrer">{label}<ArrowUpRight size={14} aria-hidden="true" /></a>;
 }
 
 export function LibraryEntryContent({ entry }: { entry: LibraryEntry }) {

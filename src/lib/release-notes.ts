@@ -10,12 +10,12 @@ export const releaseNotes: readonly ReleaseNote[] = [
   {
     id: 20,
     version: "0.1.19",
-    publishedAt: "2026-12-08T14:13:57+08:00",
-    title: "新增 Pi Agent 本机用量同步，pi / PI-Desktop 的 Tokens 全站可查",
+    publishedAt: "2026-12-08T17:06:00+08:00",
+    title: "重构「AI 发现」一站式选型与直达工作台，新增 Pi Agent 本机用量同步",
     changes: [
-      { title: "Pi Agent（pi / PI-Desktop）Windows 本机同步", description: "在「账户与用量 → Pi Agent 本机同步」（/ai/pi-connector）提供零依赖单文件 Windows 脚本；只读扫描 ~/.pi/agent/sessions 会话日志中 assistant 消息的 usage 计数，默认采集全部 provider 的输入、输出与缓存读写 Tokens，按 pi 本地定价估算 USD 花费，对话正文与凭据不出本机。" },
-      { title: "打通全站统计口径", description: "Pi Agent 用量汇入首页总览与个人模型排行、用量分析独立账户、团队排行、每日冠军评选以及全站模型调用榜；按消息时间戳归入北京时间日期，全窗口幂等覆盖，跨天长会话不重算，支持多台电脑跨设备聚合。" },
-      { title: "每 5 分钟无黑框增量同步与防重算白名单", description: "沿用 wscript 静默计划任务与本地按文件增量缓存，无变动自动跳过上传；pi 走的渠道若已作为中转站账户接入，可在高级选项用 provider 白名单排除，避免重复统计。" },
+      { title: "「AI 发现」重构为一站式选型与高频工具直达台（/discover）", description: "取消繁琐 5 步弹窗问卷与双份重复报告，改为顶部一句话自然语言直问 + 8 组高频场景一键提问，直接输出「为什么选 + 一键直达按钮 + 匹配团队低价渠道 + Skill ZIP 下载 + 落地步骤」单一决策卡；首页常驻 30 款人工核验官方直达工具库（自动点亮「你已有」与「团队热用」标签）及团队省钱渠道墙，底部直通榜单、早报与 Skill 仓库。" },
+      { title: "AI 选型提示词深度接入全站实时数据与涉密零外发红线", description: "AI 选型现实时注入本站最新模型榜单、官价与低价渠道价、近 30 天团队真实热用模型、已发布团队渠道/Skill 索引及脱敏后的个人已配工具栈，杜绝过时与幻觉链接；命中涉密/离线需求时后端硬短路不外发任何云端 AI，所有外部链接统一强校验防注入。" },
+      { title: "新增 Pi Agent（pi / PI-Desktop）本机用量同步（感谢 MeltLilityh 贡献）", description: "在「账户与用量 → Pi Agent 本机同步」（/ai/pi-connector）提供零依赖单文件 Windows 脚本，只读扫描 ~/.pi/agent/sessions 会话日志，每 5 分钟 wscript 无黑框增量同步并打通首页总览、用量分析、团队排行、每日冠军与全站模型榜；支持全窗口原子替换防重算白名单、多设备跨机聚合与本地定价 USD 估算，对话正文与凭据不出本机。" },
     ],
   },
   {
