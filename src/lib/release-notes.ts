@@ -8,6 +8,17 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 19,
+    version: "0.1.18",
+    publishedAt: "2026-12-08T11:20:00+08:00",
+    title: "新增 DeepSeek 官方余额与 Harness 本机同步，全客户端升级 5 分钟无黑框增量同步",
+    changes: [
+      { title: "DeepSeek 官方余额接入与 DeepSeek Harness（dsh）Windows 本机同步", description: "支持添加 DeepSeek 官方 API Key 查询账户余额，并在「账户与用量 → DeepSeek 本机同步」（/ai/dsh-connector）提供零依赖单文件 Windows 脚本；默认仅采集 deepseek-official 官方渠道防止与中转站重算，结合官号峰谷定价按天增量估算 CNY 花费并打通全站统计与模型榜。" },
+      { title: "四大本机客户端统一升级为每 5 分钟错峰无黑框增量同步", description: "Antigravity、Codex、WorkBuddy 与 DeepSeek Harness 客户端默认同步间隔统一缩短至 5 分钟并错开分钟槽位；Windows 计划任务改用 wscript 静默包装彻底消除黑框闪烁，配合本地文件增量缓存与后台指纹去重显著降低电脑占用（Codex 空闲自动降频，共享额度同步宽限放宽至 8 分钟）。老成员重跑一次对应页面的一键命令即可免密钥原地升级。" },
+      { title: "Windows 本机同步引导页重构为 1-2-3 步清晰流程", description: "重构 Codex、WorkBuddy 与 DeepSeek 本机同步页的配对说明为顺序化 1-2-3 步骤卡片，区分首次配对与免密钥原地升级，降低配置与升级误操作。" },
+    ],
+  },
+  {
     id: 18,
     version: "0.1.17",
     publishedAt: "2026-12-07T22:18:00+08:00",

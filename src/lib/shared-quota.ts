@@ -10,7 +10,7 @@ export const MAX_BUCKET_AGE_MS = 31 * 24 * 60 * 60 * 1000;
 export const REPORT_FRESHNESS_MS = 24 * 60 * 60 * 1000;
 export const FUTURE_SKEW_MS = 5 * 60 * 1000;
 export const STALE_MEMBER_MS = 30 * 60 * 1000;
-export const QUOTA_SYNC_LAG_GRACE_MS = 5 * 60 * 1000;
+export const QUOTA_SYNC_LAG_GRACE_MS = 8 * 60 * 1000;
 export const DEFAULT_CNY_RATE = 6.7;
 
 export const modelPools = ["gemini", "claude", "argon"] as const;

@@ -34,7 +34,7 @@ const HELP = `ai-workbench agy-quota-sync — Antigravity 团队共享额度只�
   node sync.mjs sync [--days 8] [--source both|cli|desktop] [--quota-file <路径>] [--quiet] [--dry-run]
   node sync.mjs set-url <新WorkbenchUrl>
   node sync.mjs status
-  node sync.mjs install-timer [--interval 10]     (Linux systemd 用户定时任务)
+  node sync.mjs install-timer [--interval 5]      (Linux systemd 用户定时任务)
 
 说明:
   - 仅只读扫描本地 ~/.gemini/antigravity-cli 与 ~/.gemini/antigravity 对话库；
@@ -252,10 +252,41 @@ function fileStat(path) {
   }
 }
 
-export function collectUsageBuckets(targets, { minTimestampMs, maxTimestampMs, rates, hasArgonPool = false }) {
+const SCAN_CACHE_VERSION = 2;
+const MAX_CACHED_TOKENS = 10_000_000_000;
+
+function isValidCachedEventRow(row) {
+  if (!Array.isArray(row) || row.length !== 7) return false;
+  const [id, billedAt, model, role, inputTokens, cacheReadTokens, outputTokens] = row;
+  if (typeof id !== "string" || !id) return false;
+  if (!Number.isSafeInteger(billedAt) || billedAt < 0) return false;
+  if (typeof model !== "string" || !model || model.length > 80) return false;
+  if (typeof role !== "string" || role.length > 40) return false;
+  for (const tok of [inputTokens, cacheReadTokens, outputTokens]) {
+    if (!Number.isSafeInteger(tok) || tok < 0 || tok > MAX_CACHED_TOKENS) return false;
+  }
+  return true;
+}
+
+export function collectUsageBuckets(
+  targets,
+  { minTimestampMs, maxTimestampMs, rates, hasArgonPool = false, cachePath = "" },
+) {
   const uniqueEvents = new Map();
   const skipThreshold = minTimestampMs > 660_000 ? minTimestampMs - 660_000 : 0;
   let scannedDbs = 0;
+  let cachedDbs = 0;
+
+  const prevCacheRaw = cachePath ? readJsonSafe(cachePath) : null;
+  const cacheValid = Boolean(
+    prevCacheRaw &&
+      prevCacheRaw.version === SCAN_CACHE_VERSION &&
+      prevCacheRaw.files &&
+      typeof prevCacheRaw.files === "object",
+  );
+  const prevFiles = cacheValid ? prevCacheRaw.files : {};
+  const nextFiles = {};
+  let cacheDirty = Boolean(cachePath && !cacheValid);
 
   for (const { dir } of targets) {
     const convDir = join(dir, "conversations");
@@ -268,19 +299,95 @@ export function collectUsageBuckets(targets, { minTimestampMs, maxTimestampMs, r
     for (const file of files) {
       const dbPath = join(convDir, file);
       const dbSt = fileStat(dbPath);
+      if (!dbSt) continue;
       const walSt = fileStat(`${dbPath}-wal`);
-      const maxMtime = Math.max(dbSt?.mtimeMs || 0, walSt && walSt.size > 0 ? walSt.mtimeMs : 0);
+      const dbMtimeMs = Math.trunc(dbSt.mtimeMs || 0);
+      const dbSize = dbSt.size || 0;
+      const walMtimeMs = walSt && walSt.size > 0 ? Math.trunc(walSt.mtimeMs || 0) : 0;
+      const walSize = walSt && walSt.size > 0 ? walSt.size : 0;
+      const maxMtime = Math.max(dbMtimeMs, walMtimeMs);
       if (skipThreshold > 0 && maxMtime > 0 && maxMtime < skipThreshold) continue;
-      scannedDbs++;
-      const convId = file.slice(0, -3);
-      const db = readDatabase(dir, convId, { force: true });
-      if (!db) continue;
-      for (const ev of requestEvents(db, convId)) {
-        if (uniqueEvents.has(ev.id)) continue;
-        if (!Number.isFinite(ev.timestampMs)) continue;
-        const billedAt = ev.timestampMs + (Number.isFinite(ev.durationMs) && ev.durationMs > 0 ? ev.durationMs : 0);
+
+      const cacheKey = platform() === "win32" ? dbPath.toLowerCase() : dbPath;
+      const cached = cachePath ? prevFiles[cacheKey] : null;
+      const cacheHit = Boolean(
+        cached &&
+          cached.dbMtimeMs === dbMtimeMs &&
+          cached.dbSize === dbSize &&
+          cached.walMtimeMs === walMtimeMs &&
+          cached.walSize === walSize &&
+          typeof cached.minCachedMs === "number" &&
+          Number.isFinite(cached.minCachedMs) &&
+          cached.minCachedMs <= minTimestampMs &&
+          Array.isArray(cached.events) &&
+          cached.events.every(isValidCachedEventRow),
+      );
+      let compactEvents = null;
+      if (cacheHit) {
+        compactEvents = cached.events;
+        cachedDbs++;
+      } else {
+        scannedDbs++;
+        const convId = file.slice(0, -3);
+        const db = readDatabase(dir, convId, { force: true });
+        if (!db) continue;
+        compactEvents = [];
+        for (const ev of requestEvents(db, convId)) {
+          if (!Number.isFinite(ev.timestampMs)) continue;
+          const billedAt = ev.timestampMs + (Number.isFinite(ev.durationMs) && ev.durationMs > 0 ? ev.durationMs : 0);
+          if (skipThreshold > 0 && billedAt < skipThreshold) continue;
+          const model = String(ev.model || "").trim().slice(0, 80);
+          if (!model) continue;
+          const id = String(ev.id || "");
+          if (!id) continue;
+          const role = String(ev.role || "").trim().slice(0, 40);
+          compactEvents.push([
+            id,
+            Math.trunc(billedAt),
+            model,
+            role,
+            Math.min(MAX_CACHED_TOKENS, Math.max(0, Math.round(ev.inputTokens || 0))),
+            Math.min(MAX_CACHED_TOKENS, Math.max(0, Math.round(ev.cacheReadTokens || 0))),
+            Math.min(MAX_CACHED_TOKENS, Math.max(0, Math.round(ev.outputTokens || 0))),
+          ]);
+        }
+        cacheDirty = true;
+      }
+
+      if (cachePath) {
+        const effectiveMinCachedMs = cacheHit ? cached.minCachedMs : skipThreshold;
+        nextFiles[cacheKey] = {
+          dbMtimeMs,
+          dbSize,
+          walMtimeMs,
+          walSize,
+          minCachedMs: effectiveMinCachedMs,
+          events: compactEvents,
+        };
+      }
+
+      for (const row of compactEvents) {
+        const [id, billedAt, model, role, inputTokens, cacheReadTokens, outputTokens] = row;
+        if (uniqueEvents.has(id)) continue;
         if (billedAt < minTimestampMs || billedAt > maxTimestampMs) continue;
-        uniqueEvents.set(ev.id, { ...ev, billedAt });
+        uniqueEvents.set(id, { id, billedAt, model, role, inputTokens, cacheReadTokens, outputTokens });
+      }
+    }
+  }
+
+  if (cachePath) {
+    if (!cacheDirty && Object.keys(prevFiles).length !== Object.keys(nextFiles).length) {
+      cacheDirty = true;
+    }
+    if (cacheDirty) {
+      try {
+        atomicWriteJson(
+          cachePath,
+          { version: SCAN_CACHE_VERSION, files: nextFiles },
+          { pretty: false, mode: 0o600, dirMode: 0o700 },
+        );
+      } catch {
+        // Best-effort local scan cache.
       }
     }
   }
@@ -317,7 +424,26 @@ export function collectUsageBuckets(targets, { minTimestampMs, maxTimestampMs, r
     .sort((a, b) => b.bucketStartMs - a.bucketStartMs)
     .slice(0, MAX_BUCKETS);
 
-  return { buckets, scannedDbs, eventsCount: uniqueEvents.size };
+  const hasInvalidBucket = buckets.some(
+    (b) =>
+      !Number.isFinite(b.costUsd) ||
+      b.costUsd < 0 ||
+      b.costUsd > 100_000 ||
+      b.requests > 1_000_000 ||
+      b.inputTokens > MAX_CACHED_TOKENS ||
+      b.cacheReadTokens > MAX_CACHED_TOKENS ||
+      b.outputTokens > MAX_CACHED_TOKENS,
+  );
+  if (hasInvalidBucket && cachePath && cachedDbs > 0) {
+    try {
+      atomicWriteJson(cachePath, { version: SCAN_CACHE_VERSION, files: {} }, { pretty: false, mode: 0o600, dirMode: 0o700 });
+    } catch {
+      // Best-effort reset of corrupted aggregate cache.
+    }
+    return collectUsageBuckets(targets, { minTimestampMs, maxTimestampMs, rates, hasArgonPool, cachePath: "" });
+  }
+
+  return { buckets, scannedDbs, cachedDbs, eventsCount: uniqueEvents.size };
 }
 
 function parseTimestampMs(value) {
@@ -602,12 +728,14 @@ async function runSync(config, configPath, flags) {
 
   const pricingDir = join(dirname(configPath), "pricing-cache");
   const rates = createPricingStore(pricingDir).get().rates;
+  const scanCachePath = flags.dryRun ? "" : join(dirname(configPath), "scan-cache.json");
 
-  const { buckets, scannedDbs, eventsCount } = collectUsageBuckets(targets, {
+  const { buckets, scannedDbs, cachedDbs, eventsCount } = collectUsageBuckets(targets, {
     minTimestampMs: nowMs - days * 86400_000,
     maxTimestampMs: nowMs,
     rates,
     hasArgonPool,
+    cachePath: scanCachePath,
   });
 
   const payload = {
@@ -667,7 +795,7 @@ async function runSync(config, configPath, flags) {
 
   if (!flags.quiet) {
     console.log(
-      `同步成功: 上传 ${buckets.length} 个 15 分钟桶 (扫描 ${scannedDbs} 个库 / ${eventsCount} 条请求), 总池快照 ${quota.length} 项 -> ${config.workbenchUrl}`,
+      `同步成功: 上传 ${buckets.length} 个 15 分钟桶 (扫描 ${scannedDbs} 个库 / 缓存命中 ${cachedDbs} 个 / ${eventsCount} 条请求), 总池快照 ${quota.length} 项 -> ${config.workbenchUrl}`,
     );
   }
 }
@@ -790,7 +918,7 @@ async function main() {
   }
 
   if (cmd === "install-timer") {
-    const mins = Math.max(2, Math.min(120, Math.round(Number(flags.interval || 10) || 10)));
+    const mins = Math.max(2, Math.min(120, Math.round(Number(flags.interval || 5) || 5)));
     installLinuxSystemdTimer(mins);
     return;
   }

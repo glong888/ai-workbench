@@ -693,9 +693,9 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
               <span className="tag cyan">零依赖 · 对话内容不出本机</span>
             </div>
             <ol className={styles.stepList} style={{ fontSize: 13.5 }}>
-              <li>前往同步页点击「下载 Windows 同步程序」并「生成上传密钥」。</li>
-              <li>打开 PowerShell，复制粘贴网页上的一键配置命令回车，按隐藏提示粘贴密钥。</li>
-              <li>脚本自动完成首次上报并注册每 30 分钟后台静默计划任务（免管理员权限），数据同步汇入总览、用量分析与全站模型榜。</li>
+              <li>前往同步页点击「下载 Windows 同步程序」保存脚本。</li>
+              <li>打开 PowerShell，复制粘贴网页上的一键配置命令回车；首次配对时待窗口提示后再点「生成上传密钥」粘贴（已配对电脑会自动免密钥原地升级）。</li>
+              <li>脚本自动完成首次上报并注册每 5 分钟后台静默增量任务（无黑框、免管理员权限），数据同步汇入总览、用量分析与全站模型榜。</li>
             </ol>
             <p className={styles.itemMuted}>
               只读扫描 <code>~/.workbuddy/projects/*/*.jsonl</code> 中的用量计数事件，不上传对话正文、代码或凭据；密钥 30 天有效，可随时撤销。
@@ -728,7 +728,7 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
               <span className="tag cyan">防重算白名单 · 峰谷单价估算</span>
             </div>
             <p className={styles.itemMuted}>
-              下载单文件 PowerShell 脚本后，在 Windows PowerShell 粘贴一键配置命令即可自动识别 <code>DSH_HOME</code> / <code>~/.dsh</code> 并注册每 30 分钟后台静默任务；默认<strong>仅采集 <code>deepseek-official</code> 官方渠道</strong>，自动跳过其他中转站避免重复统计，并结合官方峰谷定价估算 CNY 花费。
+              下载单文件 PowerShell 脚本后，在 Windows PowerShell 粘贴一键配置命令即可自动识别 <code>DSH_HOME</code> / <code>~/.dsh</code> 并注册每 5 分钟后台静默增量任务（无黑框）；默认<strong>仅采集 <code>deepseek-official</code> 官方渠道</strong>，自动跳过其他中转站避免重复统计，并结合官方峰谷定价估算 CNY 花费。
             </p>
             <p className={styles.itemMuted}>
               只读扫描 <code>storages/session_projcache/sessions/*.json</code> 中的计数与模型信息，绝不上传对话正文、代码或 API Key；如需查看账户剩余余额，可在上一页同时添加「DeepSeek 官方余额」。

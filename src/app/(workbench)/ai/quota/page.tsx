@@ -738,7 +738,7 @@ function SharedQuotaPageInner() {
                 {validOrigin && (
                   <>
                     <div className="field">
-                      <label htmlFor="win-setup-cmd">Windows（解压后在目录内运行，支持自动注册每 10 分钟定时任务）</label>
+                      <label htmlFor="win-setup-cmd">Windows（解压后在目录内运行，支持自动注册每 5 分钟静默定时任务）</label>
                       <textarea id="win-setup-cmd" className="connector-command" rows={2} readOnly value={windowsSetupCmd} onFocus={(e) => e.currentTarget.select()} />
                       <div className="detail-actions">
                         <button type="button" className="button small" onClick={() => void copyText(windowsSetupCmd, "Windows 配对命令已复制。")}>

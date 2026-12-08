@@ -10,7 +10,7 @@ AI Workbench — Antigravity 团队共享额度同步客户端
      * 备案前走 SSH 隧道：默认 `http://127.0.0.1:13100`
      * 备案后走公网域名：`https://你的域名`
    - 粘贴网页端「账户与用量 -> 共享额度」生成的个人上传密钥（aiw_sq_...，输入不回显）。
-   - 提示注册每 10 分钟后台计划任务时输入 Y 即可自动定时同步。
+   - 提示注册每 5 分钟后台计划任务时输入 Y 即可自动定时同步（采用 wscript 静默直调 Node，无黑框）。
 
    常用命令（PowerShell）：
    - 立即手动同步：.\sync-win.ps1 -Action sync
@@ -22,7 +22,7 @@ AI Workbench — Antigravity 团队共享额度同步客户端
    - 赋予执行权限：chmod +x sync.sh
    - 首次配对：./sync.sh setup http://127.0.0.1:13100
    - 手动同步：./sync.sh sync
-   - Linux 注册每 10 分钟 systemd 定时任务：./sync.sh install-timer
+   - Linux 注册每 5 分钟 systemd 定时任务：./sync.sh install-timer
    - 备案后切换域名：./sync.sh set-url https://你的域名
 
 隐私与离线说明：

@@ -19,13 +19,21 @@ function workbenchOrigin(value: string) {
   return /^[a-z0-9:.\[\]-]+$/i.test(url.host) ? url.origin : null;
 }
 
-function parseExtraProviders(raw: string): string[] {
+const MAX_ALLOWED_PROVIDERS = 20;
+
+function parseExtraProviders(raw: string): { providers: string[]; exceeded: boolean } {
   const unique = new Set<string>(["deepseek-official"]);
+  let exceeded = false;
   for (const part of raw.split(/[,，\s]+/)) {
     const clean = part.trim().toLowerCase();
-    if (clean && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(clean)) unique.add(clean);
+    if (!clean || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(clean) || unique.has(clean)) continue;
+    if (unique.size >= MAX_ALLOWED_PROVIDERS) {
+      exceeded = true;
+      continue;
+    }
+    unique.add(clean);
   }
-  return [...unique];
+  return { providers: [...unique], exceeded };
 }
 
 export default function DshConnectorPage() {
@@ -55,11 +63,12 @@ export default function DshConnectorPage() {
     return findScript.join("\n");
   }
 
+  const parsedProviders = parseExtraProviders(extraProviders);
+
   function setupCommand(mode: DshConnectorMode) {
     if (!validOrigin) return "";
-    const providers = parseExtraProviders(extraProviders);
-    const providerArg = providers.length > 1
-      ? ` -AllowProviders ${providers.map((p) => `'${p}'`).join(",")}`
+    const providerArg = parsedProviders.providers.length > 1
+      ? ` -AllowProviders ${parsedProviders.providers.map((p) => `'${p}'`).join(",")}`
       : "";
     return buildRunnerCommand(`-Action setup -Mode ${mode} -WorkbenchUrl '${validOrigin}'${providerArg}`);
   }
@@ -170,7 +179,7 @@ export default function DshConnectorPage() {
                     <span className="connector-step-num" aria-hidden="true">2</span>
                     <span className="connector-step-title">打开 Windows PowerShell 运行命令</span>
                   </div>
-                  <p className="connector-step-desc">点击下方复制按钮，粘贴到 PowerShell 窗口回车。本机若已配对过会自动免密钥升级并保持每 30 分钟按天增量同步，直接完成。</p>
+                  <p className="connector-step-desc">点击下方复制按钮，粘贴到 PowerShell 窗口回车。本机若已配对过会自动免密钥升级并保持每 5 分钟静默增量同步（无黑框、无变动自动跳过），直接完成。</p>
                   {!validOrigin && <p className="secondary-text" style={{ margin: 0 }}>请在下方「高级选项」中填写有效的 HTTPS 根地址或本机 SSH 隧道地址。</p>}
                   <textarea id={`dsh-windows-setup-${mode}`} className="connector-command" rows={4} readOnly value={setupCommand(mode)} onFocus={(event) => event.currentTarget.select()} />
                   <div className="detail-actions">
@@ -205,8 +214,9 @@ export default function DshConnectorPage() {
               <details className="connector-tunnel">
                 <summary>高级选项（防重算渠道白名单、站点地址与内网 SSH 隧道）</summary>
                 <div className="field">
-                  <label htmlFor={`dsh-extra-providers-${mode}`}>额外放行的 provider（默认仅 deepseek-official；已在工作台绑过的中转站请勿填入）</label>
+                  <label htmlFor={`dsh-extra-providers-${mode}`}>额外放行的 provider（默认仅 deepseek-official，最多额外 19 个；已在工作台绑过的中转站请勿填入）</label>
                   <input id={`dsh-extra-providers-${mode}`} value={extraProviders} onChange={(event) => { setExtraProviders(event.target.value); setCopied(null); }} placeholder="留空仅统计官号，例如：my-untracked-provider" autoComplete="off" spellCheck={false} />
+                  {parsedProviders.exceeded && <p className="secondary-text" style={{ margin: "4px 0 0", color: "var(--danger)" }}>已超过上限（含官方渠道最多 20 个），超出部分已自动截断。</p>}
                 </div>
                 <div className="field">
                   <label htmlFor={`dsh-workbench-url-${mode}`}>Windows 可访问的爱之家站点地址（默认当前站点）</label>

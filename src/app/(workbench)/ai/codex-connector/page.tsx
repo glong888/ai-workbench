@@ -147,7 +147,7 @@ export default function CodexConnectorPage() {
                     <span className="connector-step-num" aria-hidden="true">2</span>
                     <span className="connector-step-title">打开 Windows PowerShell 运行命令</span>
                   </div>
-                  <p className="connector-step-desc">点击下方复制按钮，粘贴到 PowerShell 窗口回车。本机若已配对过会自动免密钥原地升级并注册每 15 分钟后台计划任务，直接完成。</p>
+                  <p className="connector-step-desc">点击下方复制按钮，粘贴到 PowerShell 窗口回车。本机若已配对过会自动免密钥原地升级并注册每 5 分钟静默增量同步任务（无黑框、空闲降频），直接完成。</p>
                   {!validOrigin && <p className="secondary-text" style={{ margin: 0 }}>请在下方「高级选项」中填写有效的 HTTPS 根地址或本机 SSH 隧道地址。</p>}
                   <textarea id={`codex-windows-setup-${mode}`} className="connector-command" rows={4} readOnly value={setupCommand(mode)} onFocus={(event) => event.currentTarget.select()} />
                   <div className="detail-actions">

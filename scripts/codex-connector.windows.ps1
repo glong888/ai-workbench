@@ -13,7 +13,7 @@ param(
 
     [string] $CodexExe,
 
-    [int] $IntervalMinutes = 15,
+    [int] $IntervalMinutes = 5,
 
     [switch] $Quiet,
 
@@ -54,9 +54,25 @@ If the tool is unavailable or requires approval, report that and stop. Never ask
 
 function Get-Property($Object, [string] $Name) {
     if ($null -eq $Object) { return $null }
+    if ($Object -is [System.Collections.IDictionary]) {
+        if ($Object.Contains($Name)) { return ,$Object[$Name] }
+        return $null
+    }
     $property = $Object.PSObject.Properties[$Name]
     if ($null -ne $property) { return ,$property.Value }
     return $null
+}
+
+function Resolve-CodexHome([string] $ConfiguredHome = '') {
+    $raw = if (-not [string]::IsNullOrWhiteSpace($ConfiguredHome)) {
+        $ConfiguredHome.Trim()
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:CODEX_HOME)) {
+        $env:CODEX_HOME.Trim()
+    } else {
+        Join-Path $HOME '.codex'
+    }
+    try { return [IO.Path]::GetFullPath($raw) }
+    catch { return $raw }
 }
 
 function Get-InstallDirectory {
@@ -66,6 +82,177 @@ function Get-InstallDirectory {
 
 function Get-SettingsPath([string] $SelectedMode) {
     return Join-Path (Get-InstallDirectory) "$SelectedMode.json"
+}
+
+function Get-UsageCachePath([string] $SelectedMode) {
+    return Join-Path (Get-InstallDirectory) "usage-cache-$SelectedMode.json"
+}
+
+function Get-SyncStatePath([string] $SelectedMode) {
+    return Join-Path (Get-InstallDirectory) "sync-state-$SelectedMode.json"
+}
+
+function Get-SilentLauncherPath([string] $SelectedMode) {
+    return Join-Path (Get-InstallDirectory) "sync-$SelectedMode.vbs"
+}
+
+function Get-Sha256Hex([string] $Text) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes($Text)
+        $hash = $sha.ComputeHash($bytes)
+        return [BitConverter]::ToString($hash).Replace('-', '').ToLowerInvariant()
+    } finally {
+        $sha.Dispose()
+    }
+}
+
+function Get-StaggeredStartTime([int] $IntervalMins, [int] $SlotOffsetMins) {
+    $nowLocal = Get-Date
+    $baseHour = [DateTime]::new($nowLocal.Year, $nowLocal.Month, $nowLocal.Day, $nowLocal.Hour, 0, 0, $nowLocal.Kind)
+    $elapsedMins = [int][Math]::Floor(($nowLocal - $baseHour).TotalMinutes)
+    $slotMod = $SlotOffsetMins % $IntervalMins
+    $nextSlotMin = ([int][Math]::Floor($elapsedMins / $IntervalMins) * $IntervalMins) + $slotMod
+    $startTime = $baseHour.AddMinutes($nextSlotMin).AddSeconds(15)
+    while ($startTime -le $nowLocal.AddSeconds(20)) {
+        $startTime = $startTime.AddMinutes($IntervalMins)
+    }
+    return $startTime
+}
+
+function Write-SilentVbsLauncher([string] $VbsPath, [string] $CommandLine) {
+    $escaped = $CommandLine.Replace('"', '""')
+    $content = "Option Explicit`r`nDim shell, code`r`nSet shell = CreateObject(""WScript.Shell"")`r`ncode = shell.Run(""$escaped"", 0, True)`r`nWScript.Quit code`r`n"
+    $temporary = "$VbsPath.$([Guid]::NewGuid().ToString('N')).tmp"
+    try {
+        [IO.File]::WriteAllText($temporary, $content, [Text.Encoding]::Unicode)
+        if ([IO.File]::Exists($VbsPath)) {
+            [IO.File]::Replace($temporary, $VbsPath, [System.Management.Automation.Language.NullString]::Value)
+        } else { [IO.File]::Move($temporary, $VbsPath) }
+    } finally { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }
+}
+
+function Test-WscriptVbscriptAvailable([string] $WscriptExe, [string] $ProbeDir) {
+    if (-not [IO.File]::Exists($WscriptExe)) { return $false }
+    $probePath = Join-Path $ProbeDir "wsh-probe-$([Guid]::NewGuid().ToString('N')).vbs"
+    try {
+        $cmdExe = if ($env:ComSpec) { $env:ComSpec } else { [IO.Path]::Combine($env:WINDIR, 'System32\cmd.exe') }
+        $probeCmd = ("`"$cmdExe`" /d /c exit 42").Replace('"', '""')
+        $probeCode = "Option Explicit`r`nDim shell, code`r`nSet shell = CreateObject(""WScript.Shell"")`r`ncode = shell.Run(""$probeCmd"", 0, True)`r`nWScript.Quit code`r`n"
+        [IO.File]::WriteAllText($probePath, $probeCode, [Text.Encoding]::Unicode)
+        $start = [System.Diagnostics.ProcessStartInfo]::new()
+        $start.FileName = $WscriptExe
+        $start.Arguments = "//B //Nologo `"$probePath`""
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $proc = [System.Diagnostics.Process]::Start($start)
+        if ($null -eq $proc) { return $false }
+        try {
+            if (-not $proc.WaitForExit(5000)) {
+                try { $proc.Kill() } catch { }
+                return $false
+            }
+            return ($proc.ExitCode -eq 42)
+        } finally { $proc.Dispose() }
+    } catch {
+        return $false
+    } finally {
+        Remove-Item -LiteralPath $probePath -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Read-SyncState([string] $SelectedMode) {
+    $path = Get-SyncStatePath $SelectedMode
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+    try { return ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($path, [Text.Encoding]::UTF8)) -ErrorAction Stop }
+    catch { return $null }
+}
+
+function Write-SyncState([string] $SelectedMode, $StateObj) {
+    try {
+        $dir = Get-InstallDirectory
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return }
+        Write-ConnectorFile (Get-SyncStatePath $SelectedMode) (ConvertTo-Json -InputObject $StateObj -Compress -Depth 6) $false
+    } catch { }
+}
+
+function Try-ParseUtcIso($Value) {
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [DateTimeOffset]) { return $Value.ToUniversalTime() }
+    if ($Value -is [DateTime]) {
+        $dt = [DateTime]$Value
+        if ($dt.Kind -eq [DateTimeKind]::Local) { return [DateTimeOffset]::new($dt.ToUniversalTime(), [TimeSpan]::Zero) }
+        return [DateTimeOffset]::new([DateTime]::SpecifyKind($dt, [DateTimeKind]::Utc), [TimeSpan]::Zero)
+    }
+    if (-not ($Value -is [string]) -or [string]::IsNullOrWhiteSpace($Value)) { return $null }
+    $parsed = [DateTimeOffset]::MinValue
+    if ([DateTimeOffset]::TryParse($Value, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$parsed)) {
+        return $parsed.ToUniversalTime()
+    }
+    return $null
+}
+
+function Get-UsageRowsFingerprint($Rows) {
+    $sb = [Text.StringBuilder]::new()
+    $rowList = if ($null -ne $Rows) { @($Rows) } else { @() }
+    $sorted = @($rowList | Sort-Object { [string](Get-Property $_ 'date') }, { [string](Get-Property $_ 'model') })
+    foreach ($r in $sorted) {
+        if ($null -eq $r) { continue }
+        $null = $sb.Append([string](Get-Property $r 'date')).Append('|')
+        $null = $sb.Append([string](Get-Property $r 'model')).Append('|')
+        $null = $sb.Append((Get-LongProp $r 'requests')).Append('|')
+        $null = $sb.Append((Get-LongProp $r 'inputTokens')).Append('|')
+        $null = $sb.Append((Get-LongProp $r 'cachedInputTokens')).Append('|')
+        $null = $sb.Append((Get-LongProp $r 'outputTokens')).Append('|')
+        $null = $sb.Append((Get-LongProp $r 'reasoningOutputTokens')).Append('|')
+        $null = $sb.Append((Get-LongProp $r 'totalTokens')).Append("`n")
+    }
+    return Get-Sha256Hex ($sb.ToString())
+}
+
+function Get-CodexPayloadFingerprint($Quota, $UsageRows) {
+    $sb = [Text.StringBuilder]::new()
+    $null = $sb.Append('plan=').Append([string](Get-Property $Quota 'plan')).Append("`n")
+    $credits = Get-Property $Quota 'credits'
+    if ($null -ne $credits) {
+        $null = $sb.Append('credits=').Append([string](Get-Property $credits 'balance')).Append('|').Append([string](Get-Property $credits 'unlimited')).Append("`n")
+    }
+    $rawLimits = Get-Property $Quota 'limits'
+    $limits = if ($null -ne $rawLimits) { @(@($rawLimits) | Sort-Object { [string](Get-Property $_ 'id') }) } else { @() }
+    foreach ($lim in $limits) {
+        if ($null -eq $lim) { continue }
+        $null = $sb.Append('lim=').Append([string](Get-Property $lim 'id'))
+        foreach ($slotName in @('primary', 'secondary')) {
+            $slot = Get-Property $lim $slotName
+            if ($null -ne $slot) {
+                $used = Get-Property $slot 'usedPercent'
+                $usedStr = if ($null -ne $used) { ([double]$used).ToString('0.####', [Globalization.CultureInfo]::InvariantCulture) } else { '' }
+                $null = $sb.Append('|').Append($slotName).Append('=').Append($usedStr).Append(',').Append([string](Get-Property $slot 'durationMinutes')).Append(',').Append([string](Get-Property $slot 'resetAt'))
+            }
+        }
+        $null = $sb.Append("`n")
+    }
+    $null = $sb.Append('usage=').Append((Get-UsageRowsFingerprint $UsageRows))
+    return Get-Sha256Hex ($sb.ToString())
+}
+
+function Get-EarliestFutureResetIso($Quota, [DateTimeOffset] $NowUtc) {
+    $earliest = $null
+    $rawLimits = Get-Property $Quota 'limits'
+    $limits = if ($null -ne $rawLimits) { @($rawLimits) } else { @() }
+    foreach ($lim in $limits) {
+        if ($null -eq $lim) { continue }
+        foreach ($slotName in @('primary', 'secondary')) {
+            $slot = Get-Property $lim $slotName
+            if ($null -eq $slot) { continue }
+            $rt = Try-ParseUtcIso (Get-Property $slot 'resetAt')
+            if ($null -ne $rt -and $rt -gt $NowUtc) {
+                if ($null -eq $earliest -or $rt -lt $earliest) { $earliest = $rt }
+            }
+        }
+    }
+    if ($null -eq $earliest) { return $null }
+    return $earliest.ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [Globalization.CultureInfo]::InvariantCulture)
 }
 
 function Get-TaskName([string] $SelectedMode) {
@@ -94,16 +281,65 @@ function Get-LongProp($Object, [string] $Name) {
     return 0L
 }
 
-function Get-CodexSessionUsage([int] $LookbackDays = 8) {
+function Read-CachedCodexBuckets($Entry) {
+    $list = [System.Collections.Generic.List[object]]::new()
+    $rawBuckets = Get-Property $Entry 'buckets'
+    if ($null -ne $rawBuckets) {
+        foreach ($cb in @($rawBuckets)) {
+            if ($null -eq $cb) { continue }
+            $bDate = [string](Get-Property $cb 'date')
+            $bModel = [string](Get-Property $cb 'model')
+            if (-not $bDate -or -not $bModel) { continue }
+            $list.Add([ordered]@{
+                date = $bDate
+                model = $bModel
+                requests = Get-LongProp $cb 'requests'
+                inputTokens = Get-LongProp $cb 'inputTokens'
+                cachedInputTokens = Get-LongProp $cb 'cachedInputTokens'
+                outputTokens = Get-LongProp $cb 'outputTokens'
+                reasoningOutputTokens = Get-LongProp $cb 'reasoningOutputTokens'
+                totalTokens = Get-LongProp $cb 'totalTokens'
+            })
+        }
+    }
+    return ,($list.ToArray())
+}
+
+function Get-CodexSessionUsageScan([int] $LookbackDays = 8, [string] $CachePath = $null, [string] $ConfiguredCodexHome = '') {
     $result = [System.Collections.Generic.List[object]]::new()
+    $filesChanged = $false
+    $scanComplete = $true
     try {
-        $codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+        $codexHome = Resolve-CodexHome $ConfiguredCodexHome
         $searchRoots = @(@((Join-Path $codexHome 'sessions'), (Join-Path $codexHome 'archived_sessions')) | Where-Object { Test-Path -LiteralPath $_ -PathType Container })
-        if ($searchRoots.Count -eq 0) { return @() }
+        if ($searchRoots.Count -eq 0) { return @{ rows = @(); changed = $false; complete = $true } }
 
         $utcNow = [DateTimeOffset]::UtcNow
         $mtimeCutoff = $utcNow.AddDays(-($LookbackDays + 1)).UtcDateTime
         $dateCutoff = $utcNow.AddHours(8).AddDays(-($LookbackDays - 1)).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+
+        $prevFiles = @{}
+        $cacheUsable = $false
+        if ($CachePath -and (Test-Path -LiteralPath $CachePath -PathType Leaf)) {
+            try {
+                $rawCache = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($CachePath, [Text.Encoding]::UTF8)) -ErrorAction Stop
+                $cVer = Get-LongProp $rawCache 'version'
+                $cCutoff = [string](Get-Property $rawCache 'minDateCutoff')
+                $rawFilesNode = Get-Property $rawCache 'files'
+                if ($cVer -eq 2L -and $cCutoff -and $cCutoff -le $dateCutoff -and $null -ne $rawFilesNode) {
+                    foreach ($prop in $rawFilesNode.PSObject.Properties) {
+                        $prevFiles[$prop.Name] = $prop.Value
+                    }
+                    $cacheUsable = $true
+                }
+            } catch {
+                $prevFiles = @{}
+                $cacheUsable = $false
+            }
+        }
+
+        $nextFiles = @{}
+        $cacheDirty = -not $cacheUsable
         $agg = @{}
         $seenFileNames = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
@@ -111,139 +347,220 @@ function Get-CodexSessionUsage([int] $LookbackDays = 8) {
             $files = @(Get-ChildItem -LiteralPath $root -Filter '*.jsonl' -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTimeUtc -ge $mtimeCutoff } | Sort-Object LastWriteTimeUtc -Descending)
             foreach ($file in $files) {
                 if (-not $seenFileNames.Add($file.Name)) { continue }
-                $currentModel = 'codex'
-                $prevTotal = $null
-                $stream = $null
-                $reader = $null
-                try {
-                    $stream = [IO.FileStream]::new($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
-                    $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $true)
-                    while ($null -ne ($line = $reader.ReadLine())) {
-                        if ([string]::IsNullOrWhiteSpace($line)) { continue }
-                        if (-not ($line.Contains('"token_count"') -or $line.Contains('"turn_context"') -or $line.Contains('"session_meta"'))) { continue }
-                        try { $entry = ConvertFrom-Json -InputObject $line -ErrorAction Stop }
-                        catch { continue }
+                $fileKey = $file.FullName.ToLowerInvariant()
+                $mtimeTicksStr = [string]$file.LastWriteTimeUtc.Ticks
+                $fileLen = [long]$file.Length
 
-                        $entryType = [string](Get-Property $entry 'type')
-                        $payload = Get-Property $entry 'payload'
-                        if ($null -eq $payload) { continue }
-
-                        if ($entryType -eq 'turn_context' -or $entryType -eq 'session_meta') {
-                            $m = Get-Property $payload 'model'
-                            if ($m -is [string] -and -not [string]::IsNullOrWhiteSpace($m)) {
-                                $cleanModel = $m.Trim()
-                                if ($cleanModel.Length -gt 80) { $cleanModel = $cleanModel.Substring(0, 80) }
-                                $currentModel = $cleanModel
-                            }
-                            continue
-                        }
-
-                        if ($entryType -ne 'event_msg' -or ([string](Get-Property $payload 'type')) -ne 'token_count') { continue }
-                        $info = Get-Property $payload 'info'
-                        if ($null -eq $info) { continue }
-
-                        $infoModel = Get-Property $info 'model'
-                        if ($infoModel -is [string] -and -not [string]::IsNullOrWhiteSpace($infoModel)) {
-                            $cleanInfoModel = $infoModel.Trim()
-                            if ($cleanInfoModel.Length -gt 80) { $cleanInfoModel = $cleanInfoModel.Substring(0, 80) }
-                            $currentModel = $cleanInfoModel
-                        }
-
-                        $tot = Get-Property $info 'total_token_usage'
-                        $last = Get-Property $info 'last_token_usage'
-                        $lInput = 0L; $lCached = 0L; $lOutput = 0L; $lReasoning = 0L; $lTotal = 0L
-                        if ($null -ne $last) {
-                            $lInput = Get-LongProp $last 'input_tokens'
-                            $lCached = Get-LongProp $last 'cached_input_tokens'
-                            $lOutput = Get-LongProp $last 'output_tokens'
-                            $lReasoning = Get-LongProp $last 'reasoning_output_tokens'
-                            $lTotal = Get-LongProp $last 'total_tokens'
-                            if ($lTotal -le 0) { $lTotal = $lInput + $lOutput }
-                        }
-
-                        $dInput = 0L; $dCached = 0L; $dOutput = 0L; $dReasoning = 0L; $dTotal = 0L
-
-                        if ($null -ne $tot) {
-                            $cInput = Get-LongProp $tot 'input_tokens'
-                            $cCached = Get-LongProp $tot 'cached_input_tokens'
-                            $cOutput = Get-LongProp $tot 'output_tokens'
-                            $cReasoning = Get-LongProp $tot 'reasoning_output_tokens'
-                            $cTotal = Get-LongProp $tot 'total_tokens'
-                            if ($cTotal -le 0) { $cTotal = $cInput + $cOutput }
-
-                            if ($null -eq $prevTotal) {
-                                # First event in a file: prefer last_token_usage so resumed/forked sessions never double-count inherited totals.
-                                if ($lTotal -gt 0) {
-                                    $dInput = $lInput; $dCached = $lCached; $dOutput = $lOutput; $dReasoning = $lReasoning; $dTotal = $lTotal
-                                } else {
-                                    $dInput = $cInput; $dCached = $cCached; $dOutput = $cOutput; $dReasoning = $cReasoning; $dTotal = $cTotal
-                                }
-                            } elseif ($cTotal -eq $prevTotal.total -and $cInput -eq $prevTotal.input -and $cOutput -eq $prevTotal.output) {
-                                continue
-                            } elseif ($cTotal -gt $prevTotal.total) {
-                                $dInput = [Math]::Max(0L, $cInput - $prevTotal.input)
-                                $dCached = [Math]::Max(0L, $cCached - $prevTotal.cached)
-                                $dOutput = [Math]::Max(0L, $cOutput - $prevTotal.output)
-                                $dReasoning = [Math]::Max(0L, $cReasoning - $prevTotal.reasoning)
-                                $dTotal = [Math]::Max(0L, $cTotal - $prevTotal.total)
-                                if ($lTotal -gt 0 -and $dTotal -gt ($lTotal * 2) -and $dTotal -gt 2000000L) {
-                                    $dInput = $lInput; $dCached = $lCached; $dOutput = $lOutput; $dReasoning = $lReasoning; $dTotal = $lTotal
-                                }
-                            } else {
-                                if ($lTotal -gt 0) {
-                                    $dInput = $lInput; $dCached = $lCached; $dOutput = $lOutput; $dReasoning = $lReasoning; $dTotal = $lTotal
-                                } else {
-                                    $prevTotal = @{ input = $cInput; cached = $cCached; output = $cOutput; reasoning = $cReasoning; total = $cTotal }
-                                    continue
-                                }
-                            }
-                            $prevTotal = @{ input = $cInput; cached = $cCached; output = $cOutput; reasoning = $cReasoning; total = $cTotal }
-                        } elseif ($lTotal -gt 0) {
-                            $dInput = $lInput; $dCached = $lCached; $dOutput = $lOutput; $dReasoning = $lReasoning; $dTotal = $lTotal
-                        } else {
-                            continue
-                        }
-
-                        if ($dTotal -le 0) { continue }
-
-                        $tsRaw = Get-Property $entry 'timestamp'
-                        $eventTime = [DateTimeOffset]::new($file.LastWriteTimeUtc, [TimeSpan]::Zero)
-                        if ($tsRaw -is [string] -and -not [string]::IsNullOrWhiteSpace($tsRaw)) {
-                            $parsedTs = [DateTimeOffset]::MinValue
-                            if ([DateTimeOffset]::TryParse($tsRaw, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$parsedTs)) {
-                                $eventTime = $parsedTs.ToUniversalTime()
-                            }
-                        }
-                        $beijingDate = $eventTime.AddHours(8).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
-                        if ($beijingDate -lt $dateCutoff) { continue }
-
-                        $key = "$beijingDate|$currentModel"
-                        if (-not $agg.ContainsKey($key)) {
-                            $agg[$key] = @{
-                                date = $beijingDate
-                                model = $currentModel
-                                requests = 0L
-                                inputTokens = 0L
-                                cachedInputTokens = 0L
-                                outputTokens = 0L
-                                reasoningOutputTokens = 0L
-                                totalTokens = 0L
-                            }
-                        }
-                        $bucket = $agg[$key]
-                        $bucket.requests += 1L
-                        $bucket.inputTokens += $dInput
-                        $bucket.cachedInputTokens += $dCached
-                        $bucket.outputTokens += $dOutput
-                        $bucket.reasoningOutputTokens += $dReasoning
-                        $bucket.totalTokens += $dTotal
+                $cachedEntry = if ($cacheUsable -and $prevFiles.ContainsKey($fileKey)) { $prevFiles[$fileKey] } else { $null }
+                $hit = $false
+                $fileBuckets = @()
+                if ($null -ne $cachedEntry) {
+                    $cTicks = [string](Get-Property $cachedEntry 'mtimeTicks')
+                    $cLen = Get-LongProp $cachedEntry 'length'
+                    if ($cTicks -eq $mtimeTicksStr -and $cLen -eq $fileLen) {
+                        $hit = $true
+                        $fileBuckets = Read-CachedCodexBuckets $cachedEntry
                     }
-                } catch {
-                    # Ignore unreadable or rotating session files so quota upload always succeeds.
-                } finally {
-                    if ($null -ne $reader) { $reader.Dispose() }
-                    elseif ($null -ne $stream) { $stream.Dispose() }
                 }
+
+                $readOk = $hit
+                if (-not $hit) {
+                    $filesChanged = $true
+                    $fileAgg = @{}
+                    $currentModel = 'codex'
+                    $prevTotal = $null
+                    $stream = $null
+                    $reader = $null
+                    try {
+                        $stream = [IO.FileStream]::new($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+                        $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $true)
+                        while ($null -ne ($line = $reader.ReadLine())) {
+                            if ([string]::IsNullOrWhiteSpace($line)) { continue }
+                            if (-not ($line.Contains('"token_count"') -or $line.Contains('"turn_context"') -or $line.Contains('"session_meta"'))) { continue }
+                            try { $entry = ConvertFrom-Json -InputObject $line -ErrorAction Stop }
+                            catch { continue }
+
+                            $entryType = [string](Get-Property $entry 'type')
+                            $payload = Get-Property $entry 'payload'
+                            if ($null -eq $payload) { continue }
+
+                            if ($entryType -eq 'turn_context' -or $entryType -eq 'session_meta') {
+                                $m = Get-Property $payload 'model'
+                                if ($m -is [string] -and -not [string]::IsNullOrWhiteSpace($m)) {
+                                    $cleanModel = $m.Trim()
+                                    if ($cleanModel.Length -gt 80) { $cleanModel = $cleanModel.Substring(0, 80) }
+                                    $currentModel = $cleanModel
+                                }
+                                continue
+                            }
+
+                            if ($entryType -ne 'event_msg' -or ([string](Get-Property $payload 'type')) -ne 'token_count') { continue }
+                            $info = Get-Property $payload 'info'
+                            if ($null -eq $info) { continue }
+
+                            $infoModel = Get-Property $info 'model'
+                            if ($infoModel -is [string] -and -not [string]::IsNullOrWhiteSpace($infoModel)) {
+                                $cleanInfoModel = $infoModel.Trim()
+                                if ($cleanInfoModel.Length -gt 80) { $cleanInfoModel = $cleanInfoModel.Substring(0, 80) }
+                                $currentModel = $cleanInfoModel
+                            }
+
+                            $tot = Get-Property $info 'total_token_usage'
+                            $last = Get-Property $info 'last_token_usage'
+                            $lInput = 0L; $lCached = 0L; $lOutput = 0L; $lReasoning = 0L; $lTotal = 0L
+                            if ($null -ne $last) {
+                                $lInput = Get-LongProp $last 'input_tokens'
+                                $lCached = Get-LongProp $last 'cached_input_tokens'
+                                $lOutput = Get-LongProp $last 'output_tokens'
+                                $lReasoning = Get-LongProp $last 'reasoning_output_tokens'
+                                $lTotal = Get-LongProp $last 'total_tokens'
+                                if ($lTotal -le 0) { $lTotal = $lInput + $lOutput }
+                            }
+
+                            $dInput = 0L; $dCached = 0L; $dOutput = 0L; $dReasoning = 0L; $dTotal = 0L
+
+                            if ($null -ne $tot) {
+                                $cInput = Get-LongProp $tot 'input_tokens'
+                                $cCached = Get-LongProp $tot 'cached_input_tokens'
+                                $cOutput = Get-LongProp $tot 'output_tokens'
+                                $cReasoning = Get-LongProp $tot 'reasoning_output_tokens'
+                                $cTotal = Get-LongProp $tot 'total_tokens'
+                                if ($cTotal -le 0) { $cTotal = $cInput + $cOutput }
+
+                                if ($null -eq $prevTotal) {
+                                    # First event in a file: prefer last_token_usage so resumed/forked sessions never double-count inherited totals.
+                                    if ($lTotal -gt 0) {
+                                        $dInput = $lInput; $dCached = $lCached; $dOutput = $lOutput; $dReasoning = $lReasoning; $dTotal = $lTotal
+                                    } else {
+                                        $dInput = $cInput; $dCached = $cCached; $dOutput = $cOutput; $dReasoning = $cReasoning; $dTotal = $cTotal
+                                    }
+                                } elseif ($cTotal -eq $prevTotal.total -and $cInput -eq $prevTotal.input -and $cOutput -eq $prevTotal.output) {
+                                    continue
+                                } elseif ($cTotal -gt $prevTotal.total) {
+                                    $dInput = [Math]::Max(0L, $cInput - $prevTotal.input)
+                                    $dCached = [Math]::Max(0L, $cCached - $prevTotal.cached)
+                                    $dOutput = [Math]::Max(0L, $cOutput - $prevTotal.output)
+                                    $dReasoning = [Math]::Max(0L, $cReasoning - $prevTotal.reasoning)
+                                    $dTotal = [Math]::Max(0L, $cTotal - $prevTotal.total)
+                                    if ($lTotal -gt 0 -and $dTotal -gt ($lTotal * 2) -and $dTotal -gt 2000000L) {
+                                        $dInput = $lInput; $dCached = $lCached; $dOutput = $lOutput; $dReasoning = $lReasoning; $dTotal = $lTotal
+                                    }
+                                } else {
+                                    if ($lTotal -gt 0) {
+                                        $dInput = $lInput; $dCached = $lCached; $dOutput = $lOutput; $dReasoning = $lReasoning; $dTotal = $lTotal
+                                    } else {
+                                        $prevTotal = @{ input = $cInput; cached = $cCached; output = $cOutput; reasoning = $cReasoning; total = $cTotal }
+                                        continue
+                                    }
+                                }
+                                $prevTotal = @{ input = $cInput; cached = $cCached; output = $cOutput; reasoning = $cReasoning; total = $cTotal }
+                            } elseif ($lTotal -gt 0) {
+                                $dInput = $lInput; $dCached = $lCached; $dOutput = $lOutput; $dReasoning = $lReasoning; $dTotal = $lTotal
+                            } else {
+                                continue
+                            }
+
+                            if ($dTotal -le 0) { continue }
+
+                            $tsRaw = Get-Property $entry 'timestamp'
+                            $parsedEventUtc = Try-ParseUtcIso $tsRaw
+                            $eventTime = if ($null -ne $parsedEventUtc) { $parsedEventUtc } else { [DateTimeOffset]::new($file.LastWriteTimeUtc, [TimeSpan]::Zero) }
+                            $beijingDate = $eventTime.AddHours(8).ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+                            if ($beijingDate -lt $dateCutoff) { continue }
+
+                            $fKey = "$beijingDate|$currentModel"
+                            if (-not $fileAgg.ContainsKey($fKey)) {
+                                $fileAgg[$fKey] = [ordered]@{
+                                    date = $beijingDate
+                                    model = $currentModel
+                                    requests = 0L
+                                    inputTokens = 0L
+                                    cachedInputTokens = 0L
+                                    outputTokens = 0L
+                                    reasoningOutputTokens = 0L
+                                    totalTokens = 0L
+                                }
+                            }
+                            $fb = $fileAgg[$fKey]
+                            $fb.requests += 1L
+                            $fb.inputTokens += $dInput
+                            $fb.cachedInputTokens += $dCached
+                            $fb.outputTokens += $dOutput
+                            $fb.reasoningOutputTokens += $dReasoning
+                            $fb.totalTokens += $dTotal
+                        }
+                        $readOk = $true
+                        $fileBuckets = @($fileAgg.Values)
+                        $cacheDirty = $true
+                    } catch {
+                        # Never cache partial/failed reads; keep prior cached buckets (with old mtime/length) so next run retries.
+                        $readOk = $false
+                    } finally {
+                        if ($null -ne $reader) { $reader.Dispose() }
+                        elseif ($null -ne $stream) { $stream.Dispose() }
+                    }
+                }
+
+                if ($readOk) {
+                    $nextFiles[$fileKey] = [ordered]@{
+                        mtimeTicks = $mtimeTicksStr
+                        length = $fileLen
+                        buckets = @($fileBuckets)
+                    }
+                } elseif ($null -ne $cachedEntry) {
+                    $fileBuckets = Read-CachedCodexBuckets $cachedEntry
+                    $nextFiles[$fileKey] = [ordered]@{
+                        mtimeTicks = [string](Get-Property $cachedEntry 'mtimeTicks')
+                        length = Get-LongProp $cachedEntry 'length'
+                        buckets = @($fileBuckets)
+                    }
+                } else {
+                    $fileBuckets = @()
+                    $scanComplete = $false
+                }
+
+                foreach ($fb in @($fileBuckets)) {
+                    if ($fb.date -lt $dateCutoff) { continue }
+                    $key = "$($fb.date)|$($fb.model)"
+                    if (-not $agg.ContainsKey($key)) {
+                        $agg[$key] = [ordered]@{
+                            date = $fb.date
+                            model = $fb.model
+                            requests = 0L
+                            inputTokens = 0L
+                            cachedInputTokens = 0L
+                            outputTokens = 0L
+                            reasoningOutputTokens = 0L
+                            totalTokens = 0L
+                        }
+                    }
+                    $bucket = $agg[$key]
+                    $bucket.requests += [long]$fb.requests
+                    $bucket.inputTokens += [long]$fb.inputTokens
+                    $bucket.cachedInputTokens += [long]$fb.cachedInputTokens
+                    $bucket.outputTokens += [long]$fb.outputTokens
+                    $bucket.reasoningOutputTokens += [long]$fb.reasoningOutputTokens
+                    $bucket.totalTokens += [long]$fb.totalTokens
+                }
+            }
+        }
+
+        if ($CachePath) {
+            if (-not $cacheDirty -and $prevFiles.Count -ne $nextFiles.Count) {
+                $cacheDirty = $true
+            }
+            if ($cacheDirty) {
+                try {
+                    $cacheDir = [IO.Path]::GetDirectoryName($CachePath)
+                    if ($cacheDir -and (Test-Path -LiteralPath $cacheDir -PathType Container)) {
+                        $cachePayload = [ordered]@{
+                            version = 2
+                            minDateCutoff = $dateCutoff
+                            files = $nextFiles
+                        }
+                        Write-ConnectorFile $CachePath (ConvertTo-Json -InputObject $cachePayload -Compress -Depth 8) $false
+                    }
+                } catch { }
             }
         }
 
@@ -251,9 +568,13 @@ function Get-CodexSessionUsage([int] $LookbackDays = 8) {
             $result.Add($row)
         }
     } catch {
-        return @()
+        return @{ rows = @(); changed = $true; complete = $false }
     }
-    return $result.ToArray()
+    return @{ rows = $result.ToArray(); changed = $filesChanged; complete = $scanComplete }
+}
+
+function Get-CodexSessionUsage([int] $LookbackDays = 8) {
+    return (Get-CodexSessionUsageScan $LookbackDays $null '').rows
 }
 
 function Register-CodexSyncTask([string] $SelectedMode, [string] $InstalledScript, [int] $Minutes) {
@@ -266,7 +587,20 @@ function Register-CodexSyncTask([string] $SelectedMode, [string] $InstalledScrip
     }
     try { Unblock-File -LiteralPath $InstalledScript -ErrorAction SilentlyContinue } catch { }
     $workDir = [IO.Path]::GetDirectoryName($InstalledScript)
-    $argStr = "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File `"$InstalledScript`" -Action sync -Mode $SelectedMode -Quiet"
+    $psArgStr = "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File `"$InstalledScript`" -Action sync -Mode $SelectedMode -Quiet"
+    $wscriptExe = [IO.Path]::Combine($env:WINDIR, 'System32\wscript.exe')
+    $useVbs = Test-WscriptVbscriptAvailable $wscriptExe $workDir
+    if ($useVbs) {
+        $vbsPath = Get-SilentLauncherPath $SelectedMode
+        Write-SilentVbsLauncher $vbsPath "`"$psExe`" $psArgStr"
+        $actionPath = $wscriptExe
+        $actionArgs = "//B //Nologo `"$vbsPath`""
+    } else {
+        $actionPath = $psExe
+        $actionArgs = $psArgStr
+    }
+
+    $startTime = Get-StaggeredStartTime $clamped 1
 
     $service = New-Object -ComObject 'Schedule.Service'
     $service.Connect()
@@ -280,22 +614,26 @@ function Register-CodexSyncTask([string] $SelectedMode, [string] $InstalledScrip
     $taskDef.Settings.StopIfGoingOnBatteries = $false
     $taskDef.Settings.StartWhenAvailable = $true
     $taskDef.Settings.MultipleInstances = 2
-    $taskDef.Settings.ExecutionTimeLimit = 'PT5M'
+    $taskDef.Settings.ExecutionTimeLimit = 'PT4M'
 
     $trigger = $taskDef.Triggers.Create(1)
-    $trigger.StartBoundary = [DateTime]::Now.AddMinutes(1).ToString('yyyy-MM-ddTHH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
+    $trigger.StartBoundary = $startTime.ToString('yyyy-MM-ddTHH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
     $trigger.Enabled = $true
     $trigger.Repetition.Interval = "PT${clamped}M"
     $trigger.Repetition.StopAtDurationEnd = $false
 
     $action = $taskDef.Actions.Create(0)
-    $action.Path = $psExe
-    $action.Arguments = $argStr
+    $action.Path = $actionPath
+    $action.Arguments = $actionArgs
     $action.WorkingDirectory = $workDir
 
     # 6 = TASK_CREATE_OR_UPDATE, 3 = TASK_LOGON_INTERACTIVE_TOKEN (no admin required)
     $null = $rootFolder.RegisterTaskDefinition($taskName, $taskDef, 6, $null, $null, 3)
-    Write-Host "已注册 Windows 计划任务 '$taskName'（每 $clamped 分钟后台静默同步额度与用量）。" -ForegroundColor Green
+    if ($useVbs) {
+        Write-Host "已注册 Windows 计划任务 '$taskName'（每 $clamped 分钟通过 wscript 静默增量同步额度与用量，无黑框）。" -ForegroundColor Green
+    } else {
+        Write-Host "已注册 Windows 计划任务 '$taskName'（每 $clamped 分钟通过 PowerShell 后台增量同步额度与用量，因 VBScript 启动器探测失败已自动回退）。" -ForegroundColor Green
+    }
     return $true
 }
 
@@ -308,6 +646,7 @@ function Unregister-CodexSyncTask([string] $SelectedMode) {
         $service.GetFolder('\').DeleteTask($taskName, 0)
         Write-Host "已移除 Windows 计划任务 '$taskName'。"
     } catch { }
+    Remove-Item -LiteralPath (Get-SilentLauncherPath $SelectedMode) -Force -ErrorAction SilentlyContinue
 }
 
 function Write-ConnectorFile([string] $Path, [string] $Text, [bool] $Bom) {
@@ -403,7 +742,7 @@ function Get-CodexPath([string] $ExplicitPath) {
     throw '找不到官方 Codex CLI。请在 Codex 官方文档安装 Windows CLI，然后重新运行此安装程序：https://developers.openai.com/codex/cli'
 }
 
-function Start-CodexAppServer([string] $CodexPath) {
+function Start-CodexAppServer([string] $CodexPath, [string] $CodexHome = '') {
     $start = [System.Diagnostics.ProcessStartInfo]::new()
     if ($CodexPath.EndsWith('.cmd', [StringComparison]::OrdinalIgnoreCase)) {
         $start.FileName = if ($env:ComSpec) { $env:ComSpec } else { 'cmd.exe' }
@@ -421,6 +760,9 @@ function Start-CodexAppServer([string] $CodexPath) {
     $start.StandardOutputEncoding = [Text.Encoding]::UTF8
     $start.EnvironmentVariables['HOME'] = $HOME
     $start.EnvironmentVariables['USERPROFILE'] = $HOME
+    if (-not [string]::IsNullOrWhiteSpace($CodexHome)) {
+        $start.EnvironmentVariables['CODEX_HOME'] = $CodexHome
+    }
     foreach ($name in @($start.EnvironmentVariables.Keys)) {
         if ($name -notmatch '^(path|home|userprofile|username|userdomain|userdnsdomain|computername|sessionname|appdata|localappdata|systemroot|windir|systemdrive|comspec|temp|tmp|public|programfiles(\(x86\))?|commonprogramfiles(\(x86\))?|programdata|homedrive|homepath|os|number_of_processors|processor_architecture|processor_identifier|processor_level|processor_revision|pathext|codex_home|https?_proxy|all_proxy|no_proxy|ssl_cert_(file|dir)|codex_ca_certificate)$') {
             $start.EnvironmentVariables.Remove($name)
@@ -476,8 +818,8 @@ function Test-WorkbenchConnection([string] $Origin) {
     throw '这台电脑无法连接 Workbench。请先用本机浏览器打开该地址，使用 SSH 隧道时请保持连接。'
 }
 
-function Get-OfficialQuota([string] $CodexPath, [string] $ExpectedFingerprint, [string] $HmacKey) {
-    $process = Start-CodexAppServer $CodexPath
+function Get-OfficialQuota([string] $CodexPath, [string] $ExpectedFingerprint, [string] $HmacKey, [string] $CodexHome = '') {
+    $process = Start-CodexAppServer $CodexPath $CodexHome
     $deadline = [DateTime]::UtcNow.AddSeconds(20)
     try {
         Send-Rpc $process @{ id = 1; method = 'initialize'; params = @{ clientInfo = @{ name = 'ai_workbench_local_quota'; title = 'AI Workbench'; version = '0.1.0' } } }
@@ -614,8 +956,35 @@ function Get-PlainToken($Config) {
     return $token
 }
 
-function Send-Snapshot([string] $SelectedMode, $Config, [string] $Token, $VerifiedSample = $null) {
+function Send-Snapshot([string] $SelectedMode, $Config, [string] $Token, $VerifiedSample = $null, [bool] $Background = $false) {
     $now = [DateTimeOffset]::UtcNow
+    $usageRows = @()
+    $usageHash = ''
+    $prevState = $null
+
+    $cfgCodexHome = [string](Get-Property $Config 'codexHome')
+    $usageComplete = $true
+    if ($SelectedMode -eq 'local') {
+        $scan = Get-CodexSessionUsageScan 8 (Get-UsageCachePath $SelectedMode) $cfgCodexHome
+        $usageRows = @($scan.rows)
+        $usageComplete = [bool]$scan.complete
+        $usageHash = Get-UsageRowsFingerprint $usageRows
+        $prevState = Read-SyncState $SelectedMode
+        if ($Background -and $null -eq $VerifiedSample -and $null -ne $prevState) {
+            $lastUsageHash = [string](Get-Property $prevState 'lastUsageHash')
+            $lastQuotaCheck = Try-ParseUtcIso (Get-Property $prevState 'lastQuotaCheckUtc')
+            $lastUploaded = Try-ParseUtcIso (Get-Property $prevState 'lastUploadedUtc')
+            $nextReset = Try-ParseUtcIso (Get-Property $prevState 'nextResetUtc')
+            $usageChanged = ($scan.changed -or ($usageHash -ne $lastUsageHash))
+            $resetPassed = ($null -ne $nextReset -and $now -ge $nextReset)
+            $heartbeatDue = ($null -eq $lastUploaded -or ($now - $lastUploaded).TotalMinutes -ge 30.0)
+            $quotaCheckDue = ($null -eq $lastQuotaCheck -or ($now - $lastQuotaCheck).TotalMinutes -ge 15.0)
+            if (-not $usageChanged -and -not $resetPassed -and -not $heartbeatDue -and -not $quotaCheckDue) {
+                return @{ status = 'skipped-idle'; sampledAt = $now.ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [Globalization.CultureInfo]::InvariantCulture) }
+            }
+        }
+    }
+
     if ($SelectedMode -eq 'mock') {
         $quota = @{ plan = 'plus'; limits = @(@{
             id = 'codex'
@@ -624,10 +993,33 @@ function Send-Snapshot([string] $SelectedMode, $Config, [string] $Token, $Verifi
         }); credits = $null }
     } else {
         $sample = $VerifiedSample
-        if ($null -eq $sample) { $sample = Get-OfficialQuota ([string]$Config.codexPath) ([string]$Config.fingerprint) ([string]$Config.bindingKey) }
+        if ($null -eq $sample) { $sample = Get-OfficialQuota ([string]$Config.codexPath) ([string]$Config.fingerprint) ([string]$Config.bindingKey) $cfgCodexHome }
         $quota = $sample.quota
         $now = $sample.sampledAt
     }
+
+    $payloadHash = ''
+    $nextResetIso = $null
+    if ($SelectedMode -eq 'local') {
+        $payloadHash = Get-CodexPayloadFingerprint $quota $usageRows
+        $nextResetIso = Get-EarliestFutureResetIso $quota $now
+        if ($Background -and $null -eq $VerifiedSample -and $null -ne $prevState) {
+            $lastPayloadHash = [string](Get-Property $prevState 'lastPayloadHash')
+            $lastUploaded = Try-ParseUtcIso (Get-Property $prevState 'lastUploadedUtc')
+            if ($payloadHash -eq $lastPayloadHash -and $null -ne $lastUploaded -and ($now - $lastUploaded).TotalMinutes -lt 30.0) {
+                Write-SyncState $SelectedMode ([ordered]@{
+                    version = 1
+                    lastQuotaCheckUtc = $now.ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [Globalization.CultureInfo]::InvariantCulture)
+                    nextResetUtc = $nextResetIso
+                    lastUsageHash = $usageHash
+                    lastPayloadHash = $lastPayloadHash
+                    lastUploadedUtc = $lastUploaded.ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [Globalization.CultureInfo]::InvariantCulture)
+                })
+                return @{ status = 'skipped-unchanged'; sampledAt = $now.ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [Globalization.CultureInfo]::InvariantCulture) }
+            }
+        }
+    }
+
     $payloadObj = @{
         version = 1
         mode = $SelectedMode
@@ -637,8 +1029,7 @@ function Send-Snapshot([string] $SelectedMode, $Config, [string] $Token, $Verifi
     }
     if ($SelectedMode -eq 'local') {
         $payloadObj.deviceId = Get-DeviceId
-        $usageRows = @(Get-CodexSessionUsage 8)
-        if ($usageRows.Count -gt 0) {
+        if ($usageComplete -and $usageRows.Count -gt 0) {
             $payloadObj.usage = $usageRows
         }
     }
@@ -650,7 +1041,18 @@ function Send-Snapshot([string] $SelectedMode, $Config, [string] $Token, $Verifi
         $receipt = Invoke-RestMethod -UseBasicParsing -Method Post -Uri $uri -Headers $headers -ContentType 'application/json; charset=utf-8' -Body $bodyBytes -TimeoutSec 15 -MaximumRedirection 0 -ErrorAction Stop
         $receiptStatus = Get-Property $receipt 'status'
         if ($receiptStatus -notin @('stored', 'ignored')) { throw 'Workbench 返回了无法识别的收件状态。' }
-        return @{ status = $receiptStatus; sampledAt = $now.ToString('yyyy-MM-ddTHH:mm:ss.fffZ') }
+        $sampledIso = $now.ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [Globalization.CultureInfo]::InvariantCulture)
+        if ($SelectedMode -eq 'local') {
+            Write-SyncState $SelectedMode ([ordered]@{
+                version = 1
+                lastQuotaCheckUtc = $sampledIso
+                nextResetUtc = $nextResetIso
+                lastUsageHash = $usageHash
+                lastPayloadHash = $payloadHash
+                lastUploadedUtc = $sampledIso
+            })
+        }
+        return @{ status = $receiptStatus; sampledAt = $sampledIso }
     } catch {
         $status = 0
         try { $status = [int]$_.Exception.Response.StatusCode } catch { }
@@ -662,11 +1064,26 @@ function Send-Snapshot([string] $SelectedMode, $Config, [string] $Token, $Verifi
     }
 }
 
-function Invoke-Sync([string] $SelectedMode) {
+function Invoke-Sync([string] $SelectedMode, [bool] $Background = $false, [bool] $PersistMissingCodexHome = $false) {
     $config = Get-Configuration $SelectedMode
     $token = Get-PlainToken $config
-    try { return Send-Snapshot $SelectedMode $config $token }
-    finally { $token = $null }
+    try {
+        $receipt = Send-Snapshot $SelectedMode $config $token $null $Background
+        if ($PersistMissingCodexHome -and $SelectedMode -eq 'local' -and [string]::IsNullOrWhiteSpace([string](Get-Property $config 'codexHome'))) {
+            $updatedSettings = [ordered]@{
+                version = 1
+                mode = [string](Get-Property $config 'mode')
+                origin = [string](Get-Property $config 'origin')
+                tokenProtected = [string](Get-Property $config 'tokenProtected')
+                fingerprint = [string](Get-Property $config 'fingerprint')
+                bindingKey = [string](Get-Property $config 'bindingKey')
+                codexPath = [string](Get-Property $config 'codexPath')
+                codexHome = Resolve-CodexHome ''
+            }
+            Write-ConnectorFile (Get-SettingsPath $SelectedMode) ($updatedSettings | ConvertTo-Json -Compress) $false
+        }
+        return $receipt
+    } finally { $token = $null }
 }
 
 function Test-McpEntry([string] $CodexPath, [string] $ShellPath, [string[]] $LaunchArgs) {
@@ -709,7 +1126,7 @@ function Setup-Connector([string] $SelectedMode, [string] $SiteUrl) {
                 if ([IO.Path]::GetFullPath($PSCommandPath) -ne [IO.Path]::GetFullPath($installedScript)) {
                     Write-ConnectorFile $installedScript ([IO.File]::ReadAllText($PSCommandPath)) $true
                 }
-                $receipt = Invoke-Sync $SelectedMode
+                $receipt = Invoke-Sync $SelectedMode $false $true
                 $taskRegistered = $false
                 if (-not $SkipTask -and $SelectedMode -eq 'local' -and [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
                     try {
@@ -718,7 +1135,7 @@ function Setup-Connector([string] $SelectedMode, [string] $SiteUrl) {
                         Write-Warning "自动注册 Windows 计划任务失败（不影响本次同步）：$($_.Exception.Message)"
                     }
                 }
-                $msg = if ($taskRegistered) { '检测到本机已配对，已自动更新脚本、注册 15 分钟定时任务并完成同步（免重配密钥）' } else { '检测到本机已配对，已自动更新脚本并完成同步（免重配密钥）' }
+                $msg = if ($taskRegistered) { "检测到本机已配对，已自动更新脚本、注册每 $IntervalMinutes 分钟静默定时任务并完成同步（免重配密钥）" } else { '检测到本机已配对，已自动更新脚本并完成同步（免重配密钥）' }
                 Write-Host "${msg}。上传回执 $($receipt | ConvertTo-Json -Compress)" -ForegroundColor Green
                 return
             } catch {
@@ -741,11 +1158,12 @@ function Setup-Connector([string] $SelectedMode, [string] $SiteUrl) {
     try { $random.GetBytes($randomBytes) }
     finally { $random.Dispose() }
     $bindingKey = [Convert]::ToBase64String($randomBytes).TrimEnd([char]'=').Replace('+', '-').Replace('/', '_')
+    $resolvedCodexHome = Resolve-CodexHome ''
     $fingerprint = ''
     $verified = $null
     if ($SelectedMode -eq 'local') {
         Write-Host '正在使用官方 Codex App Server 验证 Plus 登录和读取额度…'
-        $verified = Get-OfficialQuota $codexPath '' $bindingKey
+        $verified = Get-OfficialQuota $codexPath '' $bindingKey $resolvedCodexHome
         $fingerprint = $verified.fingerprint
     }
 
@@ -765,6 +1183,7 @@ function Setup-Connector([string] $SelectedMode, [string] $SiteUrl) {
         fingerprint = $fingerprint
         bindingKey = $bindingKey
         codexPath = $codexPath
+        codexHome = $resolvedCodexHome
     }
     # Verify the key and mode before saving a pairing or changing Codex configuration.
     $receipt = Send-Snapshot $SelectedMode ([pscustomobject]$settings) $token $verified
@@ -816,7 +1235,7 @@ function Install-TaskAndSync([string] $SelectedMode) {
     } catch {
         Write-Warning "自动注册 Windows 计划任务失败（仍会继续本次同步）：$($_.Exception.Message)"
     }
-    $receipt = Invoke-Sync $SelectedMode
+    $receipt = Invoke-Sync $SelectedMode $false $true
     $statusText = if ($taskRegistered) { '已完成升级、注册定时任务并同步' } else { '已更新脚本并完成本次同步' }
     Write-Host "${statusText}。上传回执 $($receipt | ConvertTo-Json -Compress)" -ForegroundColor Green
 }
@@ -883,10 +1302,10 @@ try {
         'setup' { Setup-Connector $Mode $WorkbenchUrl }
         'sync' {
             try {
-                $receipt = Invoke-Sync $Mode | ConvertTo-Json -Compress
+                $receipt = Invoke-Sync $Mode ([bool]$Quiet) | ConvertTo-Json -Compress
                 if (-not $Quiet) { Write-Host $receipt }
             } catch {
-                if ($Quiet) { exit 0 }
+                if ($Quiet) { exit 1 }
                 throw
             }
         }

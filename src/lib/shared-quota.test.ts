@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,7 +16,7 @@ import { closeIdentity, getIdentityDb, getTodayChampion, setLogin, updateTeamAli
 import { pruneSharedQuotaHistory } from "@/db/shared-quota";
 import { createAccount } from "@/db/repositories";
 import { saveUsageScan } from "@/db/usage-analytics";
-import { BUCKET_MS, computeCanonicalBucketCostUsd } from "@/lib/shared-quota";
+import { BUCKET_MS, computeCanonicalBucketCostUsd, evaluateMemberSyncStatus, QUOTA_SYNC_LAG_GRACE_MS } from "@/lib/shared-quota";
 import { checkAndNotifyDailyChampion } from "@/lib/sync/daily-champion";
 import { CODEX_ANALYTICS_ACCOUNT_ID } from "@/lib/usage-analytics";
 import { inWorkspace } from "@/lib/workspace";
@@ -786,5 +786,127 @@ describe("shared quota pricing & attribution", () => {
     vi.setSystemTime(new Date("2026-12-06T15:50:00.000Z"));
     await checkAndNotifyDailyChampion("Asia/Shanghai", "https://ai.ximulong.cn");
     expect(getTodayChampion("2026-12-06")?.userId).toBe(codexUserId);
+  });
+
+  it("allows 8-minute shared-quota sync lag grace and enforces 5-minute staggered silent client defaults", async () => {
+    expect(QUOTA_SYNC_LAG_GRACE_MS).toBe(8 * 60 * 1000);
+    const cycleSampledAtMs = Date.parse("2026-12-07T10:10:00.000Z");
+    const nowMs = Date.parse("2026-12-07T10:11:00.000Z");
+
+    expect(
+      evaluateMemberSyncStatus(
+        { lastSyncedAt: new Date(cycleSampledAtMs - 6 * 60 * 1000).toISOString() },
+        { isActive: true, nowMs, cycleResetAtMs: null, cycleSampledAtMs },
+      ),
+    ).toBe("synced");
+    expect(
+      evaluateMemberSyncStatus(
+        { lastSyncedAt: new Date(cycleSampledAtMs - 9 * 60 * 1000).toISOString() },
+        { isActive: true, nowMs, cycleResetAtMs: null, cycleSampledAtMs },
+      ),
+    ).toBe("stale");
+
+    // Verify agy-quota-sync scan cache gracefully handles corrupt JSON, validates cached event rows, and preserves role-based pricing
+    const syncMod = await import("../../scripts/agy-quota-sync/sync.mjs");
+    const pricingMod = await import("../../scripts/agy-quota-sync/lib/pricing.mjs");
+    const fakeTarget = join(directory, "agy-cache-test");
+    const convDir = join(fakeTarget, "conversations");
+    mkdirSync(convDir, { recursive: true });
+    const cachePath = join(directory, "scan-cache.json");
+    writeFileSync(cachePath, "{corrupt-json", "utf8");
+    const res = syncMod.collectUsageBuckets([{ source: "cli", dir: fakeTarget }], {
+      minTimestampMs: nowMs - 8 * 86_400_000,
+      maxTimestampMs: nowMs,
+      rates: {},
+      cachePath,
+    });
+    expect(res).toMatchObject({ buckets: [], scannedDbs: 0, cachedDbs: 0, eventsCount: 0 });
+    expect(JSON.parse(readFileSync(cachePath, "utf8"))).toEqual({ version: 2, files: {} });
+
+    // Role preservation & corrupt row rejection in cache
+    const fakeDbPath = join(convDir, "conv-role-test.db");
+    writeFileSync(fakeDbPath, "", "utf8");
+    const st = (await import("node:fs")).statSync(fakeDbPath);
+    const cacheKey = process.platform === "win32" ? fakeDbPath.toLowerCase() : fakeDbPath;
+    const rates = pricingMod.createPricingStore(join(directory, "pricing")).get().rates;
+    const billedAt = nowMs - 60_000;
+    const expectedExecCost = pricingMod.estimateCost(
+      { model: "Orchestrator", role: "execution", inputTokens: 1_000_000, cacheReadTokens: 0, outputTokens: 0 },
+      rates,
+      { pricingMode: "standard" },
+    );
+    const expectedPlannerCost = pricingMod.estimateCost(
+      { model: "Orchestrator", role: "planner", inputTokens: 1_000_000, cacheReadTokens: 0, outputTokens: 0 },
+      rates,
+      { pricingMode: "standard" },
+    );
+    expect(expectedExecCost).not.toBeNull();
+    expect(expectedExecCost).not.toBe(expectedPlannerCost);
+
+    writeFileSync(cachePath, JSON.stringify({
+      version: 2,
+      files: {
+        [cacheKey]: {
+          dbMtimeMs: Math.trunc(st.mtimeMs),
+          dbSize: st.size,
+          walMtimeMs: 0,
+          walSize: 0,
+          minCachedMs: nowMs - 8 * 86_400_000,
+          events: [["req-exec-1", billedAt, "Orchestrator", "execution", 1_000_000, 0, 0]],
+        },
+      },
+    }), "utf8");
+    const cachedHit = syncMod.collectUsageBuckets([{ source: "cli", dir: fakeTarget }], {
+      minTimestampMs: nowMs - 8 * 86_400_000,
+      maxTimestampMs: nowMs,
+      rates,
+      cachePath,
+    });
+    expect(cachedHit.cachedDbs).toBe(1);
+    expect(cachedHit.scannedDbs).toBe(0);
+    expect(cachedHit.buckets).toHaveLength(1);
+    expect(cachedHit.buckets[0].costUsd).toBeCloseTo(expectedExecCost!, 5);
+
+    // Corrupt token field ("bad") in cached entry must be rejected as cache miss (never emit NaN)
+    writeFileSync(cachePath, JSON.stringify({
+      version: 2,
+      files: {
+        [cacheKey]: {
+          dbMtimeMs: Math.trunc(st.mtimeMs),
+          dbSize: st.size,
+          walMtimeMs: 0,
+          walSize: 0,
+          minCachedMs: nowMs - 8 * 86_400_000,
+          events: [["req-bad-1", billedAt, "Gemini 4 Neon", "", "bad", 0, 0]],
+        },
+      },
+    }), "utf8");
+    const badRes = syncMod.collectUsageBuckets([{ source: "cli", dir: fakeTarget }], {
+      minTimestampMs: nowMs - 8 * 86_400_000,
+      maxTimestampMs: nowMs,
+      rates,
+      cachePath,
+    });
+    expect(badRes.cachedDbs).toBe(0);
+    expect(badRes.scannedDbs).toBe(1);
+    expect(badRes.buckets).toEqual([]);
+
+    // Verify all 4 Windows connector scripts default to 5 minutes, stagger slots 0..3, probe WSH, and forward VBS exit code
+    const checks = [
+      { file: "scripts/agy-quota-sync/sync-win.ps1", slot: "-SlotOffsetMins 0", intervalRe: /\$IntervalMinutes\s*=\s*5\b/ },
+      { file: "scripts/codex-connector.windows.ps1", slot: "Get-StaggeredStartTime $clamped 1", intervalRe: /\$IntervalMinutes\s*=\s*5\b/ },
+      { file: "scripts/workbuddy-connector.windows.ps1", slot: "Get-StaggeredStartTime $clamped 2", intervalRe: /\$IntervalMinutes\s*=\s*5\b/ },
+      { file: "scripts/dsh-connector.windows.ps1", slot: "Get-StaggeredStartTime $clamped 3", intervalRe: /\$IntervalMinutes\s*=\s*5\b/ },
+    ];
+    for (const item of checks) {
+      const text = readFileSync(join(process.cwd(), item.file), "utf8");
+      expect(text).toMatch(item.intervalRe);
+      expect(text).toContain(item.slot);
+      expect(text).toContain("wscript.exe");
+      expect(text).toContain("WScript.Quit code");
+      expect(text).toContain("Test-WscriptVbscriptAvailable");
+      expect(text).toContain("[Text.Encoding]::Unicode");
+      expect(text).toContain("ExecutionTimeLimit = 'PT4M'");
+    }
   });
 });
