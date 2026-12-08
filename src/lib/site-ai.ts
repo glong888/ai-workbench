@@ -510,7 +510,7 @@ export async function callSiteAiSkillCompare(
     renderMode: options.renderMode,
     endpoint: normalizedEndpoint,
     model: config.model,
-    v: 4,
+    v: 5,
   });
 
   if (!options.bypassCache) {
@@ -551,7 +551,8 @@ export async function callSiteAiSkillCompare(
   const baselineSystem = isHtml
     ? [
         "你是一个普通 AI 助手（未加载任何设计 Skill）。",
-        "根据用户需求，直接输出一个自包含的 HTML 片段（仅用内联 <style> 和 HTML，严禁 <script>、外部 CDN 字体、外部图片 URL 或表单提交），展示默认常见风格的页面效果。",
+        "根据用户需求，直接输出一个自包含的 HTML 片段（仅用内联 <style> 和纯 HTML，严禁 <script>、<svg>、外部 CDN 字体、外部图片 URL 或表单提交），展示默认常见风格的页面效果。",
+        "页面需适配 520px~600px 预览窗口、高度尽量控制在 440px 内完整呈现。",
         "严格只输出 HTML 代码本身，不要解释。",
       ].join("\n")
     : [
@@ -562,7 +563,11 @@ export async function callSiteAiSkillCompare(
   const withSkillSystem = isHtml
     ? [
         `你现在已启用专项 Skill「${safeSkillTitle}」。请严格遵守下方 <skill_specification> 中的全部美学、版式、约束与反模板化原则来完成用户需求。`,
-        "输出要求：生成一个高辨识度、精致且自包含的 HTML 片段（仅用内联 <style> 与纯 HTML/内联 SVG，严禁 <script>、外部字体/CSS/图片外链或表单提交），严格只输出 HTML 代码本身，不要解释。",
+        "硬性渲染与沙箱约束（必须 100% 遵守，否则预览会被裁切或丢失元素）：",
+        "1. 仅使用内联 <style> 与纯语义 HTML（div/span/h1-h3/p/table/ul 等），严禁使用 <svg>、<script>、<iframe>、外部字体/CSS/图片链接（沙箱会剥离 <svg>，请改用纯 CSS 色块、状态圆点、进度条、等宽数字与细线边框表达图标和数据可视化）；",
+        "2. 必须面向 520px~600px 宽的并排对比视口精细排版：最外层容器 `width: 100%; max-width: 560px; margin: 0 auto;`；所有网格列加 `min-width: 0`，禁止固定宽超 520px 或文字横向溢出截断，整体高度控制在 420px~460px 内一屏完整展示；",
+        "3. 用高对比度、真实业务数据、等宽数字（tabular-nums）、清晰的 1px 细线层次和唯一视觉焦点拉开与普通模板的质感差距。",
+        "4. 严格只输出 HTML 代码本身，不要解释。",
         "<skill_specification>",
         safeSkillBody,
         "</skill_specification>",

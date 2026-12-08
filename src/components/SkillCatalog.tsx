@@ -556,7 +556,7 @@ export function SkillCatalog() {
       )}
 
       {demoModal && (
-        <Modal title={`效果对比 · ${demoModal.title}`} size="wide" onClose={closeDemoModal}>
+        <Modal title={`效果对比 · ${demoModal.title}`} size="xl" onClose={closeDemoModal}>
           {demoModal.loading ? (
             <div className={styles.skillDemoStage}>
               <p className="secondary-text">正在加载完整效果对比…</p>

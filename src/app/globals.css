@@ -320,6 +320,7 @@ html:has(.modal[open]) { overflow: hidden; }
 .modal::backdrop { background: rgb(18 32 34 / 42%); backdrop-filter: blur(2px); }
 .modal { width: min(580px, calc(100% - 32px)); max-height: min(780px, 90dvh); overflow: auto; overscroll-behavior: contain; padding: 0; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); }
 .modal.modal-wide { width: min(740px, calc(100% - 28px)); max-height: min(820px, 92dvh); }
+.modal.modal-xl { width: min(1260px, calc(100% - 28px)); max-height: min(920px, 94dvh); }
 .modal-header { display: flex; align-items: center; justify-content: space-between; padding: 18px 22px; border-bottom: 1px solid var(--line); }
 .release-notes { display: grid; gap: 18px; padding: 18px 22px; }
 .release-note + .release-note { border-top: 1px solid var(--line); padding-top: 18px; }

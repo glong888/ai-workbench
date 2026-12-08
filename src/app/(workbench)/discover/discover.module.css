@@ -1116,8 +1116,12 @@
 .skillCompareGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: 16px;
   align-items: start;
+}
+
+.skillCompareStack {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .skillCompareCol {
@@ -1145,11 +1149,15 @@
 
 .skillHtmlIframe {
   width: 100%;
-  height: 410px;
+  height: 470px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: #ffffff;
   display: block;
+}
+
+.skillCompareStack .skillHtmlIframe {
+  height: 520px;
 }
 
 .skillSlideStageWrap {
@@ -1192,9 +1200,13 @@
   line-height: 1.5;
 }
 
-@media (max-width: 860px) {
+@media (max-width: 980px) {
   .skillCompareGrid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .skillLayoutToggle {
+    display: none;
   }
 }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, Code2, Columns2, Download, Eye, RotateCcw, Sparkles, Terminal } from "lucide-react";
+import { ArrowUpRight, Code2, Columns2, Download, Eye, RotateCcw, Rows2, Sparkles, Terminal } from "lucide-react";
 import { apiRequest } from "@/components/ClientPage";
 import { CopyLibraryText } from "@/components/CopyLibraryText";
 import type { DemoRenderMode, SkillCategory, SkillDistribution } from "@/lib/library";
@@ -114,6 +114,7 @@ export function SkillDemoPreview({
   onClose: () => void;
 }) {
   const [viewMode, setViewMode] = useState<"render" | "source">("render");
+  const [layoutMode, setLayoutMode] = useState<"side" | "stack">("side");
   const [customPrompt, setCustomPrompt] = useState((demo.promptExample || "").slice(0, 1000));
   const [liveLoading, setLiveLoading] = useState(false);
   const [liveError, setLiveError] = useState("");
@@ -214,20 +215,34 @@ export function SkillDemoPreview({
                 </span>
               )}
             </strong>
-            {isHtml && (
-              <div className="ledger-controls" role="group" aria-label="预览模式">
-                <button type="button" aria-pressed={viewMode === "render"} onClick={() => setViewMode("render")}>
-                  <Eye size={13} aria-hidden="true" /> 视觉预览
-                </button>
-                <button type="button" aria-pressed={viewMode === "source"} onClick={() => setViewMode("source")}>
-                  <Code2 size={13} aria-hidden="true" /> HTML 源码
-                </button>
+            {(isHtml || hasBothSides) && (
+              <div className={styles.actionRow}>
+                {hasBothSides && (
+                  <div className={`ledger-controls ${styles.skillLayoutToggle}`} role="group" aria-label="对比排版">
+                    <button type="button" aria-pressed={layoutMode === "side"} onClick={() => setLayoutMode("side")}>
+                      <Columns2 size={13} aria-hidden="true" /> 左右并排
+                    </button>
+                    <button type="button" aria-pressed={layoutMode === "stack"} onClick={() => setLayoutMode("stack")}>
+                      <Rows2 size={13} aria-hidden="true" /> 上下大图
+                    </button>
+                  </div>
+                )}
+                {isHtml && (
+                  <div className="ledger-controls" role="group" aria-label="预览模式">
+                    <button type="button" aria-pressed={viewMode === "render"} onClick={() => setViewMode("render")}>
+                      <Eye size={13} aria-hidden="true" /> 视觉预览
+                    </button>
+                    <button type="button" aria-pressed={viewMode === "source"} onClick={() => setViewMode("source")}>
+                      <Code2 size={13} aria-hidden="true" /> HTML 源码
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
 
           {hasBothSides ? (
-            <div className={styles.skillCompareGrid}>
+            <div className={`${styles.skillCompareGrid} ${layoutMode === "stack" ? styles.skillCompareStack : ""}`}>
               <section className={styles.skillCompareCol} aria-label="未装 Skill 对比">
                 <div className={styles.skillCompareColHead}>
                   <span className="tag">未装 Skill · 默认输出</span>

@@ -18,10 +18,14 @@ import type { DemoRenderMode, SkillCategory, SkillDistribution } from "../src/li
 import { nowIso } from "../src/lib/time";
 import { inWorkspace } from "../src/lib/workspace";
 import {
+  HTML_DEMO_ANTHROPIC_FD_AFTER,
+  HTML_DEMO_ANTHROPIC_FD_BEFORE,
   HTML_DEMO_DESIGN_SYSTEM_AFTER,
   HTML_DEMO_DESIGN_SYSTEM_BEFORE,
   HTML_DEMO_FRONTEND_CRAFT,
   HTML_DEMO_FRONTEND_SLOP,
+  HTML_DEMO_IMPECCABLE_AFTER,
+  HTML_DEMO_IMPECCABLE_BEFORE,
   HTML_DEMO_SLIDE_AFTER,
   HTML_DEMO_SLIDE_BEFORE,
 } from "./curated-skills/html-demos";
@@ -93,9 +97,9 @@ const CURATED_USER_SKILLS: readonly SeedSkillSpec[] = [
     version: "4.13.1",
     license: "Apache-2.0",
     tags: "前端UI, 设计审计, 反AI味, UI组件, 网页设计",
-    promptExample: "/impeccable critique 并重构我们的产品首屏与费用卡片，去掉紫蓝渐变与套话文案。",
-    demoBaseline: HTML_DEMO_FRONTEND_SLOP,
-    demoOutcome: HTML_DEMO_FRONTEND_CRAFT,
+    promptExample: "/impeccable critique 并重构我们的系统部署与监控中心，去掉高饱和彩虹渐变卡与杂乱按钮，建立清晰的运维信息层级。",
+    demoBaseline: HTML_DEMO_IMPECCABLE_BEFORE,
+    demoOutcome: HTML_DEMO_IMPECCABLE_AFTER,
     demoRenderMode: "html",
     demoLive: false,
     body: "",
@@ -132,9 +136,9 @@ const CURATED_USER_SKILLS: readonly SeedSkillSpec[] = [
     version: "official",
     license: "Source-available",
     tags: "前端UI, Anthropic官方, 视觉设计, React, Tailwind",
-    promptExample: "在 Claude Code 安装官方 example-skills 后：帮我设计一个深色工业风的算力监控首屏卡片，避免常见 SaaS 模板感。",
-    demoBaseline: HTML_DEMO_FRONTEND_SLOP,
-    demoOutcome: HTML_DEMO_FRONTEND_CRAFT,
+    promptExample: "在 Claude Code 安装官方 example-skills 后：帮我设计一个内部 AI 工程平台的首屏落地页，拒绝紫蓝居中 SaaS 模板感，采用高反差杂志编辑级网格布局。",
+    demoBaseline: HTML_DEMO_ANTHROPIC_FD_BEFORE,
+    demoOutcome: HTML_DEMO_ANTHROPIC_FD_AFTER,
     demoRenderMode: "html",
     demoLive: false,
     body: "",
@@ -319,15 +323,20 @@ export const MetricReveal: React.FC<{ value: string; label: string; delay: numbe
     version: "3.0.0",
     license: "MIT",
     tags: "文档报告, 去AI味, 中文润色, 写作, 博客",
-    promptExample: "帮我润色这段产品更新公告，去掉 AI 味套话，不要新增任何原文没有的数据：\n「新的软件更新充分彰显了团队对创新的持续追求。这不仅是一次更新，更是效率的飞跃。它不仅新增了 CSV 导出、全文搜索和批量重命名，还实现了稳定可靠、快速响应、易于维护。离线编辑计划在下一版推出，目前尚未完成测试。总而言之，让我们拭目以待！」",
-    demoBaseline: `本次软件更新重磅上线！我们致力于为用户提供更加卓越、无缝的使用体验。核心亮点如下：
-🚀 全新功能矩阵：支持 CSV 导出、全文搜索以及批量重命名，全面赋能日常高效办公；
-🚀 极致架构体验：系统运行稳定可靠、响应迅速且易于维护，为您的工作流保驾护航；
-🚀 未来可期：离线编辑功能正在紧锣密鼓地推进中，将在下一版本与大家见面。
-感谢各位一直以来的支持，让我们共同开启效率新篇章！`,
-    demoOutcome: `这次更新新增了 CSV 导出、全文搜索和批量重命名，系统运行稳定、响应快，也方便维护。离线编辑计划在下一版推出，目前尚未完成测试。
+    promptExample: "帮我润色这段版本发布说明，去掉 AI 味空话和浮夸修辞，完整保留所有事实数字、限制条件与未完成项：\n「随着团队对工程效能的持续追求，本次 v0.1.20 更新重磅来袭！这不仅是一次常规迭代，更是研发协同的全面跃迁。它不仅新增了 CSV 导出、全文检索和批量重命名，还实现了稳定可靠、极速响应、易于维护的无缝体验，充分彰显了团队对创新的不懈追求。需要注意的是，新架构在 10 万行以上超大表格导出时仍会触发 2 秒卡顿，离线编辑计划在 v0.1.21 推出，目前尚未完成回归测试。总而言之，未来可期，让我们拭目以待！」",
+    demoBaseline: `🚀 v0.1.20 重磅发布！赋能高效研发新体验！
+本次版本更新不仅是一次功能升级，更是团队生产力的一次全面跃迁：
+✨ 核心功能矩阵全面升级：全新支持 CSV 导出、全文检索以及批量重命名，一站式打通您的日常工作流；
+✨ 极致性能与稳定体验：底层架构全面焕新，运行稳定可靠、响应极速且易于维护，为高效协同保驾护航；
+✨ 持续演进，未来可期：团队正在紧锣密鼓推进离线编辑等重磅特性，并将持续优化大数据量下的导出体验。
+感谢大家一直以来的支持，让我们共同开启智能办公新篇章！`,
+    demoOutcome: `v0.1.20 本次新增三项功能：CSV 导出、全文检索和批量重命名；日常运行稳定、响应快，也更方便后续维护。
 
-（说明：删除了空泛宣传句、“不仅…更是…”假对比、装饰性 emoji 与“拭目以待”套话收尾；完整保留了三项功能、稳定性描述与“下一版计划/未完成测试”的事实边界，未虚构任何性能指标。）`,
+当前已知边界与排期：
+- 导出超过 10 万行的超大表格时，仍会出现约 2 秒卡顿；
+- 离线编辑计划在 v0.1.21 发布，目前尚未完成回归测试。
+
+（已删去“重磅来袭/赋能/不仅更是/拭目以待”等空泛宣传与 emoji 装饰；完整保留了 3 项新增功能、10 万行 2 秒卡顿限制与 v0.1.21 未测完的边界条件，未虚构任何额外指标。）`,
     demoRenderMode: "text",
     demoLive: true,
     body: HUMANIZER_ZH_SKILL_MD,
