@@ -2,7 +2,7 @@
 
 import { Suspense, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "next/navigation";
-import { Download, Plus, RefreshCw, SlidersHorizontal, User, Users } from "lucide-react";
+import { Download, ExternalLink, Plus, RefreshCw, SlidersHorizontal, Sparkles, User, Users } from "lucide-react";
 import { apiRequest, useApi } from "@/components/ClientPage";
 import { formatQuotaTime } from "@/components/CodexQuota";
 import { formatResetCountdown } from "@/lib/time";
@@ -648,11 +648,11 @@ function SharedQuotaPageInner() {
               <div>
                 <h2 id="shared-quota-sync-heading">本机自动上报与配对（仅本人密钥）</h2>
                 <p className="resource-sub">
-                  基于 <code>agy-cost-check</code> 同款只读解析器扫描本地 Antigravity CLI / 桌面端数据库，仅上报 15 分钟聚合用量与总池剩余百分比，不上传对话内容或登录凭据。
+                  在 Antigravity「费用对账」中配对 <code>agy-cost</code>，可每 5 分钟同步用量。近期的 Powertools 或 CLI 状态栏快照可提供 Gemini 剩余百分比和重置时间。缺少快照时，页面继续显示用量，额度可手动校准。
                 </p>
               </div>
-              <a className="button small primary" href={`${ENDPOINT}/download`}>
-                <Download size={14} aria-hidden="true" /> 下载跨平台同步包 (.zip)
+              <a className="button small primary" href={`${ENDPOINT}/download?package=agy-cost`}>
+                <Download size={14} aria-hidden="true" /> 下载 agy-cost 插件包 (.zip)
               </a>
             </div>
 
@@ -688,7 +688,7 @@ function SharedQuotaPageInner() {
 
                 {issuedToken?.poolId === activePool.id && (
                   <div className="field">
-                    <label htmlFor="shared-quota-token">一次性显示密钥，请复制到客户端配对提示</label>
+                    <label htmlFor="shared-quota-token">一次性显示密钥，请粘贴到 Antigravity「费用对账」插件或命令行客户端中</label>
                     <input
                       id="shared-quota-token"
                       readOnly
@@ -710,12 +710,19 @@ function SharedQuotaPageInner() {
 
                 {activePool.myToken.devices.length > 0 && (
                   <div>
-                    <p className="secondary-text" style={{ marginBottom: 4 }}>已上报设备：</p>
+                    <p className="secondary-text" style={{ marginBottom: 4 }}>已上报设备（点击可复制设备标识，从旧客户端迁移时保持同标识避免 8 天重算）：</p>
                     <div className={styles.pillRow}>
                       {activePool.myToken.devices.map((dev) => (
-                        <span className="tag" key={dev.deviceId}>
+                        <button
+                          type="button"
+                          className="tag"
+                          key={dev.deviceId}
+                          style={{ cursor: "pointer" }}
+                          title={`点击复制设备标识 ${dev.deviceId}`}
+                          onClick={() => void copyText(dev.deviceId, `已复制设备标识 ${dev.deviceId}`)}
+                        >
                           {dev.deviceId} · {fmtRelativeSync(dev.lastUpdatedAt, nowMs)}
-                        </span>
+                        </button>
                       ))}
                     </div>
                   </div>
@@ -723,73 +730,115 @@ function SharedQuotaPageInner() {
               </div>
 
               <div className={styles.setupBox}>
-                <h3>2. 客户端配对与定时同步</h3>
-                <div className="field">
-                  <label htmlFor="shared-quota-url">客户端访问的爱之家站点地址（填 HTTPS 域名或本机 SSH 隧道）</label>
-                  <input
-                    id="shared-quota-url"
-                    type="url"
-                    spellCheck={false}
-                    value={setupUrl}
-                    onChange={(event) => setSetupAddress(event.target.value)}
-                    placeholder="http://127.0.0.1:13100 或 https://aiw.example.com"
-                  />
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                  <h3 style={{ display: "inline-flex", alignItems: "center", gap: 6, margin: 0 }}>
+                    <Sparkles size={15} aria-hidden="true" style={{ color: "var(--cyan)" }} />
+                    2. 安装 agy-cost 插件（推荐 · 零黑框 · 界面填密钥）
+                  </h3>
+                  <span className="tag cyan">免开 PowerShell</span>
                 </div>
-                {!validOrigin && <p className="secondary-text">请输入 HTTPS 根地址或本机 127.0.0.1 / localhost 隧道地址。</p>}
 
-                {validOrigin && (
-                  <>
-                    <div className="field">
-                      <label htmlFor="win-setup-cmd">Windows（解压后在目录内运行：自动安装到本机固定目录、免密钥原地升级并注册每 5 分钟无窗后台任务）</label>
-                      <textarea id="win-setup-cmd" className="connector-command" rows={2} readOnly value={windowsSetupCmd} onFocus={(e) => e.currentTarget.select()} />
-                      <div className="detail-actions">
-                        <button type="button" className="button small" onClick={() => void copyText(windowsSetupCmd, "Windows 配对命令已复制。")}>
-                          复制 Windows 命令
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="field">
-                      <label htmlFor="unix-setup-cmd">Linux / macOS（配对后可运行 <code>./sync.sh install-timer</code> 注册 systemd 定时任务）</label>
-                      <textarea id="unix-setup-cmd" className="connector-command" rows={2} readOnly value={unixSetupCmd} onFocus={(e) => e.currentTarget.select()} />
-                      <div className="detail-actions">
-                        <button type="button" className="button small" onClick={() => void copyText(unixSetupCmd, "Linux/macOS 配对命令已复制。")}>
-                          复制终端命令
-                        </button>
-                      </div>
-                    </div>
-                  </>
-                )}
-
-                <details className="connector-tunnel">
-                  <summary>备案前通过 SSH 隧道连接 / 备案后无缝切公网域名</summary>
-                  <p className="secondary-text" style={{ marginTop: 6 }}>
-                    断网或隧道未开时，定时同步会静默跳过；连通后自动补传最近 8 天的 15 分钟桶并回算比例。后续域名备案完成后，只需执行 <code>set-url https://你的域名</code> 即可切换，无需重配密钥。
-                  </p>
-                  <div className="field" style={{ marginTop: 8 }}>
-                    <label htmlFor="sq-ssh-target">SSH 登录目标（如 ubuntu@your-server）</label>
-                    <input
-                      id="sq-ssh-target"
-                      value={sshTarget}
-                      onChange={(event) => setSshTarget(event.target.value)}
-                      placeholder="ubuntu@server.example.com"
-                      autoComplete="off"
-                    />
+                <div className={styles.pluginCard}>
+                  <ol className={styles.pluginSteps}>
+                    <li>
+                      下载插件包并解压：Windows 双击 <code>install-win.bat</code>（自动兜底 Antigravity 内置 Node，免装 Node.js，部署到固定目录后可删除压缩包）；Linux / macOS 运行 <code>./install.sh</code>。
+                    </li>
+                    <li>
+                      打开或重启 Antigravity，在左侧栏点击 <strong>「费用对账」</strong>（或右侧面板点 <code>+ → 费用对账</code>）。
+                    </li>
+                    <li>
+                      在顶部 <strong>「同步到爱之家」</strong> 卡片中核对并确认目标站点地址{validOrigin ? <>（当前站点：<code>{validOrigin}</code> <button type="button" className="button small" style={{ padding: "1px 8px", marginLeft: 4 }} onClick={() => void copyText(validOrigin, "当前站点地址已复制。")}>复制地址</button>；默认填好 <code>https://ai.ximulong.cn</code>，自托管部署请先替换）</> : "（默认填好 https://ai.ximulong.cn，自托管部署请先替换为当前站点地址）"}，粘贴左侧生成的 <code>aiw_sq_...</code> 密钥并勾选站点确认，点击「验证并开启每 5 分钟自动同步」即可。
+                    </li>
+                  </ol>
+                  <div className="detail-actions">
+                    <a className="button small primary" href={`${ENDPOINT}/download?package=agy-cost`}>
+                      <Download size={14} aria-hidden="true" /> 下载 agy-cost 插件包 (.zip)
+                    </a>
+                    <a className="button small" href="https://github.com/glong888/agy-cost" target="_blank" rel="noopener noreferrer">
+                      <ExternalLink size={14} aria-hidden="true" /> GitHub 仓库（支持 --update）
+                    </a>
                   </div>
-                  {windowsTunnelCmd && (
-                    <div className="detail-actions" style={{ marginTop: 8 }}>
-                      <button
-                        type="button"
-                        className="button small"
-                        onClick={() => {
-                          setSetupAddress("http://127.0.0.1:13100");
-                          void copyText(windowsTunnelCmd, "Windows SSH 隧道命令已复制，地址已设为 http://127.0.0.1:13100。");
-                        }}
-                      >
-                        复制 Windows 隧道命令
-                      </button>
+                  <p className="secondary-text" style={{ margin: 0, fontSize: 12.5 }}>
+                    Windows 用 DPAPI 保存上传密钥。旧版客户端迁移会沿用同站设备标识，收到 Gemini 5 小时和周额度后才自动清理同站旧任务。需要在关闭 Antigravity 后继续上报时，可运行 <code>agy-cost --install-schedule</code>。
+                  </p>
+                </div>
+
+                <details className={styles.legacyDetails}>
+                  <summary>备用：纯命令行同步包（agy-quota-sync，适合无桌面插件环境或已配对老成员）</summary>
+                  <div style={{ display: "grid", gap: 10 }}>
+                    <div className="detail-actions">
+                      <a className="button small" href={`${ENDPOINT}/download`}>
+                        <Download size={14} aria-hidden="true" /> 下载纯命令行同步包 (.zip)
+                      </a>
                     </div>
-                  )}
+                    <div className="field">
+                      <label htmlFor="shared-quota-url">客户端访问的爱之家站点地址（填 HTTPS 域名或本机 SSH 隧道）</label>
+                      <input
+                        id="shared-quota-url"
+                        type="url"
+                        spellCheck={false}
+                        value={setupUrl}
+                        onChange={(event) => setSetupAddress(event.target.value)}
+                        placeholder="http://127.0.0.1:13100 或 https://aiw.example.com"
+                      />
+                    </div>
+                    {!validOrigin && <p className="secondary-text">请输入 HTTPS 根地址或本机 127.0.0.1 / localhost 隧道地址。</p>}
+
+                    {validOrigin && (
+                      <>
+                        <div className="field">
+                          <label htmlFor="win-setup-cmd">Windows（解压后在目录内运行：自动安装到本机固定目录、免密钥原地升级并注册每 5 分钟无窗后台任务）</label>
+                          <textarea id="win-setup-cmd" className="connector-command" rows={2} readOnly value={windowsSetupCmd} onFocus={(e) => e.currentTarget.select()} />
+                          <div className="detail-actions">
+                            <button type="button" className="button small" onClick={() => void copyText(windowsSetupCmd, "Windows 配对命令已复制。")}>
+                              复制 Windows 命令
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="field">
+                          <label htmlFor="unix-setup-cmd">Linux / macOS（配对后可运行 <code>./sync.sh install-timer</code> 注册 systemd 定时任务）</label>
+                          <textarea id="unix-setup-cmd" className="connector-command" rows={2} readOnly value={unixSetupCmd} onFocus={(e) => e.currentTarget.select()} />
+                          <div className="detail-actions">
+                            <button type="button" className="button small" onClick={() => void copyText(unixSetupCmd, "Linux/macOS 配对命令已复制。")}>
+                              复制终端命令
+                            </button>
+                          </div>
+                        </div>
+                      </>
+                    )}
+
+                    <details className="connector-tunnel">
+                      <summary>备案前通过 SSH 隧道连接 / 备案后无缝切公网域名</summary>
+                      <p className="secondary-text" style={{ marginTop: 6 }}>
+                        断网或隧道未开时，定时同步会静默跳过；连通后自动补传最近 8 天的 15 分钟桶并回算比例。后续域名备案完成后，只需执行 <code>set-url https://你的域名</code> 即可切换，无需重配密钥。
+                      </p>
+                      <div className="field" style={{ marginTop: 8 }}>
+                        <label htmlFor="sq-ssh-target">SSH 登录目标（如 ubuntu@your-server）</label>
+                        <input
+                          id="sq-ssh-target"
+                          value={sshTarget}
+                          onChange={(event) => setSshTarget(event.target.value)}
+                          placeholder="ubuntu@server.example.com"
+                          autoComplete="off"
+                        />
+                      </div>
+                      {windowsTunnelCmd && (
+                        <div className="detail-actions" style={{ marginTop: 8 }}>
+                          <button
+                            type="button"
+                            className="button small"
+                            onClick={() => {
+                              setSetupAddress("http://127.0.0.1:13100");
+                              void copyText(windowsTunnelCmd, "Windows SSH 隧道命令已复制，地址已设为 http://127.0.0.1:13100。");
+                            }}
+                          >
+                            复制 Windows 隧道命令
+                          </button>
+                        </div>
+                      )}
+                    </details>
+                  </div>
                 </details>
               </div>
             </div>

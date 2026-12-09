@@ -800,12 +800,13 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
               <div className={styles.cardHead}>
                 <strong style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                   <User size={16} style={{ color: "var(--cyan)" }} aria-hidden="true" />
-                  个人独享 Gemini（Antigravity）
+                  个人独享 Gemini（Antigravity · 推荐 agy-cost 插件）
                 </strong>
-                <span className="tag cyan">无需家庭共享 · 剩余额度仅本人可见</span>
+                <span className="tag cyan">剩余额度仅本人可见</span>
               </div>
               <p className={styles.itemMuted}>
-                单人使用 Antigravity CLI / 桌面端即可接入。同步本机 5 小时和周剩余额度及等效花费，多台电脑复用同一上传密钥可汇总用量。请求数与 Tokens 计入团队排行，等效花费可在个人设置中隐藏。
+                在 Antigravity「费用对账」中配对 <code>agy-cost</code>，可自动同步本机用量和等效花费。读取到近期的 Powertools 或 CLI 状态栏快照时，也会同步 5 小时和周剩余额度。
+                请求数与 Tokens 计入团队排行，等效花费可在个人设置中隐藏。
               </p>
               <div>
                 <Link className="button small primary" href="/ai/quota?create=solo" onClick={onClose}>
@@ -818,12 +819,12 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
               <div className={styles.cardHead}>
                 <strong style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                   <Users size={16} style={{ color: "var(--cyan)" }} aria-hidden="true" />
-                  熟人共享 Gemini 额度池
+                  熟人共享 Gemini 额度池（推荐 agy-cost 插件）
                 </strong>
                 <span className="tag">多人合租 · 自动分摊</span>
               </div>
               <p className={styles.itemMuted}>
-                和几位熟人共用同一个 Antigravity / Gemini 套餐时，创建共享池并添加成员，每人用本机脚本同步后自动按真实用量换算占比。
+                和几位熟人共用套餐时，每人用自己的密钥同步用量。有本轮总池额度快照后，爱之家按成员用量分摊已用额度。
               </p>
               <div>
                 <Link className="button small" href="/ai/quota?create=shared" onClick={onClose}>

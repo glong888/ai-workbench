@@ -47,6 +47,11 @@
 .historyShares { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 14px; font-variant-numeric: tabular-nums; }
 .setupGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
 .setupBox { border: 1px solid var(--line); border-radius: var(--radius-md); padding: 16px 18px; background: var(--panel-soft); display: grid; gap: 12px; min-width: 0; }
+.pluginCard { border: 1px solid var(--accent-line); border-radius: var(--radius-md); padding: 14px 16px; background: var(--accent-soft); display: grid; gap: 10px; }
+.pluginSteps { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13.5px; line-height: 1.6; color: var(--text); }
+.legacyDetails { border: 1px solid var(--line); border-radius: var(--radius-md); padding: 12px 14px; background: var(--panel); display: grid; gap: 10px; }
+.legacyDetails > summary { cursor: pointer; font-weight: 600; font-size: 13.5px; color: var(--muted); }
+.legacyDetails[open] > summary { color: var(--text); margin-bottom: 6px; }
 .memberPickerHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
 .memberPickerLabel { color: var(--muted); font-size: 14.5px; font-weight: 500; }
 .memberPickerCount { font-size: 12.5px; font-weight: 600; color: var(--cyan); background: var(--accent-soft); border: 1px solid var(--accent-line); border-radius: 99px; padding: 2px 9px; font-variant-numeric: tabular-nums; }

@@ -927,5 +927,44 @@ describe("shared quota pricing & attribution", () => {
       expect(text).toContain("[Text.Encoding]::Unicode");
       expect(text).toContain("ExecutionTimeLimit = 'PT4M'");
     }
+
+    // Verify GET /api/shared-quota/download requires auth and serves both agy-cost plugin bundle and legacy zip
+    const downloadRoute = await import("@/app/api/shared-quota/download/route");
+    expect((await downloadRoute.GET(req("/api/shared-quota/download?package=agy-cost"))).status).toBe(401);
+    await setLogin("zip_user", password);
+    const zipCookie = await cookieFor("zip_user");
+    const pluginRes = await downloadRoute.GET(req("/api/shared-quota/download?package=agy-cost", { cookie: zipCookie }));
+    expect(pluginRes.status).toBe(200);
+    expect(pluginRes.headers.get("content-disposition")).toContain("ai-workbench-agy-cost-plugin.zip");
+    expect(pluginRes.headers.get("cache-control")).toBe("private, no-store");
+    const pluginZip = Buffer.from(await pluginRes.arrayBuffer());
+    expect(pluginRes.headers.get("content-length")).toBe(String(pluginZip.byteLength));
+    expect(pluginZip.readUInt32LE(0)).toBe(0x04034b50);
+    const eocdOffset = pluginZip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+    expect(eocdOffset).toBeGreaterThan(0);
+    const cdSize = pluginZip.readUInt32LE(eocdOffset + 12);
+    const cdOffset = pluginZip.readUInt32LE(eocdOffset + 16);
+    const cdNames: string[] = [];
+    let cursor = cdOffset;
+    while (cursor < cdOffset + cdSize) {
+      expect(pluginZip.readUInt32LE(cursor)).toBe(0x02014b50);
+      const nameLen = pluginZip.readUInt16LE(cursor + 28);
+      const extraLen = pluginZip.readUInt16LE(cursor + 30);
+      const commentLen = pluginZip.readUInt16LE(cursor + 32);
+      cdNames.push(pluginZip.subarray(cursor + 46, cursor + 46 + nameLen).toString("utf8"));
+      cursor += 46 + nameLen + extraLen + commentLen;
+    }
+    expect(cdNames).toContain("agy-cost/install-win.bat");
+    expect(cdNames).toContain("agy-cost/install-plugin.mjs");
+    expect(cdNames).toContain("agy-cost/plugin/ui/app.html");
+    expect(cdNames).toContain("agy-cost/plugin/server/mcp-server.mjs");
+    expect(cdNames).toContain("agy-cost/lib/win-scheduler.ps1");
+    expect(cdNames).toContain("agy-cost/lib/workbench-sync.mjs");
+
+    const legacyRes = await downloadRoute.GET(req("/api/shared-quota/download", { cookie: zipCookie }));
+    expect(legacyRes.status).toBe(200);
+    expect(legacyRes.headers.get("content-disposition")).toContain("ai-workbench-agy-quota-sync.zip");
+    const legacyZipText = Buffer.from(await legacyRes.arrayBuffer()).toString("latin1");
+    expect(legacyZipText).toContain("ai-workbench-agy-quota-sync/sync-win.ps1");
   });
 });
