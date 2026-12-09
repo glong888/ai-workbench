@@ -13,6 +13,7 @@ import {
   type ChartPoint,
 } from "@/lib/model-chart";
 import {
+  compareSiteModelMembers,
   describeDelta,
   isSiteCostMetric,
   siteMetricCosts,
@@ -605,7 +606,7 @@ function MemberList({
   const total = siteMetricValue(row, metric, currency);
   const members = [...row.members]
     .filter((member) => !isSiteCostMetric(metric) || Object.hasOwn(siteMetricCosts(member, metric), currency))
-    .sort((a, b) => siteMetricValue(b, metric, currency) - siteMetricValue(a, metric, currency) || a.userId - b.userId)
+    .sort((a, b) => compareSiteModelMembers(a, b, metric, currency))
     .slice(0, 5);
   const topMemberVal = members[0] ? siteMetricValue(members[0], metric, currency) : 0;
 

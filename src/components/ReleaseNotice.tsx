@@ -83,7 +83,7 @@ export function ReleaseNotice() {
   const hasNewDeploy = Boolean(initialDeployId && latestDeployId && latestDeployId !== initialDeployId);
   const hasNewReleaseInSession = Boolean(initialReleaseId !== null && releaseId > initialReleaseId);
   const needsReload = hasNewDeploy || hasNewReleaseInSession;
-  const showHotfixBanner = !unread && !showHistory && hasNewDeploy && dismissedDeployId !== latestDeployId;
+  const showHotfixBanner = !showUnread && !showHistory && hasNewDeploy && dismissedDeployId !== latestDeployId;
   const entries = content.data?.notes ?? [];
 
   async function close() {

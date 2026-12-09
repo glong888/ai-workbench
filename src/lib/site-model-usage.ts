@@ -101,6 +101,26 @@ export function siteMetricValue(
   return currency ? siteMetricCosts(totals, metric)[currency] ?? 0 : 0;
 }
 
+export function compareSiteModelMembers(
+  a: SiteModelMember,
+  b: SiteModelMember,
+  metric: SiteModelMetric,
+  currency?: string,
+): number {
+  if (metric === "requests") {
+    return b.requests - a.requests || b.tokens - a.tokens || a.userId - b.userId;
+  }
+  if (metric === "tokens") {
+    return b.tokens - a.tokens || b.requests - a.requests || a.userId - b.userId;
+  }
+  return (
+    siteMetricValue(b, metric, currency) - siteMetricValue(a, metric, currency) ||
+    b.requests - a.requests ||
+    b.tokens - a.tokens ||
+    a.userId - b.userId
+  );
+}
+
 export function siteMetricPrevious(row: SiteModelRow, metric: SiteModelMetric, currency?: string): number | null {
   if (!row.previous) return null;
   if (!isSiteCostMetric(metric)) return siteMetricValue(row.previous, metric);
@@ -210,15 +230,38 @@ export function aggregateSiteModelUsage(
 
   const rows: SiteModelRow[] = [];
   for (const [key, state] of states) {
-    const members: SiteModelMember[] = [...state.members]
+    const totals = serializeTotals(state);
+    const allMembers: SiteModelMember[] = [...state.members]
       .map(([userId, member]) => ({ userId, ...serializeTotals(member) }))
-      .sort((a, b) => b.requests - a.requests || b.tokens - a.tokens || a.userId - b.userId)
-      .slice(0, memberLimit);
+      .sort((a, b) => compareSiteModelMembers(a, b, "requests"));
+
+    const selected = new Map<number, SiteModelMember>();
+    for (const member of allMembers.slice(0, memberLimit)) {
+      selected.set(member.userId, member);
+    }
+    const metricTopLimit = Math.min(5, memberLimit);
+    if (allMembers.length > memberLimit && metricTopLimit > 0) {
+      const topTokens = [...allMembers]
+        .sort((a, b) => compareSiteModelMembers(a, b, "tokens"))
+        .slice(0, metricTopLimit);
+      for (const member of topTokens) selected.set(member.userId, member);
+
+      for (const metric of ["actualCost", "estimatedCost"] as const) {
+        for (const currency of Object.keys(siteMetricCosts(totals, metric))) {
+          const topSpend = allMembers
+            .filter((member) => Object.hasOwn(siteMetricCosts(member, metric), currency))
+            .sort((a, b) => compareSiteModelMembers(a, b, metric, currency))
+            .slice(0, metricTopLimit);
+          for (const member of topSpend) selected.set(member.userId, member);
+        }
+      }
+    }
+    const members = [...selected.values()];
 
     rows.push({
       key,
       model: pickDisplayName(state.displayNames),
-      ...serializeTotals(state),
+      ...totals,
       userCount: state.members.size,
       members,
       daily: dates.map((date) => ({ date, ...serializeTotals(state.daily.get(date) ?? emptyTotals()) })),

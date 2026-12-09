@@ -113,15 +113,29 @@ describe("aggregateSiteModelUsage", () => {
     expect(siteMetricPrevious(row, "estimatedCost", "USD")).toBe(7);
   });
 
-  it("ignores null counters and caps member lists", () => {
+  it("ignores null counters, caps member lists, and keeps top token leaders", () => {
     const rows = aggregateSiteModelUsage([
       record({ model: "kimi", date: "2026-12-01", requests: null, tokens: 5, userId: 1 }),
       record({ model: "kimi", date: "2026-12-01", requests: 2, tokens: null, userId: 2 }),
       record({ model: "kimi", date: "2026-12-01", requests: 1, tokens: 1, userId: 3 }),
+      record({ model: "kimi", date: "2026-12-01", requests: 0, tokens: 0, userId: 4 }),
     ], { start: "2026-12-01", dates: ["2026-12-01"], memberLimit: 2 });
 
-    expect(rows[0]).toMatchObject({ requests: 3, tokens: 6, userCount: 3 });
-    expect(rows[0]?.members.map(({ userId }) => userId)).toEqual([2, 3]);
+    expect(rows[0]).toMatchObject({ requests: 3, tokens: 6, userCount: 4 });
+    expect(rows[0]?.members.map(({ userId }) => userId)).toEqual([2, 3, 1]);
+  });
+
+  it("retains top visible spenders per cost metric and currency even beyond the request member cap", () => {
+    const [row] = aggregateSiteModelUsage([
+      record({ model: "gpt-5", date: "2026-12-01", requests: 100, tokens: 1000, userId: 1, costCurrency: "USD", costAmount: 10 }),
+      record({ model: "gpt-5", date: "2026-12-01", requests: 90, tokens: 900, userId: 2, costCurrency: "USD", costAmount: 20 }),
+      record({ model: "gpt-5", date: "2026-12-01", requests: 5, tokens: 50, userId: 3, costCurrency: "USD", costAmount: 999 }),
+      record({ model: "gpt-5", date: "2026-12-01", requests: 2, tokens: 20, userId: 4, source: "gemini", costCurrency: "USD", costAmount: 500 }),
+    ], { start: "2026-12-01", dates: ["2026-12-01"], memberLimit: 2, hiddenSpendIds: new Set([1, 2]) });
+
+    expect(row?.members.map(({ userId }) => userId)).toEqual([1, 2, 3, 4]);
+    expect(row?.costs).toEqual({ USD: 999 });
+    expect(row?.estimatedCosts).toEqual({ USD: 500 });
   });
 
   it("does not leak previous-period-only sources into current-period source badges", () => {
