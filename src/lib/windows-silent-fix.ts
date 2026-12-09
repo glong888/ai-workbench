@@ -186,7 +186,18 @@ function Invoke-RepairSubScript([string] $PsExe, [string] $ScriptPath, [string[]
     }
 }
 
+function Import-WindowsPowerShellSecurityModule {
+    if ($PSVersionTable.ContainsKey('PSEdition') -and $PSVersionTable.PSEdition -ne 'Desktop') { return }
+    $securityDir = Join-Path (Join-Path $PSHOME 'Modules') 'Microsoft.PowerShell.Security'
+    $expectedBase = [IO.Path]::GetFullPath($securityDir).TrimEnd('\\')
+    $loaded = @(Get-Module -Name 'Microsoft.PowerShell.Security')
+    if ($loaded.Count -gt 0 -and $loaded[0].ModuleBase -and [IO.Path]::GetFullPath([string]$loaded[0].ModuleBase).TrimEnd('\\').Equals($expectedBase, [StringComparison]::OrdinalIgnoreCase)) { return }
+    $securityManifest = Join-Path $securityDir 'Microsoft.PowerShell.Security.psd1'
+    Import-Module -Name $securityManifest -Global -ErrorAction Stop
+}
+
 function Assert-TrustedPrivateDir([string] $DirPath, [string] $CurrentSid, [string[]] $AllowedWriteSids, [bool] $RequireProtectedAcl, [int] $DangerousMask = 0x500D0156) {
+    Import-WindowsPowerShellSecurityModule
     if ([string]::IsNullOrWhiteSpace($DirPath) -or -not (Test-Path -LiteralPath $DirPath -PathType Container)) {
         throw "工作目录不存在：$DirPath"
     }

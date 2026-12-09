@@ -60,6 +60,8 @@ describe("Windows zero-popup silent sync architecture", () => {
     expect(syncMjs).toContain('"-WindowStyle", "Hidden"');
     expect(syncMjs).toContain("isDefaultWindowsConfigDir");
     expect(syncMjs).toContain("lockWindowsFile");
+    expect(syncMjs).toContain("Microsoft.PowerShell.Security.psd1");
+    expect(syncMjs).toContain("PS_DESKTOP_SECURITY_IMPORT");
 
     // End-to-end execution of sync.mjs self-test, quiet sync failure state persistence, and status output.
     const cfgDir = mkdtempSync(join(tmpdir(), "aiw-agy-e2e-"));
@@ -170,6 +172,10 @@ describe("Windows zero-popup silent sync architecture", () => {
       expect(text).toContain("ExecutionTimeLimit = 'PT4M'");
       expect(text).toContain("PreserveSchedule");
       expect(text).toContain("FailClosed");
+      if (item.file !== "scripts/agy-quota-sync/sync-win.ps1") {
+        expect(text).toContain("Import-WindowsPowerShellSecurityModule");
+        expect(text).toContain("Microsoft.PowerShell.Security.psd1");
+      }
       // Never swallow arbitrary GetTask() errors as missing task.
       expect(text).not.toMatch(/GetTask\(\$(?:TaskName|taskName)\)\s*\}\s*catch\s*\{\s*\$existingTask\s*=\s*\$null/);
 
@@ -218,6 +224,7 @@ describe("Windows zero-popup silent sync architecture", () => {
     expect(bundleText).toContain("ReparsePoint");
     expect(bundleText).toContain("0x500D0156");
     expect(bundleText).toContain("0x100D0040");
+    expect(bundleText).toContain("Microsoft.PowerShell.Security.psd1");
     expect(bundleText).not.toContain("[IO.Path]::GetTempPath()");
 
     const bannerSrc = readFileSync(join(process.cwd(), "src/components/WindowsSilentFixBanner.tsx"), "utf8");
@@ -226,6 +233,7 @@ describe("Windows zero-popup silent sync architecture", () => {
     expect(bannerSrc).toContain("ReparsePoint");
     expect(bannerSrc).toContain("0x500D0156");
     expect(bannerSrc).toContain("0x100D0040");
+    expect(bannerSrc).toContain("Microsoft.PowerShell.Security.psd1");
     expect(bannerSrc).not.toContain("[IO.Path]::GetTempPath()");
 
     // All copyable PowerShell commands with Read-Host must be wrapped in a single `& { ... }`

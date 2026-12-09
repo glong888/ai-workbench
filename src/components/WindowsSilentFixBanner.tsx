@@ -16,6 +16,7 @@ function buildVerifiedSilentFixCommand(expectedSha256: string) {
     `    Write-Warning '未找到脚本文件，请先点击网页按钮下载 ai-workbench-fix-silent-sync.ps1。'`,
     `    return`,
     `  }`,
+    `  if (-not $PSVersionTable.ContainsKey('PSEdition') -or $PSVersionTable.PSEdition -eq 'Desktop') { Import-Module -Name (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1') -Global -ErrorAction Stop }`,
     `  $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value`,
     `  if ([string]::IsNullOrWhiteSpace($sid)) { throw '无法获取当前 Windows 账户 SID。' }`,
     `  $ti = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'`,

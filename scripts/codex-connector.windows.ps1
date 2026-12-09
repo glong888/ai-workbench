@@ -1320,12 +1320,15 @@ function Get-Configuration([string] $SelectedMode) {
 }
 
 function Import-WindowsPowerShellSecurityModule {
-    if ($PSVersionTable.PSEdition -ne 'Desktop') { return }
+    if ($PSVersionTable.ContainsKey('PSEdition') -and $PSVersionTable.PSEdition -ne 'Desktop') { return }
+    $securityDir = Join-Path (Join-Path $PSHOME 'Modules') 'Microsoft.PowerShell.Security'
+    $expectedBase = [IO.Path]::GetFullPath($securityDir).TrimEnd('\')
+    $loaded = @(Get-Module -Name 'Microsoft.PowerShell.Security')
+    if ($loaded.Count -gt 0 -and $loaded[0].ModuleBase -and [IO.Path]::GetFullPath([string]$loaded[0].ModuleBase).TrimEnd('\').Equals($expectedBase, [StringComparison]::OrdinalIgnoreCase)) { return }
 
     # An inherited module path can point Windows PowerShell at another edition's security module.
-    $moduleRoot = Join-Path $PSHOME 'Modules'
-    $securityManifest = Join-Path $moduleRoot 'Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1'
-    Import-Module -Name $securityManifest -ErrorAction Stop
+    $securityManifest = Join-Path $securityDir 'Microsoft.PowerShell.Security.psd1'
+    Import-Module -Name $securityManifest -Global -ErrorAction Stop
 }
 
 function Get-PlainToken($Config) {

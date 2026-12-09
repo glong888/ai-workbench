@@ -887,7 +887,20 @@ function Get-Configuration([string] $SelectedMode) {
     return $config
 }
 
+function Import-WindowsPowerShellSecurityModule {
+    if ($PSVersionTable.ContainsKey('PSEdition') -and $PSVersionTable.PSEdition -ne 'Desktop') { return }
+    $securityDir = Join-Path (Join-Path $PSHOME 'Modules') 'Microsoft.PowerShell.Security'
+    $expectedBase = [IO.Path]::GetFullPath($securityDir).TrimEnd('\')
+    $loaded = @(Get-Module -Name 'Microsoft.PowerShell.Security')
+    if ($loaded.Count -gt 0 -and $loaded[0].ModuleBase -and [IO.Path]::GetFullPath([string]$loaded[0].ModuleBase).TrimEnd('\').Equals($expectedBase, [StringComparison]::OrdinalIgnoreCase)) { return }
+
+    # An inherited module path can point Windows PowerShell at another edition's security module.
+    $securityManifest = Join-Path $securityDir 'Microsoft.PowerShell.Security.psd1'
+    Import-Module -Name $securityManifest -Global -ErrorAction Stop
+}
+
 function Get-PlainToken($Config) {
+    Import-WindowsPowerShellSecurityModule
     try { $secure = ConvertTo-SecureString ([string]$Config.tokenProtected) -ErrorAction Stop }
     catch { throw '无法解锁本机上传密钥，请使用最初配置此电脑的 Windows 账号运行。' }
     $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
@@ -1568,6 +1581,7 @@ function Setup-Connector([string] $SelectedMode, [string] $SiteUrl) {
     }
 
     Write-Host "用量快照将上传至 $origin"
+    Import-WindowsPowerShellSecurityModule
     $secureInput = Read-Host '请粘贴该爱之家账号的 DeepSeek Harness 上传密钥（输入隐藏）' -AsSecureString
     $protectedToken = ConvertFrom-SecureString $secureInput
     $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureInput)

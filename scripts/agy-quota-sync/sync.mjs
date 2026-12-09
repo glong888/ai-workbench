@@ -168,9 +168,15 @@ function currentWindowsUserSid() {
   ).trim();
 }
 
+const PS_DESKTOP_SECURITY_IMPORT =
+  "if (-not $PSVersionTable.ContainsKey('PSEdition') -or $PSVersionTable.PSEdition -eq 'Desktop') { " +
+  "Import-Module -Name (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1') -Global -ErrorAction Stop }; ";
+
 function protectWindowsToken(plainToken) {
   const ps = windowsPowerShellExe();
-  const cmd = "$p = [Console]::In.ReadToEnd().Trim(); if (-not $p) { exit 1 }; $s = ConvertTo-SecureString -String $p -AsPlainText -Force; [Console]::Out.Write((ConvertFrom-SecureString $s))";
+  const cmd =
+    PS_DESKTOP_SECURITY_IMPORT +
+    "$p = [Console]::In.ReadToEnd().Trim(); if (-not $p) { exit 1 }; $s = ConvertTo-SecureString -String $p -AsPlainText -Force; [Console]::Out.Write((ConvertFrom-SecureString $s))";
   return execFileSync(ps, ["-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", cmd], {
     input: plainToken,
     encoding: "utf8",
@@ -181,7 +187,9 @@ function protectWindowsToken(plainToken) {
 
 function unprotectWindowsToken(protectedToken) {
   const ps = windowsPowerShellExe();
-  const cmd = "$c = [Console]::In.ReadToEnd().Trim(); if (-not $c) { exit 1 }; $s = ConvertTo-SecureString $c; $b = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($s); try { [Console]::Out.Write([System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($b)) } finally { [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b) }";
+  const cmd =
+    PS_DESKTOP_SECURITY_IMPORT +
+    "$c = [Console]::In.ReadToEnd().Trim(); if (-not $c) { exit 1 }; $s = ConvertTo-SecureString $c; $b = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($s); try { [Console]::Out.Write([System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($b)) } finally { [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b) }";
   return execFileSync(ps, ["-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", cmd], {
     input: protectedToken,
     encoding: "utf8",
