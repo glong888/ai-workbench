@@ -8,6 +8,17 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 25,
+    version: "0.1.24",
+    publishedAt: "2026-12-09T18:47:20+08:00",
+    title: "Gemini 接入 agy-cost 1.3.0 插件",
+    changes: [
+      { title: "在 Antigravity 的「费用对账」中配对", description: "打开「账户与用量 → Gemini 额度」下载插件。安装后在「同步到爱之家」核对站点地址、粘贴个人上传密钥，可每 5 分钟上报本机用量和等效花费。" },
+      { title: "有额度快照时自动同步剩余比例", description: "插件读取近期的 Powertools 或 CLI 状态栏快照后，会随用量一起上传 5 小时和周额度及重置时间。没有快照时仍可同步用量，额度可在网页手动校准。" },
+      { title: "保留命令行同步和已配对设备", description: "接入页提供原命令行同步包。迁移沿用同站旧设备标识，在爱之家确认收到 Gemini 两项额度后才会自动清理同站旧任务。" },
+    ],
+  },
+  {
     id: 24,
     version: "0.1.23",
     publishedAt: "2026-12-09T18:33:08+08:00",
