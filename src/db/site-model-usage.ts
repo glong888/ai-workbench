@@ -40,10 +40,10 @@ interface GeminiRow {
   cost_usd: number | null;
 }
 
-function readRelayRecords(start: string, end: string) {
+function readRelayRecords(start: string, end: string, users: ReturnType<typeof listWorkspaceUsers>) {
   const records: SiteModelUsageRecord[] = [];
   let partialModelDays = 0;
-  for (const { id } of listWorkspaceUsers()) {
+  for (const { id } of users) {
     inWorkspace(id, () => {
       if (!hasWorkspaceDb()) return;
       const db = getDb();
@@ -155,19 +155,16 @@ function readDshRecords(start: string, end: string) {
   }));
 }
 
-interface PiRow {
-  user_id: number;
-  model: string;
-  usage_date: string;
-  requests: number | null;
-  tokens: number | null;
+interface PiRow extends CodexRow {
+  cost_usd: number | null;
 }
 
 function readPiRecords(start: string, end: string) {
   const rows = getIdentityDb().prepare(`
     SELECT p.user_id, p.model, p.usage_date,
       SUM(p.requests) AS requests,
-      SUM(p.total_tokens) AS tokens
+      SUM(p.total_tokens) AS tokens,
+      SUM(p.estimated_cost_usd) AS cost_usd
     FROM pi_usage_daily p
     JOIN users u ON u.id = p.user_id
     WHERE u.disabled_at IS NULL
@@ -181,6 +178,8 @@ function readPiRecords(start: string, end: string) {
     requests: row.requests === null ? null : Number(row.requests),
     tokens: row.tokens === null ? null : Number(row.tokens),
     source: "pi",
+    costCurrency: "USD",
+    costAmount: row.cost_usd === null ? null : Math.round(Number(row.cost_usd) * SUB2API_MONEY_SCALE),
   }));
 }
 
@@ -223,9 +222,15 @@ function readGeminiRecords(start: string, end: string) {
   }));
 }
 
-export function readSiteModelUsage(period: UsagePeriod, date: string, today: string): SiteModelUsageReport {
+export function siteModelAudience(viewerId?: number) {
+  const users = listWorkspaceUsers();
+  const hiddenSpendIds = new Set(users.filter((user) => user.hideTeamSpend && user.id !== viewerId).map((user) => user.id));
+  return { users, hiddenSpendIds };
+}
+
+export function readSiteModelUsage(period: UsagePeriod, date: string, today: string, audience = siteModelAudience()): SiteModelUsageReport {
   const ranges = siteModelRanges(period, date, today);
-  const { records: relayRecords, partialModelDays } = readRelayRecords(ranges.previousStart, ranges.end);
+  const { records: relayRecords, partialModelDays } = readRelayRecords(ranges.previousStart, ranges.end, audience.users);
   const records = [
     ...relayRecords,
     ...readCodexRecords(ranges.previousStart, ranges.end),
@@ -234,9 +239,9 @@ export function readSiteModelUsage(period: UsagePeriod, date: string, today: str
     ...(piConnectorEnabled() ? readPiRecords(ranges.previousStart, ranges.end) : []),
     ...readGeminiRecords(ranges.previousStart, ranges.end),
   ];
-  const rows = aggregateSiteModelUsage(records, { start: ranges.start, dates: ranges.dates });
+  const rows = aggregateSiteModelUsage(records, { start: ranges.start, dates: ranges.dates, hiddenSpendIds: audience.hiddenSpendIds });
 
-  const aliases = new Map(listWorkspaceUsers().map(({ id, teamAlias }) => [id, teamAlias]));
+  const aliases = new Map(audience.users.map(({ id, teamAlias }) => [id, teamAlias]));
   const referenced = new Set<number>();
   for (const row of rows) for (const member of row.members) referenced.add(member.userId);
   const users = [...referenced].sort((a, b) => a - b).map((id): SiteModelBoardUser => {

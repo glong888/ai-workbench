@@ -218,9 +218,6 @@ function TeamRankings({ period, date, setToday, metric, setMetric, currencyChoic
   return <>
     {error && <div className="notice page-error" role="alert">刷新失败，正在显示上次同步的排行。</div>}
     
-    {/* 昨日冠军 */}
-    <YesterdayChampion />
-    
     <p className={styles.periodLabel}>
       {data.start}{data.start !== data.end && ` 至 ${data.end}`} · 北京时间 · {data.users.length} 位成员 · 每日 23:50 按总 Tokens 评选昨日冠军
     </p>
@@ -262,19 +259,26 @@ function TeamRankings({ period, date, setToday, metric, setMetric, currencyChoic
 }
 
 export default function TeamPage() {
+  const champion = useApi<{ today: string; isChampionToday: boolean; hasQuote: boolean; yesterdayChampion: { name: string; quote: string } | null } | null>("/api/me/champion-status", null, 0);
+  const championToday = champion.data?.today ?? "";
+  const [submittedOn, setSubmittedOn] = useState("");
   const [period, setPeriod] = useState<UsagePeriod>("day");
   const [date, setDate] = useState("");
   const [today, setToday] = useState("");
   const [metric, setMetric] = useState<Metric>("tokens");
   const [currencyChoice, setCurrencyChoice] = useState("");
   return <>
-    <ChampionQuoteDialog />
-    <WorkspaceHeader area="team" />
+    <WorkspaceHeader area="team">
+      {champion.data?.isChampionToday && !champion.data.hasQuote && championToday !== submittedOn && (
+        <ChampionQuoteDialog key={championToday} onSaved={() => { setSubmittedOn(championToday); void champion.refresh(); }} />
+      )}
+    </WorkspaceHeader>
     <div className={styles.controls}>
       <div className="filters" role="group" aria-label="统计周期">{([["day", "日"], ["week", "周"], ["month", "月"]] as const).map(([key, label]) => <button key={key} type="button" className={`filter${period === key ? " active" : ""}`} aria-pressed={period === key} onClick={() => setPeriod(key)}>{label}</button>)}</div>
       <div className={styles.dateControls}><label className={styles.currencySelect}>统计日期<input type="date" className="analytics-input" min="1000-01-01" max={today || undefined} value={date || today} disabled={!today} onChange={(event) => { if (event.target.validity.valid) setDate(event.target.value === today ? "" : event.target.value); }} /></label>
         {date && <button className="button small" type="button" onClick={() => setDate("")}>回到当前</button>}</div>
     </div>
+    {champion.data?.yesterdayChampion && <YesterdayChampion {...champion.data.yesterdayChampion} />}
     <TeamRankings key={`${period}:${date}`} period={period} date={date} setToday={setToday} metric={metric} setMetric={setMetric} currencyChoice={currencyChoice} setCurrencyChoice={setCurrencyChoice} />
   </>;
 }

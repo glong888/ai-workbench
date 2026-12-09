@@ -1,116 +1,48 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import styles from "./ChampionQuoteDialog.module.css";
+import { useState, type FormEvent } from "react";
+import { apiRequest } from "@/components/ClientPage";
+import { Modal } from "@/components/Modal";
+import { useToast } from "@/components/ToastProvider";
 
-interface ChampionStatus {
-  isChampionToday: boolean;
-  hasQuote: boolean;
-  yesterdayChampion: { name: string; quote: string } | null;
-}
-
-export function ChampionQuoteDialog() {
-  const [status, setStatus] = useState<ChampionStatus | null>(null);
+export function ChampionQuoteDialog({ onSaved }: { onSaved: () => void }) {
+  const [open, setOpen] = useState(true);
   const [quote, setQuote] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState(false);
+  const toast = useToast();
 
-  useEffect(() => {
-    fetch("/api/me/champion-status")
-      .then((res) => res.json())
-      .then((data) => setStatus(data))
-      .catch(() => setStatus(null));
-  }, []);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const text = quote.trim();
+    if (pending || !text) return;
+    setPending(true);
     setError("");
-    
-    if (!quote.trim()) {
-      setError("请输入你的名言");
-      return;
-    }
-
-    if (quote.length > 50) {
-      setError("名言不能超过 50 字");
-      return;
-    }
-
-    setIsSubmitting(true);
-
     try {
-      const res = await fetch("/api/me/quote", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ quote: quote.trim() }),
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        setError(data.error || "提交失败");
-        return;
-      }
-
-      setSuccess(true);
-      setTimeout(() => {
-        window.location.reload();
-      }, 2000);
-    } catch {
-      setError("网络错误，请重试");
+      await apiRequest("/api/me/quote", { method: "POST", body: JSON.stringify({ quote: text }) });
+      toast.success("冠军名言已保存");
+      onSaved();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "名言提交失败，请重试");
     } finally {
-      setIsSubmitting(false);
+      setPending(false);
     }
-  };
-
-  // 只有当用户是今日冠军且未填写名言时才显示弹窗
-  if (!status || !status.isChampionToday || status.hasQuote || success) {
-    return null;
   }
 
-  return (
-    <div className={styles.overlay}>
-      <div className={styles.dialog}>
-        <div className={styles.header}>
-          <h2 className={styles.title}>🎉 恭喜你成为今日 AI 之王！</h2>
-          <p className={styles.subtitle}>留下你的名言吧</p>
+  return <>
+    <button type="button" className="button small" onClick={() => setOpen(true)}>填写今日冠军名言</button>
+    {open && <Modal title="填写今日冠军名言" onClose={() => { if (!pending) setOpen(false); }}>
+      <form className="form" onSubmit={submit}>
+        <label className="field">冠军名言
+          <textarea value={quote} onChange={(event) => setQuote(event.target.value)} maxLength={50} rows={3} disabled={pending} aria-describedby="champion-quote-hint" />
+        </label>
+        <p className="secondary-text" id="champion-quote-hint">{quote.length}/50 字 · 这次冠军名言只能提交一次。</p>
+        {error && <p className="notice" role="alert">{error}</p>}
+        <div className="form-actions">
+          <button type="button" className="button" onClick={() => setOpen(false)} disabled={pending}>稍后填写</button>
+          <button type="submit" className="button primary" disabled={pending || !quote.trim()}>{pending ? "提交中…" : "提交名言"}</button>
         </div>
-
-        <form onSubmit={handleSubmit} className={styles.form}>
-          <div className={styles.inputGroup}>
-            <textarea
-              className={styles.textarea}
-              value={quote}
-              onChange={(e) => setQuote(e.target.value)}
-              placeholder="在此输入你的名言..."
-              maxLength={50}
-              rows={3}
-              disabled={isSubmitting}
-            />
-            <div className={styles.charCount}>
-              {quote.length} / 50 字
-            </div>
-          </div>
-
-          {error && <div className={styles.error}>{error}</div>}
-          {success && <div className={styles.success}>名言提交成功！页面即将刷新...</div>}
-
-          <div className={styles.actions}>
-            <button
-              type="submit"
-              className={styles.submitButton}
-              disabled={isSubmitting || !quote.trim()}
-            >
-              {isSubmitting ? "提交中..." : "提交名言"}
-            </button>
-          </div>
-
-          <p className={styles.hint}>
-            温馨提示：名言限制在 50 字以内，且只能提交一次，请认真思考后再提交哦！
-          </p>
-        </form>
-      </div>
-    </div>
-  );
+      </form>
+    </Modal>}
+  </>;
 }

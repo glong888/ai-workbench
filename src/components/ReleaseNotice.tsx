@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCw, Sparkles, X } from "lucide-react";
-import { apiRequest } from "@/components/ClientPage";
+import { apiRequest, useApi } from "@/components/ClientPage";
 import { Modal } from "@/components/Modal";
 import type { ReleaseNote } from "@/lib/release-notes";
 
@@ -17,7 +17,7 @@ const releaseTime = new Intl.DateTimeFormat("zh-CN", {
   minute: "2-digit",
   hourCycle: "h23",
 });
-type ReleaseStatus = { releaseId: number; readId: number; notes: ReleaseNote[] };
+type ReleaseStatus = { releaseId: number; readId: number };
 
 export function ReleaseNotice() {
   const [data, setData] = useState<ReleaseStatus | null>(null);
@@ -27,6 +27,7 @@ export function ReleaseNotice() {
   const [dismissedDeployId, setDismissedDeployId] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [acknowledged, setAcknowledged] = useState(0);
+  const [dismissedReleaseId, setDismissedReleaseId] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const active = useRef<AbortController | null>(null);
@@ -36,11 +37,11 @@ export function ReleaseNotice() {
     const controller = new AbortController();
     active.current = controller;
     try {
-      const response = await fetch(endpoint, { cache: "no-store", signal: controller.signal });
+      const response = await fetch(`${endpoint}?view=status`, { cache: "no-store", signal: controller.signal });
       if (!response.ok || controller.signal.aborted) return;
       const deployId = response.headers.get("X-AIW-Deploy-Id")?.trim() || null;
       const payload = await response.json() as ReleaseStatus;
-      if (controller.signal.aborted || !payload?.notes) return;
+      if (controller.signal.aborted || !Number.isInteger(payload?.releaseId)) return;
       setData(payload);
       setInitialReleaseId((prev) => prev ?? payload.releaseId);
       if (deployId) {
@@ -71,25 +72,32 @@ export function ReleaseNotice() {
     };
   }, [checkReleases]);
 
-  if (!data?.notes.length) return null;
-  const releaseId = data.releaseId;
-  const unread = Math.max(data.readId, acknowledged) < releaseId;
+  const releaseId = data?.releaseId ?? 0;
+  const unread = Math.max(data?.readId ?? 0, acknowledged) < releaseId;
+  const showUnread = unread && dismissedReleaseId !== releaseId;
+  const content = useApi<(ReleaseStatus & { notes: ReleaseNote[] }) | null>(
+    showHistory || showUnread ? `${endpoint}?view=${showHistory ? "history" : "latest"}&release=${releaseId}&deploy=${latestDeployId ?? ""}` : null,
+    null, 0,
+  );
+  if (!releaseId) return null;
   const hasNewDeploy = Boolean(initialDeployId && latestDeployId && latestDeployId !== initialDeployId);
   const hasNewReleaseInSession = Boolean(initialReleaseId !== null && releaseId > initialReleaseId);
   const needsReload = hasNewDeploy || hasNewReleaseInSession;
   const showHotfixBanner = !unread && !showHistory && hasNewDeploy && dismissedDeployId !== latestDeployId;
-  const entries = showHistory ? data.notes : data.notes.slice(0, 1);
+  const entries = content.data?.notes ?? [];
 
   async function close() {
     if (saving) return;
-    if (!unread) {
+    const displayedId = entries[0]?.id;
+    if (!unread || !displayedId) {
+      if (unread) setDismissedReleaseId(releaseId);
       setShowHistory(false);
       return;
     }
     setSaving(true);
     setError("");
     try {
-      const result = await apiRequest<{ readId: number }>(endpoint, { method: "POST", body: JSON.stringify({ releaseId }) });
+      const result = await apiRequest<{ readId: number }>(endpoint, { method: "POST", body: JSON.stringify({ releaseId: displayedId }) });
       setAcknowledged(result.readId);
       setShowHistory(false);
       if (needsReload) {
@@ -130,8 +138,10 @@ export function ReleaseNotice() {
         </div>
       </div>
     )}
-    {(unread || showHistory) && <Modal title={showHistory ? "更新日志" : "网站更新了"} onClose={() => void close()}>
+    {(showUnread || showHistory) && <Modal title={showHistory ? "更新日志" : "网站更新了"} onClose={() => void close()}>
       <div className="release-notes">
+        {content.loading && <p role="status">正在读取公告…</p>}
+        {content.error && <p className="notice" role="alert">{content.error} <button type="button" className="button small" onClick={() => void content.refresh()}>重新读取</button></p>}
         {entries.map((entry) => <section className="release-note" key={entry.id}>
           <div className="release-note-meta">
             <span className="tag cyan">v{entry.version}</span>
@@ -145,10 +155,10 @@ export function ReleaseNotice() {
         </section>)}
         {error && <p className="notice" role="alert">{error}</p>}
         <div className="form-actions">
-          {!showHistory && data.notes.length > 1 && (
+          {!showHistory && releaseId > 1 && (
             <button type="button" className="button" disabled={saving} onClick={() => setShowHistory(true)}>查看全部更新</button>
           )}
-          <button type="button" className="button primary" disabled={saving} onClick={() => void close()}>
+          <button type="button" className="button primary" disabled={saving || (unread && !entries.length)} onClick={() => void close()}>
             {saving ? "正在保存…" : unread && needsReload ? "知道了并刷新页面" : "知道了"}
           </button>
         </div>

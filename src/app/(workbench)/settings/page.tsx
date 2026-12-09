@@ -315,7 +315,7 @@ export default function SettingsPage() {
               disabled={savingPrivacy}
               onChange={(event) => void toggleHideSpend(event.target.checked)}
             />
-            <span>在团队榜中对其他成员隐藏我的花费金额（仍参与请求数与 Token 排行）</span>
+            <span>在团队排行和模型调用榜对其他成员隐藏我的实际及估算花费（仍参与请求数与 Token 排行）</span>
           </label>
         )}
       </section>

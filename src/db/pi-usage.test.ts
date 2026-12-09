@@ -140,6 +140,7 @@ describe("Pi Agent connector storage and site analytics", () => {
     });
     // Pi local pricing estimate must not mix into Sub2API actual spend on site model board
     expect(siteBoard.rows[0].costs).toEqual({});
+    expect(siteBoard.rows[0].estimatedCosts.USD).toBe(Math.round(0.42 * SUB2API_MONEY_SCALE));
 
     // Disabling feature flag hides Pi records from site model board
     process.env.AIW_PI_CONNECTOR_ENABLED = "false";

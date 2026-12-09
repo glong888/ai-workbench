@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { isCurrentSession, withWorkspace } from "@/lib/auth";
-import { readSiteModelUsage, type SiteModelUsageReport } from "@/db/site-model-usage";
+import { readSiteModelUsage, siteModelAudience, type SiteModelUsageReport } from "@/db/site-model-usage";
+import { workspaceId } from "@/lib/workspace";
 import { ANALYTICS_TIMEZONE, usagePeriods, type UsagePeriod } from "@/lib/usage-analytics";
 import { todayInTimezone } from "@/lib/time";
 import { isCalendarDate } from "@/lib/validation";
@@ -25,12 +26,15 @@ export const GET = withWorkspace((request) => {
     return NextResponse.json({ error: "统计日期无效" }, { status: 400, headers: { "Cache-Control": "no-store" } });
   }
 
-  const key = `${period}:${date}`;
+  const audience = siteModelAudience(workspaceId());
+  // A privacy change or deactivation must take effect even on a warm cache.
+  const visibility = audience.users.map(({ id }) => audience.hiddenSpendIds.has(id) ? -id : id);
+  const key = `${period}:${date}:${today}:${visibility.join(",")}`;
   const now = Date.now();
   const cached = cache.get(key);
   let report = cached && now - cached.at < CACHE_TTL_MS ? cached.report : null;
   if (!report) {
-    report = readSiteModelUsage(period as UsagePeriod, date, today);
+    report = readSiteModelUsage(period as UsagePeriod, date, today, audience);
     if (cache.size >= CACHE_LIMIT) {
       const oldest = [...cache].sort(([, a], [, b]) => a.at - b.at)[0];
       if (oldest) cache.delete(oldest[0]);

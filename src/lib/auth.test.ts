@@ -281,6 +281,10 @@ it("remembers announcement acknowledgements per account across sessions", async 
   expect((await getReleases(request(releases))).status).toBe(401);
   expect(await state(owner)).toEqual({ releaseId: latestReleaseId, readId: 0,
     notes: releaseNotes.map((note) => ({ ...note, date: note.publishedAt.slice(0, 10) })) });
+  const summary = await getReleases(request(`${releases}?view=status`, { cookie: owner }));
+  expect(summary.headers.get("X-AIW-Deploy-Id")).toBeTruthy();
+  expect(await summary.json()).toEqual({ releaseId: latestReleaseId, readId: 0 });
+  expect((await (await getReleases(request(`${releases}?view=latest`, { cookie: owner }))).json()).notes).toHaveLength(1);
   expect((await markRead(latestReleaseId + 1)).status).toBe(400);
   expect((await markRead(latestReleaseId, "https://example.com")).status).toBe(403);
   expect(await (await markRead(latestReleaseId)).json()).toEqual({ readId: latestReleaseId });

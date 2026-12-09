@@ -31,6 +31,7 @@ export const GET = withWorkspace(async (request) => {
     : null;
 
   return NextResponse.json({
+    today,
     isChampionToday,
     hasQuote,
     yesterdayChampion: yesterdayChampionData,

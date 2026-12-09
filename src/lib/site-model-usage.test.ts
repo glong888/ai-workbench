@@ -80,10 +80,10 @@ describe("aggregateSiteModelUsage", () => {
       record({ model: "claude-sonnet", date: "2026-12-01", requests: 6, tokens: 60 }),
     ], { start: "2026-12-01", dates: ["2026-12-01", "2026-12-02"] });
 
-    expect(row?.previous).toEqual({ requests: 4, tokens: 40, costs: {} });
+    expect(row?.previous).toEqual({ requests: 4, tokens: 40, costs: {}, estimatedCosts: {} });
     expect(row?.daily).toEqual([
-      { date: "2026-12-01", requests: 6, tokens: 60, costs: {} },
-      { date: "2026-12-02", requests: 0, tokens: 0, costs: {} },
+      { date: "2026-12-01", requests: 6, tokens: 60, costs: {}, estimatedCosts: {} },
+      { date: "2026-12-02", requests: 0, tokens: 0, costs: {}, estimatedCosts: {} },
     ]);
   });
 
@@ -95,6 +95,22 @@ describe("aggregateSiteModelUsage", () => {
 
     expect(row?.costs).toEqual({ CNY: 100_000_000, USD: 50_000_000 });
     expect(row?.members.find(({ userId }) => userId === 2)?.costs).toEqual({ USD: 50_000_000 });
+  });
+
+  it("separates actual and estimated costs and honors hidden spend in every aggregate", () => {
+    const dates = ["2026-12-01"];
+    const records = ["2026-11-30", ...dates].flatMap((date) => [
+      record({ date, model: "shared", userId: 1, costCurrency: "USD", costAmount: 11 }),
+      record({ date, model: "shared", userId: 1, source: "gemini", costCurrency: "USD", costAmount: 7 }),
+      record({ date, model: "shared", userId: 2, costCurrency: "USD", costAmount: 55 }),
+      record({ date, model: "shared", userId: 2, source: "pi", costCurrency: "USD", costAmount: 99 }),
+    ]);
+    const [row] = aggregateSiteModelUsage(records, { start: dates[0], dates, hiddenSpendIds: new Set([2]) });
+    const visible = { requests: 4, tokens: 40, costs: { USD: 11 }, estimatedCosts: { USD: 7 } };
+    expect(row).toMatchObject({ ...visible, previous: visible, daily: [{ date: dates[0], ...visible }] });
+    expect(row.members.find((m) => m.userId === 2)).toMatchObject({ requests: 2, tokens: 20, costs: {}, estimatedCosts: {} });
+    expect(siteMetricValue(row, "estimatedCost", "USD")).toBe(7);
+    expect(siteMetricPrevious(row, "estimatedCost", "USD")).toBe(7);
   });
 
   it("ignores null counters and caps member lists", () => {

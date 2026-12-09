@@ -1,16 +1,14 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, useSyncExternalStore, type FormEvent } from "react";
 import Link from "next/link";
 import {
   Ban,
   Check,
-  ClipboardList,
   Copy,
   KeyRound,
   Link2,
   LogOut,
-  MessageSquareText,
   Plus,
   RefreshCw,
   Rss,
@@ -408,15 +406,41 @@ function SiteAiConfigCard({
   );
 }
 
+const adminSections = [
+  ["admin-users", "成员与邀请"], ["admin-feedback", "用户反馈"], ["admin-survey", "调查问卷"],
+  ["admin-site-ai", "站点 AI"], ["admin-radar", "榜单同步"], ["admin-feeds", "早报订阅源"],
+] as const;
+
+function subscribeHash(listener: () => void) {
+  window.addEventListener("hashchange", listener);
+  return () => window.removeEventListener("hashchange", listener);
+}
+
+function currentSection() {
+  const hash = window.location.hash.slice(1).replace(/-heading$/, "");
+  return adminSections.find(([id]) => id === hash)?.[0] ?? "admin-users";
+}
+
 export default function AdminConsolePage() {
-  const isAdmin = useIsAdmin();
-  const usersApi = useApi<{ users: AdminUserRow[] }>("/api/admin/users", { users: [] });
-  const invitesApi = useApi<{ invites: InviteRow[] }>("/api/admin/invites", { invites: [] });
-  const feedbackApi = useApi<{ items: FeedbackRecord[]; counts: FeedbackCounts }>("/api/admin/feedback", {
+  if (useIsAdmin()) return <AdminConsole />;
+  return <>
+    <WorkspaceHeader area="settings" />
+    <section className="panel"><div className="panel-header">
+      <div><h2>无访问权限</h2><p>管理后台仅对站点管理员开放。</p></div>
+      <Shield size={20} aria-hidden="true" />
+    </div><Link className="button" href="/settings">返回个人设置</Link></section>
+  </>;
+}
+
+function AdminConsole() {
+  const section = useSyncExternalStore(subscribeHash, currentSection, () => "admin-users");
+  const usersApi = useApi<{ users: AdminUserRow[] }>(section === "admin-users" ? "/api/admin/users" : null, { users: [] });
+  const invitesApi = useApi<{ invites: InviteRow[] }>(section === "admin-users" ? "/api/admin/invites" : null, { invites: [] });
+  const feedbackApi = useApi<{ items: FeedbackRecord[]; counts: FeedbackCounts }>(section === "admin-feedback" ? "/api/admin/feedback" : null, {
     items: [],
     counts: { all: 0, open: 0, in_progress: 0, resolved: 0, dismissed: 0 },
   });
-  const surveyApi = useApi<SurveyListResponse>("/api/admin/survey", {
+  const surveyApi = useApi<SurveyListResponse>(section === "admin-survey" ? "/api/admin/survey" : null, {
     items: [],
     summary: {
       total: 0,
@@ -432,9 +456,9 @@ export default function AdminConsolePage() {
       modelCounts: [],
     },
   });
-  const siteAiApi = useApi<SiteAiAdminResponse | null>("/api/site-ai/config", null);
-  const sourcesApi = useApi<{ sources: NewsSource[] }>("/api/news/sources", { sources: [] });
-  const radarApi = useApi<{ syncStatuses: RadarSyncStatus[] }>("/api/discover/radar", { syncStatuses: [] });
+  const siteAiApi = useApi<SiteAiAdminResponse | null>(section === "admin-site-ai" ? "/api/site-ai/config" : null, null);
+  const sourcesApi = useApi<{ sources: NewsSource[] }>(section === "admin-feeds" ? "/api/news/sources" : null, { sources: [] });
+  const radarApi = useApi<{ syncStatuses: RadarSyncStatus[] }>(section === "admin-radar" ? "/api/discover/radar" : null, { syncStatuses: [] });
 
   const [createOpen, setCreateOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -448,24 +472,6 @@ export default function AdminConsolePage() {
   const [banner, setBanner] = useState("");
   const [err, setErr] = useState("");
   const [copiedKey, setCopiedKey] = useState("");
-
-  if (!isAdmin) {
-    return (
-      <>
-        <WorkspaceHeader area="settings" />
-        <section className="panel">
-          <div className="panel-header">
-            <div>
-              <h2>无访问权限</h2>
-              <p>管理后台仅对站点管理员开放。</p>
-            </div>
-            <Shield size={20} aria-hidden="true" />
-          </div>
-          <Link className="button" href="/settings">返回个人设置</Link>
-        </section>
-      </>
-    );
-  }
 
   async function copyText(text: string, key: string) {
     try {
@@ -754,16 +760,6 @@ export default function AdminConsolePage() {
   return (
     <div className={styles.pageStack}>
       <WorkspaceHeader area="settings">
-        {feedbackApi.data.counts.open > 0 && (
-          <a href="#admin-feedback" className="button">
-            <MessageSquareText size={15} aria-hidden="true" />
-            待处理反馈 ({feedbackApi.data.counts.open})
-          </a>
-        )}
-        <a href="#admin-survey" className="button">
-          <ClipboardList size={15} aria-hidden="true" />
-          调查问卷 ({surveyApi.data.summary.total})
-        </a>
         <button type="button" className="button" onClick={() => { setErr(""); setInviteOpen(true); }}>
           <Link2 size={15} aria-hidden="true" />
           生成邀请链接
@@ -773,10 +769,13 @@ export default function AdminConsolePage() {
           新建成员账号
         </button>
       </WorkspaceHeader>
-
-      {(err || usersApi.error || invitesApi.error) && (
-        <p className="notice" role="alert">{err || usersApi.error || invitesApi.error}</p>
+      <nav className="workspace-views" aria-label="管理后台栏目">
+        {adminSections.map(([id, label]) => <a key={id} href={`#${id}`} aria-current={section === id ? "page" : undefined}>{label}</a>)}
+      </nav>
+      {(err || usersApi.error || invitesApi.error || siteAiApi.error || sourcesApi.error || radarApi.error) && (
+        <p className="notice" role="alert">{err || usersApi.error || invitesApi.error || siteAiApi.error || sourcesApi.error || radarApi.error}</p>
       )}
+      {(usersApi.loading || siteAiApi.loading || sourcesApi.loading || radarApi.loading) && <p role="status">正在读取栏目数据…</p>}
       {banner && <p className="secondary-text" role="status">{banner}</p>}
 
       {/* Provisioned one-time credential card */}
@@ -849,7 +848,7 @@ export default function AdminConsolePage() {
       )}
 
       {/* Section 1: Member Accounts & Invites */}
-      <section className={styles.card} aria-labelledby="admin-users-heading">
+      {section === "admin-users" && <section className={styles.card} aria-labelledby="admin-users-heading">
         <div className={styles.cardHead}>
           <div>
             <h2 id="admin-users-heading">成员账号分配（共 {usersApi.data.users.length} 人）</h2>
@@ -985,10 +984,10 @@ export default function AdminConsolePage() {
             </div>
           )}
         </div>
-      </section>
+      </section>}
 
       {/* Section 2: User Feedback Inbox */}
-      <AdminFeedbackSection
+      {section === "admin-feedback" && <AdminFeedbackSection
         items={feedbackApi.data.items}
         counts={feedbackApi.data.counts}
         loading={feedbackApi.loading}
@@ -996,10 +995,10 @@ export default function AdminConsolePage() {
         onRefresh={async () => { await feedbackApi.refresh(); }}
         onBanner={setBanner}
         onError={setErr}
-      />
+      />}
 
       {/* Section 2.5: Mobile AI Usage Survey */}
-      <AdminSurveySection
+      {section === "admin-survey" && <AdminSurveySection
         items={surveyApi.data.items}
         summary={surveyApi.data.summary}
         loading={surveyApi.loading}
@@ -1007,10 +1006,10 @@ export default function AdminConsolePage() {
         onRefresh={async () => { await surveyApi.refresh(); }}
         onBanner={setBanner}
         onError={setErr}
-      />
+      />}
 
       {/* Section 3: Site AI Onboarding */}
-      {siteAiApi.data?.isAdmin && (
+      {section === "admin-site-ai" && siteAiApi.data?.isAdmin && (
         <SiteAiConfigCard
           key={siteAiApi.data.adminConfig?.updatedAt ?? siteAiApi.data.adminConfig?.source ?? "init"}
           status={siteAiApi.data}
@@ -1019,7 +1018,7 @@ export default function AdminConsolePage() {
       )}
 
       {/* Section 4: AI Leaderboard, New Models & PriceAI Sync */}
-      <section className={styles.card} aria-labelledby="admin-radar-heading">
+      {section === "admin-radar" && <section className={styles.card} aria-labelledby="admin-radar-heading">
         <div className={styles.cardHead}>
           <div style={{ minWidth: 0 }}>
             <h2 id="admin-radar-heading">AI 榜单、新模型与 PriceAI 比价同步</h2>
@@ -1053,10 +1052,10 @@ export default function AdminConsolePage() {
             </div>
           ))}
         </div>
-      </section>
+      </section>}
 
       {/* Section 5: Juya AI Daily & Feed Sources */}
-      <section className={styles.card} aria-labelledby="admin-feeds-heading">
+      {section === "admin-feeds" && <section className={styles.card} aria-labelledby="admin-feeds-heading">
         <div className={styles.cardHead}>
           <div style={{ minWidth: 0 }}>
             <h2 id="admin-feeds-heading">AI 早报订阅源</h2>
@@ -1116,7 +1115,7 @@ export default function AdminConsolePage() {
             </button>
           </div>
         </form>
-      </section>
+      </section>}
 
       {/* Modal: Create User */}
       {createOpen && (

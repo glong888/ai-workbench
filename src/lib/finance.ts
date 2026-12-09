@@ -114,6 +114,21 @@ export interface SubscriptionCatalog {
   subscriptions: Subscription[];
 }
 
+export function budgetMetrics(cost: number | null, budgetMinor: number | null, partial: boolean) {
+  const limit = budgetMinor === null ? null : minorToCost(budgetMinor);
+  const ratio = limit !== null && limit > 0 && cost !== null ? cost / limit : null;
+  const remaining = limit === null || cost === null || partial ? null : limit - cost;
+  let state: BillCurrency["state"] = "unset";
+  if (limit !== null) {
+    if (cost === null) state = "unknown";
+    else if (cost > limit) state = "over";
+    else if (partial) state = "unknown";
+    else if (cost === limit) state = "limit";
+    else state = cost >= limit * 0.8 ? "near" : "ok";
+  }
+  return { remaining, ratio, state };
+}
+
 export function summarizeBill(rows: CostRow[], cash: CashEntry[], budgets: Budget[]): BillCurrency[] {
   const codes = new Set([...rows.flatMap(({ currency }) => currency ? [currency] : []), ...cash.map((entry) => entry.currency), ...budgets.map((budget) => budget.currency)]);
   const sum = (values: number[]) => values.length ? values.reduce((a, b) => a + b, 0) : null;
@@ -125,9 +140,7 @@ export function summarizeBill(rows: CostRow[], cash: CashEntry[], budgets: Budge
     const cost = sum([api, subscriptions].filter((value) => value !== null));
     const paid = sum(cash.filter((entry) => entry.currency === currency).map((entry) => minorToCost(entry.amountMinor) * (entry.kind === "refund" ? -1 : 1)));
     const budgetMinor = budgets.find((budget) => budget.currency === currency)?.limitMinor ?? null;
-    const limit = budgetMinor === null ? null : minorToCost(budgetMinor);
-    const remaining = limit === null || cost === null || partial ? null : limit - cost;
-    const state = limit === null ? "unset" : cost === null ? "unknown" : cost > limit ? "over" : partial ? "unknown" : cost === limit ? "limit" : cost >= limit * 0.8 ? "near" : "ok";
+    const { remaining, state } = budgetMetrics(cost, budgetMinor, partial);
     return { currency, api, subscriptions, cost, cash: paid, budgetMinor, remaining, state, partial };
   });
 }

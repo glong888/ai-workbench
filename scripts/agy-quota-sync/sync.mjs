@@ -873,7 +873,8 @@ async function runSync(config, configPath, flags) {
   const scanCachePath = flags.dryRun ? "" : join(dirname(configPath), "scan-cache.json");
 
   const { buckets, scannedDbs, cachedDbs, eventsCount } = collectUsageBuckets(targets, {
-    minTimestampMs: nowMs - days * 86400_000,
+    // A report replaces whole 15-minute buckets, including its oldest one.
+    minTimestampMs: Math.floor((nowMs - days * 86400_000) / BUCKET_MS) * BUCKET_MS,
     maxTimestampMs: nowMs,
     rates,
     hasArgonPool,

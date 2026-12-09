@@ -6,13 +6,13 @@ export function ClientPage({ children }: { children: React.ReactNode }) {
   return children;
 }
 
-export function useApi<T>(url: string, initial: T) {
+export function useApi<T>(url: string | null, initial: T, pollInterval = 30_000) {
   const [report, setReport] = useState<{ url: string; data: T } | null>(null);
   const [failure, setFailure] = useState<{ url: string; message: string } | null>(null);
   const currentUrl = useRef<string | null>(url);
   const active = useRef<AbortController | null>(null);
   const refresh = useCallback(async () => {
-    if (currentUrl.current !== url) return;
+    if (!url || currentUrl.current !== url) return;
     active.current?.abort();
     const request = new AbortController();
     active.current = request;
@@ -27,9 +27,10 @@ export function useApi<T>(url: string, initial: T) {
   }, [url]);
   useEffect(() => {
     currentUrl.current = url;
+    if (!url) return;
     const refreshVisible = () => { if (!document.hidden && !active.current) void refresh(); };
     refreshVisible();
-    const timer = window.setInterval(refreshVisible, 30_000);
+    const timer = pollInterval > 0 ? window.setInterval(refreshVisible, pollInterval) : undefined;
     document.addEventListener("visibilitychange", refreshVisible);
     return () => {
       currentUrl.current = null;
@@ -38,9 +39,9 @@ export function useApi<T>(url: string, initial: T) {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refreshVisible);
     };
-  }, [url, refresh]);
+  }, [url, refresh, pollInterval]);
   const error = failure?.url === url ? failure.message : "";
-  return { data: report?.url === url ? report.data : initial, lastData: report?.data, loading: report?.url !== url && !error, error, refresh };
+  return { data: report?.url === url ? report.data : initial, lastData: report?.data, loading: url !== null && report?.url !== url && !error, error, refresh };
 }
 
 export async function apiRequest<T>(url: string, options: RequestInit = {}): Promise<T> {

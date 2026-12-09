@@ -14,6 +14,8 @@ import {
 } from "@/lib/model-chart";
 import {
   describeDelta,
+  isSiteCostMetric,
+  siteMetricCosts,
   siteMetricPrevious,
   siteMetricValue,
   type SiteModelMetric,
@@ -29,6 +31,7 @@ const METRICS: { key: SiteModelMetric; label: string }[] = [
   { key: "requests", label: "请求数" },
   { key: "tokens", label: "Tokens" },
   { key: "actualCost", label: "API 实扣" },
+  { key: "estimatedCost", label: "估算费用" },
 ];
 
 const SERIES_COLORS = [
@@ -64,14 +67,14 @@ const emptyReport: SiteModelUsageReport = {
 };
 
 function formatMetric(value: number, metric: SiteModelMetric, currency: string): string {
-  if (metric === "actualCost") return currency ? `${currency} ${formatUsageCost(value)}` : "—";
+  if (isSiteCostMetric(metric)) return currency ? `${currency} ${formatUsageCost(value)}` : "—";
   const count = formatUsageCount(value);
   return metric === "requests" ? `${count} 次` : `${count} Tokens`;
 }
 
 function formatAxisTick(value: number, metric: SiteModelMetric): string {
   if (value === 0) return "0";
-  if (metric === "actualCost") return formatUsageCost(value);
+  if (isSiteCostMetric(metric)) return formatUsageCost(value);
   return formatUsageCount(value);
 }
 
@@ -601,6 +604,7 @@ function MemberList({
   const profiles = useMemo(() => new Map(report.users.map((user) => [user.id, user])), [report.users]);
   const total = siteMetricValue(row, metric, currency);
   const members = [...row.members]
+    .filter((member) => !isSiteCostMetric(metric) || Object.hasOwn(siteMetricCosts(member, metric), currency))
     .sort((a, b) => siteMetricValue(b, metric, currency) - siteMetricValue(a, metric, currency) || a.userId - b.userId)
     .slice(0, 5);
   const topMemberVal = members[0] ? siteMetricValue(members[0], metric, currency) : 0;
@@ -651,24 +655,24 @@ export function SiteModelBoard({ compactHeader = false }: { compactHeader?: bool
   const [pinnedExtraKey, setPinnedExtraKey] = useState<string | null>(null);
   const [hoveredRowKey, setHoveredRowKey] = useState<string | null>(null);
 
-  const { data, error, loading } = useApi<SiteModelUsageReport>(
+  const { data, error, loading, refresh } = useApi<SiteModelUsageReport>(
     `/api/discover/model-usage?period=${period}`,
     emptyReport,
   );
 
-  const currencies = useMemo(() => {
-    const set = new Set<string>();
-    for (const row of data.rows) for (const code of Object.keys(row.costs)) set.add(code);
-    return [...set].sort((a, b) => (a === "CNY" ? -1 : b === "CNY" ? 1 : a.localeCompare(b)));
+  const costCurrencies = useMemo(() => {
+    const currenciesFor = (field: "costs" | "estimatedCosts") => [...new Set(data.rows.flatMap((row) => Object.keys(row[field] ?? {})))].sort((a, b) =>
+      a === "CNY" ? -1 : b === "CNY" ? 1 : a.localeCompare(b));
+    return { actualCost: currenciesFor("costs"), estimatedCost: currenciesFor("estimatedCosts") };
   }, [data.rows]);
-
+  const currencies = isSiteCostMetric(metric) ? costCurrencies[metric] : [];
   const activeCurrency = currencies.includes(currency) ? currency : currencies[0] ?? "";
-  const activeMetric: SiteModelMetric = metric === "actualCost" && currencies.length === 0 ? "requests" : metric;
+  const activeMetric = isSiteCostMetric(metric) && !currencies.length ? "requests" : metric;
 
   const rankedAll = useMemo(() => {
     let base = data.rows;
-    if (activeMetric === "actualCost") {
-      base = base.filter((row) => siteMetricValue(row, "actualCost", activeCurrency) > 0);
+    if (isSiteCostMetric(activeMetric)) {
+      base = base.filter((row) => Object.hasOwn(siteMetricCosts(row, activeMetric), activeCurrency));
     }
     return [...base].sort((a, b) =>
       siteMetricValue(b, activeMetric, activeCurrency) - siteMetricValue(a, activeMetric, activeCurrency)
@@ -789,17 +793,17 @@ export function SiteModelBoard({ compactHeader = false }: { compactHeader?: bool
               type="button"
               className={`filter${activeMetric === key ? " active" : ""}`}
               aria-pressed={activeMetric === key}
-              disabled={key === "actualCost" && currencies.length === 0}
+              disabled={isSiteCostMetric(key) && costCurrencies[key].length === 0}
               onClick={() => setMetric(key)}
             >
               {label}
             </button>
           ))}
         </div>
-        {activeMetric === "actualCost" && currencies.length > 1 && (
+        {isSiteCostMetric(activeMetric) && currencies.length > 1 && (
           <select
             className="analytics-input"
-            aria-label="实扣币种"
+            aria-label="金额币种"
             value={activeCurrency}
             onChange={(event) => setCurrency(event.target.value)}
           >
@@ -817,20 +821,20 @@ export function SiteModelBoard({ compactHeader = false }: { compactHeader?: bool
         </label>
       </div>
 
-      {activeMetric === "actualCost" && (
+      {isSiteCostMetric(activeMetric) && (
         <p className="secondary-text" style={{ margin: 0 }}>
-          仅显示 {activeCurrency || "所选币种"} 有实扣记录的模型；Gemini 等按美元计费的模型请切换币种查看。
+          {activeMetric === "actualCost" ? "按中转站上报的实际扣款统计。" : "按 Gemini 等效价、DeepSeek 或 Pi 本机定价估算。"}金额仅汇总对你可见的记录。
         </p>
       )}
 
-      {error && <p className="notice" role="alert" style={{ margin: 0 }}>{error}</p>}
+      {error && <p className="notice" role="alert" style={{ margin: 0 }}>{error} <button className="button small" onClick={() => void refresh()}>重新读取</button></p>}
 
       {loading && rankedAll.length === 0 ? (
         <p className="empty">正在统计本站模型调用…</p>
-      ) : rankedAll.length === 0 ? (
+      ) : rankedAll.length === 0 ? !error && (
         <p className="empty">
-          {activeMetric === "actualCost"
-            ? `本周期暂无 ${activeCurrency || "该币种"} 实扣记录，可切换币种或指标`
+          {isSiteCostMetric(activeMetric)
+            ? `本周期暂无 ${activeCurrency || "该币种"} 可见金额，可切换币种或指标`
             : "本周期暂无模型调用数据"}
         </p>
       ) : (
