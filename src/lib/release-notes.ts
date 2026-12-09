@@ -8,6 +8,18 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 24,
+    version: "0.1.23",
+    publishedAt: "2026-12-09T18:33:08+08:00",
+    title: "修复模型榜花费隐私、账单与 Gemini 同步",
+    changes: [
+      { title: "模型榜遵守花费隐私设置", description: "隐藏的花费会从其他成员看到的明细、趋势、总额和环比中排除。请求数与 Tokens 继续参与统计，API 实扣和估算费用可分别查看。" },
+      { title: "账单显示同步状态", description: "花费未同步或部分同步时，账单会提示缺失范围。首页按账户展示钱包余额。" },
+      { title: "修复 Gemini 历史用量补传", description: "同步客户端按完整的 15 分钟时间段回溯，服务端保护已保存的完整记录，避免旧客户端补传时少计用量。" },
+      { title: "改进账户页和移动端操作", description: "账户页展示 WorkBuddy 用量，读取失败可重试。手机端可用下拉菜单进入本机同步，冠军名言可稍后填写，管理后台与公告按需加载。" },
+    ],
+  },
+  {
     id: 22,
     version: "0.1.21",
     publishedAt: "2026-12-09T11:23:00+08:00",
