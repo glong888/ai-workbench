@@ -4,6 +4,7 @@ import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
+import { WindowsSilentFixBanner } from "@/components/WindowsSilentFixBanner";
 import { apiRequest, useApi } from "@/components/ClientPage";
 import { formatWorkbuddyTime, WorkbuddySnapshot } from "@/components/WorkbuddySnapshot";
 import type { WorkbuddyConnectorMode, WorkbuddyConnectorState } from "@/lib/workbuddy-connector";
@@ -121,6 +122,7 @@ export default function WorkbuddyConnectorPage() {
     {state.loading && <p className="empty" role="status">正在读取本机用量快照…</p>}
     {!state.data.enabled && !state.loading && !state.error && <p className="notice page-error">当前实例尚未启用 WorkBuddy 本机同步（需设置 <code>AIW_WORKBUDDY_CONNECTOR_ENABLED=true</code>）。</p>}
     {message && <p className="notice page-error" role="status">{message}</p>}
+    <WindowsSilentFixBanner />
     <div className="resource-grid">
       {state.data.connectors.map(({ mode, expiresAt, report }) => {
         const active = Boolean(expiresAt && Date.parse(expiresAt) > now);

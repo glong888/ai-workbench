@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('setup', 'sync', 'status', 'install-task', 'uninstall-task')]
+    [ValidateSet('setup', 'sync', 'status', 'install-task', 'repair-task', 'self-test', 'uninstall-task')]
     [string] $Action = 'setup',
 
     [Parameter(Position = 1)]
@@ -16,6 +16,10 @@ param(
     [string[]] $AllowProviders,
 
     [int] $IntervalMinutes = 5,
+
+    [string] $SelfTestFile = '',
+
+    [string] $SelfTestNonce = '',
 
     [switch] $Quiet,
 
@@ -91,6 +95,76 @@ function Get-SyncLockPath([string] $SelectedMode) {
 
 function Get-SilentLauncherPath([string] $SelectedMode) {
     return Join-Path (Get-InstallDirectory) "sync-$SelectedMode.vbs"
+}
+
+function Get-SilentJsLauncherPath([string] $SelectedMode) {
+    return Join-Path (Get-InstallDirectory) "sync-$SelectedMode.js"
+}
+
+function Get-LastErrorPath([string] $SelectedMode) {
+    return Join-Path (Get-InstallDirectory) "last-error-$SelectedMode.txt"
+}
+
+function Format-Win32Arg([string] $Arg) {
+    if ($null -eq $Arg) { return '""' }
+    if ($Arg.Length -gt 0 -and $Arg -notmatch '[\s"]') { return $Arg }
+    $sb = [Text.StringBuilder]::new()
+    $null = $sb.Append('"')
+    $backslashes = 0
+    for ($i = 0; $i -lt $Arg.Length; $i++) {
+        $ch = $Arg[$i]
+        if ($ch -eq '\') {
+            $backslashes++
+        } elseif ($ch -eq '"') {
+            if ($backslashes -gt 0) { $null = $sb.Append('\', $backslashes * 2); $backslashes = 0 }
+            $null = $sb.Append('\"')
+        } else {
+            if ($backslashes -gt 0) { $null = $sb.Append('\', $backslashes); $backslashes = 0 }
+            $null = $sb.Append($ch)
+        }
+    }
+    if ($backslashes -gt 0) { $null = $sb.Append('\', $backslashes * 2) }
+    $null = $sb.Append('"')
+    return $sb.ToString()
+}
+
+function Build-CommandLine([string] $Executable, [string[]] $ArgList) {
+    $parts = [System.Collections.Generic.List[string]]::new()
+    $parts.Add((Format-Win32Arg $Executable))
+    foreach ($a in @($ArgList)) { $parts.Add((Format-Win32Arg ([string]$a))) }
+    return ($parts.ToArray() -join ' ')
+}
+
+function Escape-JScriptString([string] $Text) {
+    if ($null -eq $Text) { return '' }
+    return $Text.Replace('\', '\\').Replace('"', '\"').Replace("'", "\'").Replace("`r", '\r').Replace("`n", '\n')
+}
+
+function Write-SilentJsLauncher([string] $JsPath, [string] $CommandLine) {
+    $escaped = Escape-JScriptString $CommandLine
+    $content = "var shell = new ActiveXObject(""WScript.Shell"");`r`nvar code = shell.Run(""$escaped"", 0, true);`r`nWScript.Quit(code);`r`n"
+    $temporary = "$JsPath.$([Guid]::NewGuid().ToString('N')).tmp"
+    try {
+        [IO.File]::WriteAllText($temporary, $content, [Text.Encoding]::Unicode)
+        if ([IO.File]::Exists($JsPath)) {
+            [IO.File]::Replace($temporary, $JsPath, [System.Management.Automation.Language.NullString]::Value)
+        } else { [IO.File]::Move($temporary, $JsPath) }
+    } finally { Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue }
+}
+
+function Write-QuietErrorLog([string] $SelectedMode, [string] $Message) {
+    try {
+        $dir = Get-InstallDirectory
+        if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return }
+        $safe = ([string]$Message) -replace 'aiw_dsh_[A-Za-z0-9_-]+', '[REDACTED]' -replace 'Bearer\s+\S+', 'Bearer [REDACTED]' -replace '[\r\n]+', ' '
+        if ($safe.Length -gt 240) { $safe = $safe.Substring(0, 240) }
+        $line = "$([DateTimeOffset]::Now.ToString('yyyy-MM-ddTHH:mm:ssK', [Globalization.CultureInfo]::InvariantCulture)) $safe"
+        Write-ConnectorFile (Get-LastErrorPath $SelectedMode) ($line + "`r`n") $false
+    } catch { }
+}
+
+function Clear-QuietErrorLog([string] $SelectedMode) {
+    try { Remove-Item -LiteralPath (Get-LastErrorPath $SelectedMode) -Force -ErrorAction SilentlyContinue } catch { }
 }
 
 function Get-Sha256Hex([string] $Text) {
@@ -823,38 +897,134 @@ function Get-PlainToken($Config) {
     return $token
 }
 
-function Register-DshSyncTask([string] $SelectedMode, [string] $InstalledScript, [int] $Minutes) {
-    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return $false }
-    $clamped = [Math]::Max(5, [Math]::Min(120, $Minutes))
-    $taskName = Get-TaskName $SelectedMode
-    $psExe = [IO.Path]::Combine($env:WINDIR, 'System32\WindowsPowerShell\v1.0\powershell.exe')
-    if (-not [IO.File]::Exists($psExe)) {
-        $psExe = [IO.Path]::Combine($PSHOME, 'powershell.exe')
-    }
-    try { Unblock-File -LiteralPath $InstalledScript -ErrorAction SilentlyContinue } catch { }
-    $workDir = [IO.Path]::GetDirectoryName($InstalledScript)
-    $psArgStr = "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File `"$InstalledScript`" -Action sync -Mode $SelectedMode -Quiet"
-    $wscriptExe = [IO.Path]::Combine($env:WINDIR, 'System32\wscript.exe')
-    $useVbs = Test-WscriptVbscriptAvailable $wscriptExe $workDir
-    if ($useVbs) {
-        $vbsPath = Get-SilentLauncherPath $SelectedMode
-        Write-SilentVbsLauncher $vbsPath "`"$psExe`" $psArgStr"
-        $actionPath = $wscriptExe
-        $actionArgs = "//B //Nologo `"$vbsPath`""
-    } else {
-        $actionPath = $psExe
-        $actionArgs = $psArgStr
-    }
+function Test-TaskBelongsToCurrentUser($ExistingTask) {
+    if ($null -eq $ExistingTask) { return $true }
+    try {
+        $userId = [string]$ExistingTask.Definition.Principal.UserId
+        if ([string]::IsNullOrWhiteSpace($userId)) { return $true }
+        $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+        $curSid = [string]$identity.User.Value
+        $curName = [string]$identity.Name
+        $curShort = $env:USERNAME
+        if ($userId.Equals($curSid, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        if ($userId.Equals($curName, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        if ($curShort -and $userId.Equals($curShort, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        if ($curShort -and $userId.EndsWith("\$curShort", [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        return $false
+    } catch { return $true }
+}
 
-    $startTime = Get-StaggeredStartTime $clamped 3
+function Get-ExistingTaskIntervalMinutes($ExistingTask, [int] $FallbackMinutes) {
+    try {
+        foreach ($t in @($ExistingTask.Definition.Triggers)) {
+            $iv = [string]$t.Repetition.Interval
+            if ($iv -match '^PT(\d+)M$') { return [Math]::Max(5, [Math]::Min(120, [int]$Matches[1])) }
+            if ($iv -match '^PT(\d+)H$') { return [Math]::Max(5, [Math]::Min(120, ([int]$Matches[1]) * 60)) }
+        }
+    } catch { }
+    return $FallbackMinutes
+}
 
-    $service = New-Object -ComObject 'Schedule.Service'
-    $service.Connect()
-    $rootFolder = $service.GetFolder('\')
-    $taskDef = $service.NewTask(0)
+function Wait-SelfTestReceipt([string] $ReceiptPath, [string] $ExpectedNonce, [int] $TimeoutMs = 6000) {
+    $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        if (Test-Path -LiteralPath $ReceiptPath -PathType Leaf) {
+            try {
+                $raw = [IO.File]::ReadAllText($ReceiptPath, [Text.Encoding]::UTF8)
+                if (-not [string]::IsNullOrWhiteSpace($raw)) {
+                    $parsed = ConvertFrom-Json -InputObject $raw -ErrorAction Stop
+                    if ($parsed.ok -eq $true -and [string]$parsed.nonce -eq $ExpectedNonce) { return $true }
+                }
+            } catch { }
+        }
+        Start-Sleep -Milliseconds 150
+    }
+    return $false
+}
+
+$script:InstallLockHeld = $false
+$script:LauncherRollbackFailed = $false
+
+function Invoke-WithInstallLock([string] $LockDir, [scriptblock] $Body) {
+    if ($script:InstallLockHeld) { return (& $Body) }
+    if (-not (Test-Path -LiteralPath $LockDir -PathType Container)) {
+        $null = New-Item -ItemType Directory -Path $LockDir -Force
+        Protect-FileAcl $LockDir
+    }
+    $lockPath = Join-Path $LockDir 'task-install.lock'
+    $stream = $null
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    while ($null -eq $stream) {
+        try {
+            $stream = [IO.File]::Open($lockPath, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        } catch [IO.IOException] {
+            if ([DateTime]::UtcNow -ge $deadline) { throw '另一个 DeepSeek Harness 同步安装/修复进程正在运行，请稍后重试。' }
+            Start-Sleep -Milliseconds 150
+        }
+    }
+    $script:InstallLockHeld = $true
+    try { return (& $Body) } finally {
+        $script:InstallLockHeld = $false
+        try { $stream.Dispose() } catch { }
+    }
+}
+
+function Get-ScheduledTaskOrNull($RootFolder, [string] $Name) {
+    try {
+        return $RootFolder.GetTask($Name)
+    } catch {
+        $ex = $_.Exception
+        while ($null -ne $ex) {
+            if ($ex -is [IO.FileNotFoundException] -or $ex -is [IO.DirectoryNotFoundException]) { return $null }
+            if ($ex.HResult -eq -2147024894 -or $ex.HResult -eq -2147024893) { return $null }
+            $ex = $ex.InnerException
+        }
+        throw
+    }
+}
+
+function Set-DshTaskSingleAction($TaskDef, [string] $ActionPath, [string] $ActionArgs, [string] $WorkDir, [switch] $ReplaceMatchingOnly) {
+    if ($ReplaceMatchingOnly -and $TaskDef.Actions.Count -gt 0) {
+        $matched = [System.Collections.Generic.List[object]]::new()
+        for ($i = 1; $i -le $TaskDef.Actions.Count; $i++) {
+            $act = $TaskDef.Actions.Item($i)
+            if ($act.Type -eq 0 -and ("$($act.Path) $($act.Arguments)" -match '(?i)(ai-workbench-dsh-sync\.ps1|sync-(?:local|mock)\.(?:vbs|js))')) {
+                $matched.Add($act)
+            }
+        }
+        if ($matched.Count -eq 1) {
+            $matched[0].Path = $ActionPath
+            $matched[0].Arguments = $ActionArgs
+            $matched[0].WorkingDirectory = $WorkDir
+            return
+        }
+        throw "原有任务动作无法唯一识别 DeepSeek Harness 同步动作（匹配数=$($matched.Count)），已中止覆盖以保护自定义任务动作。"
+    }
+    $TaskDef.Actions.Clear()
+    $action = $TaskDef.Actions.Create(0)
+    $action.Path = $ActionPath
+    $action.Arguments = $ActionArgs
+    $action.WorkingDirectory = $WorkDir
+}
+
+function Get-ExistingScheduleLabel($ExistingTask, [int] $FallbackMinutes) {
+    if ($null -eq $ExistingTask) { return "每 $FallbackMinutes 分钟自动运行" }
+    try {
+        $parts = @()
+        foreach ($t in @($ExistingTask.Definition.Triggers)) {
+            $iv = [string]$t.Repetition.Interval
+            if ($iv) { $parts += $iv }
+        }
+        if ($parts.Count -gt 0) { return "保留原有计划 ($($parts -join ', '))" }
+    } catch { }
+    return '保留原有触发计划'
+}
+
+function New-DshTaskDefinition($Service, [string] $ActionPath, [string] $ActionArgs, [string] $WorkDir, [DateTime] $StartTime, [int] $IntervalMins, [bool] $Enabled) {
+    $taskDef = $Service.NewTask(0)
     $taskDef.RegistrationInfo.Description = 'AI Workbench DeepSeek Harness local usage periodic sync'
     $taskDef.Principal.LogonType = 3
-    $taskDef.Settings.Enabled = $true
+    $taskDef.Settings.Enabled = $Enabled
     $taskDef.Settings.Hidden = $true
     $taskDef.Settings.DisallowStartIfOnBatteries = $false
     $taskDef.Settings.StopIfGoingOnBatteries = $false
@@ -863,22 +1033,218 @@ function Register-DshSyncTask([string] $SelectedMode, [string] $InstalledScript,
     $taskDef.Settings.ExecutionTimeLimit = 'PT4M'
 
     $trigger = $taskDef.Triggers.Create(1)
-    $trigger.StartBoundary = $startTime.ToString('yyyy-MM-ddTHH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
+    $trigger.StartBoundary = $StartTime.ToString('yyyy-MM-ddTHH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
     $trigger.Enabled = $true
-    $trigger.Repetition.Interval = "PT${clamped}M"
+    $trigger.Repetition.Interval = "PT${IntervalMins}M"
     $trigger.Repetition.StopAtDurationEnd = $false
 
-    $action = $taskDef.Actions.Create(0)
-    $action.Path = $actionPath
-    $action.Arguments = $actionArgs
-    $action.WorkingDirectory = $workDir
+    Set-DshTaskSingleAction $taskDef $ActionPath $ActionArgs $WorkDir
+    return $taskDef
+}
 
-    # 6 = TASK_CREATE_OR_UPDATE, 3 = TASK_LOGON_INTERACTIVE_TOKEN (no admin required)
-    $null = $rootFolder.RegisterTaskDefinition($taskName, $taskDef, 6, $null, $null, 3)
-    if ($useVbs) {
-        Write-Host "已注册 Windows 计划任务 '$taskName'（每 $clamped 分钟通过 wscript 静默增量同步 DeepSeek Harness 用量，无黑框）。" -ForegroundColor Green
+function Register-DshSyncTask(
+    [string] $SelectedMode,
+    [string] $InstalledScript,
+    [int] $Minutes,
+    [switch] $PreserveSchedule,
+    [switch] $FailClosed,
+    [switch] $SilentOutput,
+    [string] $ProbeScript = '',
+    [scriptblock] $BeforeCommit = $null
+) {
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return $false }
+    $lockDir = [IO.Path]::GetDirectoryName($InstalledScript)
+    return Invoke-WithInstallLock $lockDir {
+        Register-DshSyncTaskLocked $SelectedMode $InstalledScript $Minutes -PreserveSchedule:$PreserveSchedule -FailClosed:$FailClosed -SilentOutput:$SilentOutput -ProbeScript $ProbeScript -BeforeCommit $BeforeCommit
+    }
+}
+
+function Register-DshSyncTaskLocked(
+    [string] $SelectedMode,
+    [string] $InstalledScript,
+    [int] $Minutes,
+    [switch] $PreserveSchedule,
+    [switch] $FailClosed,
+    [switch] $SilentOutput,
+    [string] $ProbeScript = '',
+    [scriptblock] $BeforeCommit = $null
+) {
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return $false }
+    $script:LauncherRollbackFailed = $false
+    $taskName = Get-TaskName $SelectedMode
+    $psExe = [IO.Path]::Combine($env:WINDIR, 'System32\WindowsPowerShell\v1.0\powershell.exe')
+    if (-not [IO.File]::Exists($psExe)) {
+        $psExe = [IO.Path]::Combine($PSHOME, 'powershell.exe')
+    }
+    $probeTarget = if ($ProbeScript) { $ProbeScript } else { $InstalledScript }
+    try { Unblock-File -LiteralPath $probeTarget -ErrorAction SilentlyContinue } catch { }
+    try { Unblock-File -LiteralPath $InstalledScript -ErrorAction SilentlyContinue } catch { }
+    $workDir = [IO.Path]::GetDirectoryName($InstalledScript)
+
+    $service = New-Object -ComObject 'Schedule.Service'
+    $service.Connect()
+    $rootFolder = $service.GetFolder('\')
+    $existingTask = Get-ScheduledTaskOrNull $rootFolder $taskName
+    if ($null -ne $existingTask -and -not (Test-TaskBelongsToCurrentUser $existingTask)) {
+        throw "计划任务 '$taskName' 属于其他 Windows 账户，已中止修改。"
+    }
+
+    $targetEnabled = if ($PreserveSchedule -and $null -ne $existingTask) { [bool]$existingTask.Enabled } else { $true }
+    $clamped = [Math]::Max(5, [Math]::Min(120, $Minutes))
+    if ($PreserveSchedule -and $null -ne $existingTask) {
+        $clamped = Get-ExistingTaskIntervalMinutes $existingTask $clamped
+    }
+    $startTime = Get-StaggeredStartTime $clamped 3
+
+    $conhostExe = [IO.Path]::Combine($env:WINDIR, 'System32\conhost.exe')
+    $wscriptExe = [IO.Path]::Combine($env:WINDIR, 'System32\wscript.exe')
+    $jsPath = Get-SilentJsLauncherPath $SelectedMode
+    $vbsPath = Get-SilentLauncherPath $SelectedMode
+
+    $finalPsArgs = @('-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'RemoteSigned', '-File', $InstalledScript, '-Action', 'sync', '-Mode', $SelectedMode, '-Quiet')
+    $finalPsCmd = Build-CommandLine $psExe $finalPsArgs
+    $finalPsArgStr = (@($finalPsArgs | ForEach-Object { Format-Win32Arg ([string]$_) }) -join ' ')
+
+    $engines = [System.Collections.Generic.List[string]]::new()
+    if ([IO.File]::Exists($conhostExe)) { $engines.Add('conhost-headless') }
+    if ([IO.File]::Exists($wscriptExe)) {
+        $engines.Add('wscript-js')
+        $engines.Add('wscript-vbs')
+    }
+
+    $selectedEngine = $null
+    $farFuture = (Get-Date).AddYears(1)
+    foreach ($eng in $engines) {
+        $candNonce = [Guid]::NewGuid().ToString('N')
+        $candOut = Join-Path $workDir "self-test-$candNonce.json"
+        $candLauncher = if ($eng -eq 'wscript-js') { Join-Path $workDir "self-test-$candNonce.js" } elseif ($eng -eq 'wscript-vbs') { Join-Path $workDir "self-test-$candNonce.vbs" } else { '' }
+        $selfTestTaskName = "$taskName-SelfTest-$candNonce"
+        $createdProbeTask = $false
+        $testPsCmd = Build-CommandLine $psExe @('-NoLogo', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'RemoteSigned', '-File', $probeTarget, '-Action', 'self-test', '-Mode', $SelectedMode, '-SelfTestFile', $candOut, '-SelfTestNonce', $candNonce)
+        try {
+            if ($eng -eq 'conhost-headless') {
+                $tPath = $conhostExe; $tArgs = "--headless $testPsCmd"
+            } elseif ($eng -eq 'wscript-js') {
+                Write-SilentJsLauncher $candLauncher $testPsCmd
+                $tPath = $wscriptExe; $tArgs = "//B //Nologo $(Format-Win32Arg $candLauncher)"
+            } else {
+                Write-SilentVbsLauncher $candLauncher $testPsCmd
+                $tPath = $wscriptExe; $tArgs = "//B //Nologo $(Format-Win32Arg $candLauncher)"
+            }
+            $probeDef = New-DshTaskDefinition $service $tPath $tArgs $workDir $farFuture $clamped $true
+            $probeDef.Settings.MultipleInstances = 0
+            # 2 = TASK_CREATE (per-candidate isolated name avoids late-receipt / concurrent interference)
+            $reg = $rootFolder.RegisterTaskDefinition($selfTestTaskName, $probeDef, 2, $null, $null, 3)
+            $createdProbeTask = $true
+            $null = $reg.Run($null)
+            if (Wait-SelfTestReceipt $candOut $candNonce 6000) {
+                $selectedEngine = $eng
+                try { $reg.Stop(0) } catch { }
+                break
+            }
+            try { $reg.Stop(0) } catch { }
+        } catch { } finally {
+            if ($createdProbeTask) { try { $rootFolder.DeleteTask($selfTestTaskName, 0) } catch { } }
+            Remove-Item -LiteralPath $candOut -Force -ErrorAction SilentlyContinue
+            if ($candLauncher) { Remove-Item -LiteralPath $candLauncher -Force -ErrorAction SilentlyContinue }
+        }
+    }
+
+    if ($null -ne $selectedEngine) {
+        $finalPath = ''
+        $finalArgs = ''
+        if ($selectedEngine -eq 'conhost-headless') {
+            $finalPath = $conhostExe; $finalArgs = "--headless $finalPsCmd"
+        } elseif ($selectedEngine -eq 'wscript-js') {
+            $finalPath = $wscriptExe; $finalArgs = "//B //Nologo $(Format-Win32Arg $jsPath)"
+        } else {
+            $finalPath = $wscriptExe; $finalArgs = "//B //Nologo $(Format-Win32Arg $vbsPath)"
+        }
+
+        if ($PreserveSchedule -and $null -ne $existingTask) {
+            # Validate and update existing definition BEFORE mutating installed script or launchers.
+            $finalDef = $existingTask.Definition
+            $finalDef.Settings.Hidden = $true
+            Set-DshTaskSingleAction $finalDef $finalPath $finalArgs $workDir -ReplaceMatchingOnly
+        } else {
+            $finalDef = New-DshTaskDefinition $service $finalPath $finalArgs $workDir $startTime $clamped $targetEnabled
+        }
+
+        if ($null -ne $BeforeCommit) { & $BeforeCommit }
+        try { Unblock-File -LiteralPath $InstalledScript -ErrorAction SilentlyContinue } catch { }
+
+        $writtenLauncher = ''
+        $hadLauncherBefore = $false
+        $backupLauncherBytes = $null
+        try {
+            if ($selectedEngine -eq 'wscript-js') {
+                $writtenLauncher = $jsPath
+                if ([IO.File]::Exists($jsPath)) { $hadLauncherBefore = $true; $backupLauncherBytes = [IO.File]::ReadAllBytes($jsPath) }
+                Write-SilentJsLauncher $jsPath $finalPsCmd
+            } elseif ($selectedEngine -eq 'wscript-vbs') {
+                $writtenLauncher = $vbsPath
+                if ([IO.File]::Exists($vbsPath)) { $hadLauncherBefore = $true; $backupLauncherBytes = [IO.File]::ReadAllBytes($vbsPath) }
+                Write-SilentVbsLauncher $vbsPath $finalPsCmd
+            }
+
+            # Commit updated task definition BEFORE deleting obsolete launchers so failure never breaks old task.
+            $null = $rootFolder.RegisterTaskDefinition($taskName, $finalDef, 6, $null, $null, 3)
+        } catch {
+            $origErr = $_.Exception.Message
+            if ($writtenLauncher) {
+                try {
+                    if ($hadLauncherBefore) {
+                        $tmpLauncher = "$writtenLauncher.$([Guid]::NewGuid().ToString('N')).tmp"
+                        try {
+                            [IO.File]::WriteAllBytes($tmpLauncher, $backupLauncherBytes)
+                            [IO.File]::Replace($tmpLauncher, $writtenLauncher, [System.Management.Automation.Language.NullString]::Value)
+                        } finally {
+                            Remove-Item -LiteralPath $tmpLauncher -Force -ErrorAction SilentlyContinue
+                        }
+                    } elseif (Test-Path -LiteralPath $writtenLauncher -PathType Leaf) {
+                        Remove-Item -LiteralPath $writtenLauncher -Force -ErrorAction Stop
+                    }
+                } catch {
+                    $script:LauncherRollbackFailed = $true
+                    throw "$origErr（回滚启动器失败：$($_.Exception.Message)）"
+                }
+            }
+            throw
+        }
+
+        if ($selectedEngine -eq 'conhost-headless') {
+            Remove-Item -LiteralPath $jsPath -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $vbsPath -Force -ErrorAction SilentlyContinue
+        } elseif ($selectedEngine -eq 'wscript-js') {
+            Remove-Item -LiteralPath $vbsPath -Force -ErrorAction SilentlyContinue
+        } else {
+            Remove-Item -LiteralPath $jsPath -Force -ErrorAction SilentlyContinue
+        }
+        $schedLabel = if ($PreserveSchedule -and $null -ne $existingTask) { Get-ExistingScheduleLabel $existingTask $clamped } else { "每 $clamped 分钟自动运行" }
+        if (-not $SilentOutput) {
+            Write-Host "已注册 Windows 计划任务 '$taskName'（$schedLabel，通过 $selectedEngine 无窗增量同步 DeepSeek Harness 用量，零黑框）。" -ForegroundColor Green
+        }
+        if ($FailClosed) { return @{ ok = $true; engine = $selectedEngine; interval = $clamped; enabled = $targetEnabled; scheduleLabel = $schedLabel } }
+        return $true
+    }
+
+    if ($FailClosed) {
+        throw "计划任务上下文下 3 种无窗引擎（conhost-headless / wscript-js / wscript-vbs）均未通过自检，可能被安全软件拦截，已保留原任务未作改动。"
+    }
+
+    if ($PreserveSchedule -and $null -ne $existingTask) {
+        $fallbackDef = $existingTask.Definition
+        $fallbackDef.Settings.Hidden = $true
+        Set-DshTaskSingleAction $fallbackDef $psExe $finalPsArgStr $workDir -ReplaceMatchingOnly
     } else {
-        Write-Host "已注册 Windows 计划任务 '$taskName'（每 $clamped 分钟通过 PowerShell 后台增量同步 DeepSeek Harness 用量，因 VBScript 启动器探测失败已自动回退）。" -ForegroundColor Green
+        $fallbackDef = New-DshTaskDefinition $service $psExe $finalPsArgStr $workDir $startTime $clamped $targetEnabled
+    }
+    if ($null -ne $BeforeCommit) { & $BeforeCommit }
+    $null = $rootFolder.RegisterTaskDefinition($taskName, $fallbackDef, 6, $null, $null, 3)
+    Remove-Item -LiteralPath $jsPath -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $vbsPath -Force -ErrorAction SilentlyContinue
+    if (-not $SilentOutput) {
+        Write-Warning "已注册计划任务 '$taskName'（每 $clamped 分钟），但 3 种无窗启动引擎均未通过本机自检，已回退 PowerShell（可能闪烁黑框，请检查安全软件拦截策略）。"
     }
     return $true
 }
@@ -886,13 +1252,20 @@ function Register-DshSyncTask([string] $SelectedMode, [string] $InstalledScript,
 function Unregister-DshSyncTask([string] $SelectedMode) {
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return }
     $taskName = Get-TaskName $SelectedMode
-    try {
+    $installDir = Get-InstallDirectory
+    Invoke-WithInstallLock $installDir {
         $service = New-Object -ComObject 'Schedule.Service'
         $service.Connect()
-        $service.GetFolder('\').DeleteTask($taskName, 0)
-        Write-Host "已移除 Windows 计划任务 '$taskName'。"
-    } catch { }
-    Remove-Item -LiteralPath (Get-SilentLauncherPath $SelectedMode) -Force -ErrorAction SilentlyContinue
+        $rootFolder = $service.GetFolder('\')
+        $existing = Get-ScheduledTaskOrNull $rootFolder $taskName
+        if ($null -ne $existing) {
+            $rootFolder.DeleteTask($taskName, 0)
+            Write-Host "已移除 Windows 计划任务 '$taskName'。"
+        }
+        Remove-Item -LiteralPath (Get-SilentLauncherPath $SelectedMode) -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath (Get-SilentJsLauncherPath $SelectedMode) -Force -ErrorAction SilentlyContinue
+        Clear-QuietErrorLog $SelectedMode
+    }
 }
 
 function Persist-WatermarkState([string] $SelectedMode, [string] $ScopeKey, $NextState) {
@@ -1145,21 +1518,23 @@ function Setup-Connector([string] $SelectedMode, [string] $SiteUrl) {
                     if ($receipt.status -ne 'stored') {
                         throw "服务端未接收本次同步快照（status=$($receipt.status)）。"
                     }
-                    if ($configModified) {
-                        Write-ConnectorFile $existingPath (ConvertTo-Json -InputObject $candidateConfig -Compress -Depth 6) $false
-                    }
-                    if ([IO.Path]::GetFullPath($PSCommandPath) -ne [IO.Path]::GetFullPath($installedScript)) {
-                        Write-ConnectorFile $installedScript ([IO.File]::ReadAllText($PSCommandPath)) $true
-                    }
-                    $taskRegistered = $false
-                    if (-not $SkipTask -and $SelectedMode -eq 'local' -and [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
-                        try {
-                            $taskRegistered = Register-DshSyncTask $SelectedMode $installedScript $IntervalMinutes
-                        } catch {
-                            Write-Warning "自动注册 Windows 计划任务失败（不影响本次同步）：$($_.Exception.Message)"
+                    $upgradeState = @{ taskRegistered = $false }
+                    Invoke-WithInstallLock $installDirectory {
+                        if ($configModified) {
+                            Write-ConnectorFile $existingPath (ConvertTo-Json -InputObject $candidateConfig -Compress -Depth 6) $false
+                        }
+                        if ([IO.Path]::GetFullPath($PSCommandPath) -ne [IO.Path]::GetFullPath($installedScript)) {
+                            Write-ConnectorFile $installedScript ([IO.File]::ReadAllText($PSCommandPath)) $true
+                        }
+                        if (-not $SkipTask -and $SelectedMode -eq 'local' -and [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+                            try {
+                                $upgradeState.taskRegistered = Register-DshSyncTask $SelectedMode $installedScript $IntervalMinutes -PreserveSchedule
+                            } catch {
+                                Write-Warning "自动注册 Windows 计划任务失败（不影响本次同步）：$($_.Exception.Message)"
+                            }
                         }
                     }
-                    $msg = if ($taskRegistered) { "检测到本机已配对，已自动更新脚本、注册每 $IntervalMinutes 分钟静默定时任务并完成同步（免重配密钥）" } else { '检测到本机已配对，已自动更新脚本并完成同步（免重配密钥）' }
+                    $msg = if ($upgradeState.taskRegistered) { "检测到本机已配对，已自动更新脚本、注册每 $IntervalMinutes 分钟静默定时任务并完成同步（免重配密钥）" } else { '检测到本机已配对，已自动更新脚本并完成同步（免重配密钥）' }
                     Write-Host "${msg}。回执：$($receipt | ConvertTo-Json -Compress)" -ForegroundColor Green
                     return
                 } catch {
@@ -1220,18 +1595,19 @@ function Setup-Connector([string] $SelectedMode, [string] $SiteUrl) {
     }
     $token = $null
 
-    $null = New-Item -ItemType Directory -Path $installDirectory -Force
-    Protect-FileAcl $installDirectory
-    if ([IO.Path]::GetFullPath($PSCommandPath) -ne [IO.Path]::GetFullPath($installedScript)) {
-        Write-ConnectorFile $installedScript ([IO.File]::ReadAllText($PSCommandPath)) $true
-    }
-    Write-ConnectorFile (Get-SettingsPath $SelectedMode) (ConvertTo-Json -InputObject $settings -Compress -Depth 6) $false
+    Invoke-WithInstallLock $installDirectory {
+        Protect-FileAcl $installDirectory
+        if ([IO.Path]::GetFullPath($PSCommandPath) -ne [IO.Path]::GetFullPath($installedScript)) {
+            Write-ConnectorFile $installedScript ([IO.File]::ReadAllText($PSCommandPath)) $true
+        }
+        Write-ConnectorFile (Get-SettingsPath $SelectedMode) (ConvertTo-Json -InputObject $settings -Compress -Depth 6) $false
 
-    if (-not $SkipTask -and $SelectedMode -eq 'local' -and [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
-        try {
-            $null = Register-DshSyncTask $SelectedMode $installedScript $IntervalMinutes
-        } catch {
-            Write-Warning "自动注册 Windows 计划任务失败（不影响已保存的配对）：$($_.Exception.Message)"
+        if (-not $SkipTask -and $SelectedMode -eq 'local' -and [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+            try {
+                $null = Register-DshSyncTask $SelectedMode $installedScript $IntervalMinutes
+            } catch {
+                Write-Warning "自动注册 Windows 计划任务失败（不影响已保存的配对）：$($_.Exception.Message)"
+            }
         }
     }
     Write-Host "配置完成！上传回执：$($receipt | ConvertTo-Json -Compress)" -ForegroundColor Green
@@ -1270,18 +1646,91 @@ function Install-TaskAndSync([string] $SelectedMode) {
     $null = Get-Configuration $SelectedMode
     $installDirectory = Get-InstallDirectory
     $installedScript = Join-Path $installDirectory 'ai-workbench-dsh-sync.ps1'
-    if ([IO.Path]::GetFullPath($PSCommandPath) -ne [IO.Path]::GetFullPath($installedScript)) {
-        Write-ConnectorFile $installedScript ([IO.File]::ReadAllText($PSCommandPath)) $true
-    }
-    $taskRegistered = $false
-    try {
-        $taskRegistered = Register-DshSyncTask $SelectedMode $installedScript $IntervalMinutes
-    } catch {
-        Write-Warning "自动注册 Windows 计划任务失败（仍会继续本次同步）：$($_.Exception.Message)"
+    $installState = @{ taskRegistered = $false }
+    Invoke-WithInstallLock $installDirectory {
+        if ([IO.Path]::GetFullPath($PSCommandPath) -ne [IO.Path]::GetFullPath($installedScript)) {
+            Write-ConnectorFile $installedScript ([IO.File]::ReadAllText($PSCommandPath)) $true
+        }
+        try {
+            $installState.taskRegistered = Register-DshSyncTask $SelectedMode $installedScript $IntervalMinutes
+        } catch {
+            Write-Warning "自动注册 Windows 计划任务失败（仍会继续本次同步）：$($_.Exception.Message)"
+        }
     }
     $receipt = Invoke-Sync $SelectedMode
-    $statusText = if ($taskRegistered) { '已完成升级、注册定时任务并同步' } else { '已更新脚本并完成本次同步' }
+    $statusText = if ($installState.taskRegistered) { '已完成升级、注册定时任务并同步' } else { '已更新脚本并完成本次同步' }
     Write-Host "${statusText}。回执：$($receipt | ConvertTo-Json -Compress)" -ForegroundColor Green
+}
+
+function Invoke-DshSelfTest([string] $SelectedMode, [string] $OutPath, [string] $Nonce) {
+    if ([string]::IsNullOrWhiteSpace($OutPath) -or [string]::IsNullOrWhiteSpace($Nonce)) {
+        throw 'self-test 缺少 -SelfTestFile 或 -SelfTestNonce 参数。'
+    }
+    $config = Get-Configuration $SelectedMode
+    $token = Get-PlainToken $config
+    $token = $null
+    $payload = (@{ ok = $true; nonce = $Nonce; mode = $SelectedMode; at = [DateTimeOffset]::UtcNow.ToString('o') } | ConvertTo-Json -Compress)
+    Write-ConnectorFile $OutPath $payload $false
+}
+
+function Repair-DshSyncTask([string] $SelectedMode) {
+    $settingsPath = Get-SettingsPath $SelectedMode
+    if (-not (Test-Path -LiteralPath $settingsPath -PathType Leaf)) {
+        Write-Output (@{ client = 'dsh'; status = 'not-configured'; message = '本机未配置 DeepSeek Harness 同步' } | ConvertTo-Json -Compress)
+        return
+    }
+    $installDirectory = Get-InstallDirectory
+    $installedScript = Join-Path $installDirectory 'ai-workbench-dsh-sync.ps1'
+    $script:RepairFailed = $false
+    Invoke-WithInstallLock $installDirectory {
+        $repairState = @{ backupScriptText = $null; hadExistingScript = $false; scriptModified = $false }
+        try {
+            $config = Get-Configuration $SelectedMode
+            $token = Get-PlainToken $config
+            $token = $null
+            $taskName = Get-TaskName $SelectedMode
+            $service = New-Object -ComObject 'Schedule.Service'
+            $service.Connect()
+            $existingTask = Get-ScheduledTaskOrNull ($service.GetFolder('\')) $taskName
+
+            $commitScript = {
+                if ([IO.File]::Exists($installedScript)) {
+                    $repairState.hadExistingScript = $true
+                    $repairState.backupScriptText = [IO.File]::ReadAllText($installedScript, [Text.Encoding]::UTF8)
+                }
+                if ([IO.Path]::GetFullPath($PSCommandPath) -ne [IO.Path]::GetFullPath($installedScript)) {
+                    $repairState.scriptModified = $true
+                    Write-ConnectorFile $installedScript ([IO.File]::ReadAllText($PSCommandPath, [Text.Encoding]::UTF8)) $true
+                }
+            }
+
+            if ($null -eq $existingTask) {
+                & $commitScript
+                Write-Output (@{ client = 'dsh'; status = 'scripts-updated-no-task'; message = '已更新静默脚本（原无定时任务，保持未启用）' } | ConvertTo-Json -Compress)
+                return
+            }
+            $reg = Register-DshSyncTask $SelectedMode $installedScript $IntervalMinutes -PreserveSchedule -FailClosed -SilentOutput -ProbeScript $PSCommandPath -BeforeCommit $commitScript
+            Write-Output (@{ client = 'dsh'; status = 'repaired'; engine = $reg.engine; interval = $reg.interval; enabled = $reg.enabled; scheduleLabel = $reg.scheduleLabel } | ConvertTo-Json -Compress)
+        } catch {
+            $errMsg = $_.Exception.Message
+            $rolledBack = (-not $script:LauncherRollbackFailed)
+            if ($repairState.scriptModified) {
+                try {
+                    if ($repairState.hadExistingScript) {
+                        Write-ConnectorFile $installedScript $repairState.backupScriptText $true
+                    } elseif (Test-Path -LiteralPath $installedScript -PathType Leaf) {
+                        Remove-Item -LiteralPath $installedScript -Force -ErrorAction Stop
+                    }
+                } catch {
+                    $rolledBack = $false
+                    $errMsg = "$errMsg（回滚旧脚本失败：$($_.Exception.Message)）"
+                }
+            }
+            Write-Output (@{ client = 'dsh'; status = 'error'; rolledBack = $rolledBack; message = $errMsg } | ConvertTo-Json -Compress)
+            $script:RepairFailed = $true
+        }
+    }
+    if ($script:RepairFailed) { exit 2 }
 }
 
 try {
@@ -1290,14 +1739,20 @@ try {
         'sync' {
             try {
                 $receipt = Invoke-Sync $Mode ([bool]$Quiet) | ConvertTo-Json -Compress -Depth 6
+                Clear-QuietErrorLog $Mode
                 if (-not $Quiet) { Write-Host $receipt }
             } catch {
-                if ($Quiet) { exit 1 }
+                if ($Quiet) {
+                    Write-QuietErrorLog $Mode $_.Exception.Message
+                    exit 1
+                }
                 throw
             }
         }
         'status' { Show-Status $Mode }
         'install-task' { Install-TaskAndSync $Mode }
+        'repair-task' { Repair-DshSyncTask $Mode }
+        'self-test' { Invoke-DshSelfTest $Mode $SelfTestFile $SelfTestNonce }
         'uninstall-task' { Unregister-DshSyncTask $Mode }
     }
 } catch {

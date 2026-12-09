@@ -5,7 +5,8 @@
  * Requires Node.js >= 22.13 (built-in `node:sqlite`). Zero external npm dependencies.
  */
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname, platform, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -78,6 +79,30 @@ export function defaultConfigPath({ env = process.env, home = homedir(), osPlatf
   return join(xdg, "ai-workbench", "agy-quota-sync.json");
 }
 
+function defaultWindowsDataRoot({ env = process.env, home = homedir() } = {}) {
+  const base = env.LOCALAPPDATA || join(home, "AppData", "Local");
+  return resolve(join(base, "AI Workbench", "agy-quota-sync"));
+}
+
+function defaultStateRoot({ env = process.env, home = homedir(), osPlatform = platform() } = {}) {
+  if (osPlatform === "win32") {
+    return join(defaultWindowsDataRoot({ env, home }), "state");
+  }
+  const xdg = env.XDG_CONFIG_HOME || join(home, ".config");
+  return resolve(join(xdg, "ai-workbench", "agy-quota-sync-state"));
+}
+
+export function defaultStatePath(configPath, opts = {}) {
+  const full = resolve(configPath);
+  const keySource = (opts.osPlatform ?? platform()) === "win32" ? full.toLowerCase() : full;
+  const key = createHash("sha256").update(keySource).digest("hex").slice(0, 24);
+  return join(defaultStateRoot(opts), `${key}.json`);
+}
+
+function isDefaultWindowsConfigDir(dirPath, { env = process.env, home = homedir() } = {}) {
+  return resolve(dirPath).toLowerCase() === defaultWindowsDataRoot({ env, home }).toLowerCase();
+}
+
 function defaultDeviceId() {
   const host = String(hostname() || "host")
     .toLowerCase()
@@ -134,41 +159,141 @@ function windowsPowerShellExe() {
   return join(windir, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 }
 
+function currentWindowsUserSid() {
+  const ps = windowsPowerShellExe();
+  return execFileSync(
+    ps,
+    ["-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value"],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
+  ).trim();
+}
+
 function protectWindowsToken(plainToken) {
   const ps = windowsPowerShellExe();
   const cmd = "$p = [Console]::In.ReadToEnd().Trim(); if (-not $p) { exit 1 }; $s = ConvertTo-SecureString -String $p -AsPlainText -Force; [Console]::Out.Write((ConvertFrom-SecureString $s))";
-  return execFileSync(ps, ["-NoProfile", "-NonInteractive", "-Command", cmd], {
+  return execFileSync(ps, ["-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", cmd], {
     input: plainToken,
     encoding: "utf8",
     stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
   }).trim();
 }
 
 function unprotectWindowsToken(protectedToken) {
   const ps = windowsPowerShellExe();
   const cmd = "$c = [Console]::In.ReadToEnd().Trim(); if (-not $c) { exit 1 }; $s = ConvertTo-SecureString $c; $b = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($s); try { [Console]::Out.Write([System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($b)) } finally { [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b) }";
-  return execFileSync(ps, ["-NoProfile", "-NonInteractive", "-Command", cmd], {
+  return execFileSync(ps, ["-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", cmd], {
     input: protectedToken,
     encoding: "utf8",
     stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
   }).trim();
 }
 
 function lockWindowsConfigDir(dirPath) {
+  const sid = currentWindowsUserSid();
+  if (!sid) {
+    throw new Error("无法获取当前 Windows 账户 SID，无法收紧配置目录权限");
+  }
+  execFileSync("icacls.exe", [dirPath, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`, "*S-1-5-18:(OI)(CI)F"], {
+    stdio: ["ignore", "ignore", "ignore"],
+    windowsHide: true,
+  });
+}
+
+function lockWindowsFile(filePath) {
+  const sid = currentWindowsUserSid();
+  if (!sid) {
+    throw new Error("无法获取当前 Windows 账户 SID，无法收紧配置文件权限");
+  }
+  execFileSync("icacls.exe", [filePath, "/inheritance:r", "/grant:r", `*${sid}:F`, "*S-1-5-18:F"], {
+    stdio: ["ignore", "ignore", "ignore"],
+    windowsHide: true,
+  });
+}
+
+function writeProtectedWindowsJson(filePath, data) {
+  const dir = dirname(filePath);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // Stage inside a private sibling subdirectory whose DACL is locked BEFORE creating the file,
+  // eliminating any inherited-ACL exposure window while keeping same-volume atomic rename with retries.
+  const stageDir = join(dir, `.aiw-stage-${process.pid}-${randomUUID()}`);
+  mkdirSync(stageDir, { mode: 0o700 });
   try {
-    const ps = windowsPowerShellExe();
-    const sid = execFileSync(
-      ps,
-      ["-NoProfile", "-NonInteractive", "-Command", "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value"],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-    ).trim();
-    if (sid) {
-      execFileSync("icacls.exe", [dirPath, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`, "*S-1-5-18:(OI)(CI)F"], {
-        stdio: ["ignore", "ignore", "ignore"],
-      });
+    lockWindowsConfigDir(stageDir);
+    const stagedFile = join(stageDir, "payload.json");
+    atomicWriteJson(stagedFile, data, { pretty: true, mode: 0o600, dirMode: 0o700 });
+    lockWindowsFile(stagedFile);
+    const deadline = Date.now() + 1500;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        renameSync(stagedFile, filePath);
+        break;
+      } catch (err) {
+        if (!["EPERM", "EBUSY", "EACCES"].includes(err?.code) || Date.now() >= deadline) throw err;
+        const sleepUntil = Date.now() + Math.min(80, 15 * (attempt + 1));
+        while (Date.now() < sleepUntil) { /* bounded retry */ }
+      }
+    }
+  } finally {
+    try { rmSync(stageDir, { recursive: true, force: true }); } catch { }
+  }
+}
+
+function readSyncState(statePath, config) {
+  const raw = readJsonSafe(statePath);
+  if (
+    raw &&
+    typeof raw === "object" &&
+    (!config || (raw.workbenchUrl === config.workbenchUrl && raw.deviceId === config.deviceId))
+  ) {
+    return raw;
+  }
+  if (config?.lastSyncAt || config?.lastResult) {
+    return {
+      version: 1,
+      workbenchUrl: config.workbenchUrl,
+      deviceId: config.deviceId,
+      lastSyncAt: config.lastSyncAt || null,
+      lastResult: config.lastResult || null,
+      lastError: null,
+      lastErrorAt: null,
+    };
+  }
+  return null;
+}
+
+function sanitizeSyncErrorMessage(rawMessage) {
+  return String(rawMessage || "未知错误")
+    .replace(/aiw_sq_[A-Za-z0-9_-]+/g, "[REDACTED]")
+    .replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]")
+    .replace(/[\r\n]+/g, " ")
+    .trim()
+    .slice(0, 240);
+}
+
+function writeSyncState(statePath, state, configPath) {
+  try {
+    if (configPath && resolve(statePath).toLowerCase() === resolve(configPath).toLowerCase()) {
+      return;
+    }
+    const dir = dirname(statePath);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (platform() === "win32") {
+      // Reuse the pre-locked private staging path on Windows so ACL is enforced before any write,
+      // never assuming an existing directory already has restricted permissions.
+      writeProtectedWindowsJson(statePath, state);
+      return;
+    }
+    atomicWriteJson(statePath, state, { pretty: true, mode: 0o600, dirMode: 0o700 });
+    try {
+      chmodSync(dir, 0o700);
+      chmodSync(statePath, 0o600);
+    } catch {
+      // Ignore on filesystems without POSIX chmod.
     }
   } catch {
-    // Best-effort ACL hardening on Windows.
+    // Best-effort sync state persistence; never fail a completed sync.
   }
 }
 
@@ -188,15 +313,22 @@ function loadConfig(configPath) {
 
 function saveConfig(configPath, config) {
   const dir = dirname(configPath);
+  const customDir = platform() === "win32" && !isDefaultWindowsConfigDir(dir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   let toWrite = config;
   if (platform() === "win32") {
-    lockWindowsConfigDir(dir);
+    if (!customDir) {
+      lockWindowsConfigDir(dir);
+    }
     const { token, ...rest } = config;
     const tokenProtected = typeof token === "string" && token.trim()
       ? protectWindowsToken(token.trim())
       : config.tokenProtected;
     toWrite = { ...rest, ...(tokenProtected ? { tokenProtected } : {}) };
+  }
+  if (customDir) {
+    writeProtectedWindowsJson(configPath, toWrite);
+    return;
   }
   atomicWriteJson(configPath, toWrite, { pretty: true, mode: 0o600, dirMode: 0o700 });
   if (platform() !== "win32") {
@@ -689,6 +821,8 @@ function parseArgs(argv) {
       flags.quiet = true;
     } else if (arg === "--dry-run") {
       flags.dryRun = true;
+    } else if (arg === "--require-config") {
+      flags.requireConfig = true;
     } else if (arg === "--token-stdin") {
       flags.tokenStdin = true;
     } else if (arg.startsWith("--")) {
@@ -759,6 +893,9 @@ async function runSync(config, configPath, flags) {
     return;
   }
 
+  const statePath = defaultStatePath(configPath);
+  const prevState = readSyncState(statePath, config);
+
   let response;
   try {
     response = await fetch(`${config.workbenchUrl}${REPORT_PATH}`, {
@@ -772,6 +909,15 @@ async function runSync(config, configPath, flags) {
     });
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
+    writeSyncState(statePath, {
+      version: 1,
+      workbenchUrl: config.workbenchUrl,
+      deviceId: config.deviceId,
+      lastSyncAt: prevState?.lastSyncAt || null,
+      lastResult: prevState?.lastResult || null,
+      lastError: sanitizeSyncErrorMessage(`无法连接 ${config.workbenchUrl}: ${reason}`),
+      lastErrorAt: new Date(nowMs).toISOString(),
+    }, configPath);
     if (flags.quiet) {
       return;
     }
@@ -781,17 +927,32 @@ async function runSync(config, configPath, flags) {
   const body = await response.json().catch(() => null);
   if (!response.ok) {
     const msg = body?.error || `HTTP ${response.status}`;
+    writeSyncState(statePath, {
+      version: 1,
+      workbenchUrl: config.workbenchUrl,
+      deviceId: config.deviceId,
+      lastSyncAt: prevState?.lastSyncAt || null,
+      lastResult: prevState?.lastResult || null,
+      lastError: sanitizeSyncErrorMessage(`上报被工作台拒绝：${msg}`),
+      lastErrorAt: new Date(nowMs).toISOString(),
+    }, configPath);
     throw new Error(`上报被工作台拒绝：${msg}`);
   }
 
-  saveConfig(configPath, {
-    ...config,
+  // Persist volatile sync metadata separately so background sync never rewrites config.json,
+  // never races with concurrent `set-url`, and never spawns extra DPAPI/icacls child processes.
+  writeSyncState(statePath, {
+    version: 1,
+    workbenchUrl: config.workbenchUrl,
+    deviceId: config.deviceId,
     lastSyncAt: payload.sampledAt,
     lastResult: {
       bucketsStored: body?.bucketsStored ?? buckets.length,
       quotaUpdated: body?.quotaUpdated ?? quota.length,
     },
-  });
+    lastError: null,
+    lastErrorAt: null,
+  }, configPath);
 
   if (!flags.quiet) {
     console.log(
@@ -853,6 +1014,33 @@ async function main() {
 
   const configPath = defaultConfigPath();
 
+  if (cmd === "self-test") {
+    const outPath = String(flags.out || positionals[0] || "").trim();
+    const nonce = String(flags.nonce || positionals[1] || "").trim();
+    if (!outPath || !nonce) {
+      throw new Error("self-test 需要提供输出路径与随机 nonce");
+    }
+    const rawExists = existsSync(configPath);
+    const loaded = rawExists ? loadConfig(configPath) : null;
+    if ((rawExists || flags.requireConfig) && (!loaded?.workbenchUrl || !loaded?.token)) {
+      throw new Error("本机配对凭据不存在或无法由当前 Windows 用户解密，请确认账号一致或重新配对");
+    }
+    atomicWriteJson(
+      outPath,
+      {
+        ok: true,
+        nonce,
+        configLoaded: Boolean(loaded?.token),
+        workbenchUrl: loaded?.workbenchUrl || null,
+        deviceId: loaded?.deviceId || null,
+        pid: process.pid,
+        at: new Date().toISOString(),
+      },
+      { pretty: false, mode: 0o600, dirMode: 0o700 },
+    );
+    return;
+  }
+
   if (cmd === "setup") {
     const url = normalizeWorkbenchUrl(positionals[0] || flags.url);
     const deviceId = String(flags.device || defaultDeviceId()).trim();
@@ -883,17 +1071,22 @@ async function main() {
   }
 
   const config = loadConfig(configPath);
+  const statePath = defaultStatePath(configPath);
   if (cmd === "status") {
     if (!config) {
       console.log(`尚未配对。配置文件路径: ${configPath}`);
       return;
     }
+    const syncState = readSyncState(statePath, config);
     const targets = resolveAntigravityTargets(config.source || "both");
     console.log(`Workbench 地址 : ${config.workbenchUrl}`);
     console.log(`设备标识       : ${config.deviceId}`);
     console.log(`扫描范围       : ${config.source || "both"} (检测到 ${targets.length} 个对话库目录)`);
     for (const t of targets) console.log(`  - ${t.source}: ${t.dir}`);
-    console.log(`上次同步       : ${config.lastSyncAt || "尚未成功同步"}`);
+    console.log(`上次同步       : ${syncState?.lastSyncAt || "尚未成功同步"}`);
+    if (syncState?.lastError) {
+      console.log(`最近错误       : ${syncState.lastError}${syncState.lastErrorAt ? ` (${syncState.lastErrorAt})` : ""}`);
+    }
     console.log(`配置文件       : ${configPath}`);
     return;
   }
@@ -910,6 +1103,15 @@ async function main() {
 
   if (cmd === "sync") {
     if (!config?.workbenchUrl || !config?.token) {
+      writeSyncState(statePath, {
+        version: 1,
+        workbenchUrl: config?.workbenchUrl || "",
+        deviceId: config?.deviceId || "",
+        lastSyncAt: null,
+        lastResult: null,
+        lastError: "尚未完成配对或当前 Windows 用户无法解密本机凭据",
+        lastErrorAt: new Date().toISOString(),
+      }, configPath);
       if (flags.quiet) return;
       throw new Error("尚未完成配对，请先运行 setup");
     }

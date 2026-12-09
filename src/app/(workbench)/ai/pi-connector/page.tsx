@@ -4,6 +4,7 @@ import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
+import { WindowsSilentFixBanner } from "@/components/WindowsSilentFixBanner";
 import { apiRequest, useApi } from "@/components/ClientPage";
 import { PiSnapshot, formatPiTime } from "@/components/PiSnapshot";
 import type { PiConnectorMode, PiConnectorState } from "@/lib/pi-connector";
@@ -167,6 +168,7 @@ export default function PiConnectorPage() {
       <p className="notice page-error">当前实例尚未启用 Pi Agent 本机同步（需设置 <code>AIW_PI_CONNECTOR_ENABLED=true</code>）。</p>
     )}
     {message && <p className="notice page-error" role="status">{message}</p>}
+    <WindowsSilentFixBanner />
     <div className="resource-grid">
       {state.data.connectors.map(({ mode, expiresAt, report }) => {
         const active = Boolean(expiresAt && Date.parse(expiresAt) > now);

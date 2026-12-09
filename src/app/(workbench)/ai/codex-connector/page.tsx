@@ -2,6 +2,7 @@
 
 import { useState, useSyncExternalStore } from "react";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
+import { WindowsSilentFixBanner } from "@/components/WindowsSilentFixBanner";
 import { apiRequest, useApi } from "@/components/ClientPage";
 import { CodexQuota, formatQuotaTime } from "@/components/CodexQuota";
 import type { ConnectorMode, ConnectorState } from "@/lib/codex-connector";
@@ -119,6 +120,7 @@ export default function CodexConnectorPage() {
     {state.loading && <p className="empty" role="status">正在读取额度快照…</p>}
     {!state.data.enabled && !state.loading && !state.error && <p className="notice page-error">当前实例尚未启用本机同步试点。</p>}
     {message && <p className="notice page-error" role="status">{message}</p>}
+    <WindowsSilentFixBanner />
     <div className="resource-grid">
       {state.data.connectors.map(({ mode, expiresAt, report }) => {
         const active = Boolean(expiresAt && Date.parse(expiresAt) > now);

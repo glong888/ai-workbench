@@ -8,6 +8,16 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 22,
+    version: "0.1.21",
+    publishedAt: "2026-12-09T11:23:00+08:00",
+    title: "Windows 全套本机同步升级真无窗后台引擎，新增「一键全机免密钥静音修复」",
+    changes: [
+      { title: "彻底根治 Windows 定时同步弹黑框与抢焦点", description: "全面修复 Antigravity 同步脚本子进程弹窗与每 5 分钟重复调用 DPAPI/icacls 写盘问题，并同步升级 Antigravity、Codex、WorkBuddy、DeepSeek Harness 与 Pi Agent 全部 5 套 Windows 客户端为三层真实计划任务无窗引擎（conhost --headless → 独立 wscript JScript → wscript VBScript），绕开 Win11 Windows Terminal 弹窗与 VBScript 弃用回退，实现零黑框、不抢焦点后台自动同步。" },
+      { title: "新增「一键全机免密钥静音升级」工具与全页入口", description: "5 个本机同步页面顶部均新增一键静音升级横幅：登录后动态下载带 SHA-256 强校验与私有目录隔离的单文件修复脚本，一次自动扫描本机已配对的全部 5 套客户端，免重输密钥原地切换为无窗引擎，完整保留原有启停状态、自定义触发周期与额外任务动作；自检失败时自动回滚原配置，后台同步异常写入本地脱敏错误日志方便排查。" },
+    ],
+  },
+  {
     id: 21,
     version: "0.1.20",
     publishedAt: "2026-12-08T18:46:00+08:00",

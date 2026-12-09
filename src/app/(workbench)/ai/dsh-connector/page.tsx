@@ -4,6 +4,7 @@ import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
+import { WindowsSilentFixBanner } from "@/components/WindowsSilentFixBanner";
 import { apiRequest, useApi } from "@/components/ClientPage";
 import { DshSnapshot, formatDshTime } from "@/components/DshSnapshot";
 import type { DshConnectorMode, DshConnectorState } from "@/lib/dsh-connector";
@@ -147,6 +148,7 @@ export default function DshConnectorPage() {
       <p className="notice page-error">当前实例尚未启用 DeepSeek Harness 本机同步（需设置 <code>AIW_DSH_CONNECTOR_ENABLED=true</code>）。</p>
     )}
     {message && <p className="notice page-error" role="status">{message}</p>}
+    <WindowsSilentFixBanner />
     <div className="resource-grid">
       {state.data.connectors.map(({ mode, expiresAt, report }) => {
         const active = Boolean(expiresAt && Date.parse(expiresAt) > now);

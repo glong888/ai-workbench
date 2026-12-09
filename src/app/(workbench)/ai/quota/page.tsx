@@ -7,6 +7,7 @@ import { apiRequest, useApi } from "@/components/ClientPage";
 import { formatQuotaTime } from "@/components/CodexQuota";
 import { formatResetCountdown } from "@/lib/time";
 import { Modal } from "@/components/Modal";
+import { WindowsSilentFixBanner } from "@/components/WindowsSilentFixBanner";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import {
   DEFAULT_CNY_RATE,
@@ -509,6 +510,7 @@ function SharedQuotaPageInner() {
 
       {state.error && <div className="notice page-error" role="alert">{state.error}</div>}
       {message && <p className="notice page-error" role="status">{message}</p>}
+      <WindowsSilentFixBanner />
       {state.loading && <p className="empty" role="status">正在读取 Gemini 额度…</p>}
 
       {!state.loading && state.data.pools.length === 0 && (
@@ -738,7 +740,7 @@ function SharedQuotaPageInner() {
                 {validOrigin && (
                   <>
                     <div className="field">
-                      <label htmlFor="win-setup-cmd">Windows（解压后在目录内运行，支持自动注册每 5 分钟静默定时任务）</label>
+                      <label htmlFor="win-setup-cmd">Windows（解压后在目录内运行：自动安装到本机固定目录、免密钥原地升级并注册每 5 分钟无窗后台任务）</label>
                       <textarea id="win-setup-cmd" className="connector-command" rows={2} readOnly value={windowsSetupCmd} onFocus={(e) => e.currentTarget.select()} />
                       <div className="detail-actions">
                         <button type="button" className="button small" onClick={() => void copyText(windowsSetupCmd, "Windows 配对命令已复制。")}>
