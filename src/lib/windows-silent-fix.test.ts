@@ -228,6 +228,42 @@ describe("Windows zero-popup silent sync architecture", () => {
     expect(bannerSrc).toContain("0x100D0040");
     expect(bannerSrc).not.toContain("[IO.Path]::GetTempPath()");
 
+    // All copyable PowerShell commands with Read-Host must be wrapped in a single `& { ... }`
+    // scriptblock with every line well below the 1022-char Windows ReadConsoleW (no-PSReadLine) limit,
+    // so PowerShell 5.1 buffers until closing `}` and never feeds subsequent lines into Read-Host.
+    const pastePages = [
+      "src/components/WindowsSilentFixBanner.tsx",
+      "src/app/(workbench)/ai/codex-connector/page.tsx",
+      "src/app/(workbench)/ai/workbuddy-connector/page.tsx",
+      "src/app/(workbench)/ai/dsh-connector/page.tsx",
+      "src/app/(workbench)/ai/pi-connector/page.tsx",
+    ];
+    for (const rel of pastePages) {
+      const src = readFileSync(join(process.cwd(), rel), "utf8");
+      const blockMatch = src.match(/return \[\s*\n([\s\S]*?)\n\s*\]\.join\("\\n"\);/);
+      expect(blockMatch, `${rel} should return a multi-line scriptblock`).toBeTruthy();
+      const lines = [...blockMatch![1].matchAll(/`([^`]*)`/g)].map((m) => m[1]);
+      expect(lines[0]).toBe("& {");
+      expect(lines[lines.length - 1]).toBe("}");
+      expect(src).toContain("ExpandEnvironmentVariables");
+      expect(src).not.toContain("OneDrive");
+      // Every pasted line must stay well under the 1022-char ReadConsoleW limit (even with realistic args).
+      const worstArgs = "-Action setup -Mode local -WorkbenchUrl 'https://ai.ximulong.cn' -ClearAllowProviders -ForceRePair";
+      const worstSha = "a".repeat(64);
+      for (const rawLine of lines) {
+        const expanded = rawLine
+          .replace("${args}", worstArgs)
+          .replace("${providerArg}", " -AllowProviders ($allowProviders -join ',')")
+          .replace("${expectedSha256}", worstSha);
+        expect(expanded.length, `${rel} line exceeds safe ReadConsoleW limit: ${expanded.slice(0, 60)}`).toBeLessThan(500);
+        expect(expanded.trimStart()).not.toMatch(/^(?:else|finally|catch)\b/);
+      }
+      if (rel.includes("dsh-connector") || rel.includes("pi-connector")) {
+        expect(src).toContain("$allowProviders = @(");
+        expect(src).toContain("-AllowProviders ($allowProviders -join ',')");
+      }
+    }
+
     // Unauthenticated download & metadata requests are blocked (401).
     const unauth = await downloadSilentFix(makeReq("/api/connectors/silent-fix/download"));
     expect(unauth.status).toBe(401);

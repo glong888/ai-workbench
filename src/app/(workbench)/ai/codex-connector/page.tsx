@@ -32,16 +32,21 @@ export default function CodexConnectorPage() {
   const now = new Date().getTime();
 
   function buildRunnerCommand(args: string) {
-    const findScript = [
-      `$dirs = @((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders' -ErrorAction SilentlyContinue).'{374DE290-123F-4565-9164-39C4925E467B}', "$HOME\\Downloads", "$HOME\\Desktop", 'D:\\Downloads', 'D:\\Download', 'E:\\Downloads', 'E:\\Download', (Get-Location).Path) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) } | Select-Object -Unique`,
-      `$file = $dirs | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter 'ai-workbench-codex-quota*.ps1' -File -ErrorAction SilentlyContinue } | Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName`,
-      `if (-not $file) { $file = (Read-Host 'Drag ai-workbench-codex-quota.ps1 here and press Enter').Trim([char[]]'"'' ') }`,
-      `if ($file -and (Test-Path -LiteralPath $file -PathType Leaf)) {`,
-      `  Unblock-File -LiteralPath $file -ErrorAction Stop`,
-      `  powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $file ${args}`,
-      `} else { Write-Warning 'Script not found. Download ai-workbench-codex-quota.ps1 first.' }`,
-    ];
-    return findScript.join("\n");
+    return [
+      `& {`,
+      `  $rawDl = (Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders' -ErrorAction SilentlyContinue).'{374DE290-123F-4565-9164-39C4925E467B}'`,
+      `  $expDl = if ($rawDl) { [Environment]::ExpandEnvironmentVariables([string]$rawDl) } else { $null }`,
+      `  $dirs = @($expDl, "$HOME\\Downloads", "$HOME\\Desktop", 'D:\\Downloads', 'D:\\Download', 'E:\\Downloads', 'E:\\Download', (Get-Location).Path) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) } | Select-Object -Unique`,
+      `  $file = $dirs | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter 'ai-workbench-codex-quota*.ps1' -File -ErrorAction SilentlyContinue } | Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName`,
+      `  if (-not $file) { $file = ((Read-Host 'Drag ai-workbench-codex-quota.ps1 here and press Enter') -replace '^&\\s*', '').Trim([char[]]'"'' ') }`,
+      `  if ($file -and (Test-Path -LiteralPath $file -PathType Leaf)) {`,
+      `    Unblock-File -LiteralPath $file -ErrorAction Stop`,
+      `    powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $file ${args}`,
+      `  } else {`,
+      `    Write-Warning 'Script not found. Download ai-workbench-codex-quota.ps1 first.'`,
+      `  }`,
+      `}`,
+    ].join("\n");
   }
 
   function setupCommand(mode: ConnectorMode) {

@@ -51,27 +51,35 @@ export default function DshConnectorPage() {
   const [sshTarget, setSshTarget] = useState("");
   const now = new Date().getTime();
 
-  function buildRunnerCommand(args: string) {
-    const findScript = [
-      `$dirs = @((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders' -ErrorAction SilentlyContinue).'{374DE290-123F-4565-9164-39C4925E467B}', "$HOME\\Downloads", "$HOME\\Desktop", 'D:\\Downloads', 'D:\\Download', 'E:\\Downloads', 'E:\\Download', (Get-Location).Path) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) } | Select-Object -Unique`,
-      `$file = $dirs | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter 'ai-workbench-dsh-sync*.ps1' -File -ErrorAction SilentlyContinue } | Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName`,
-      `if (-not $file) { $file = (Read-Host 'Drag ai-workbench-dsh-sync.ps1 here and press Enter').Trim([char[]]'"'' ') }`,
-      `if ($file -and (Test-Path -LiteralPath $file -PathType Leaf)) {`,
-      `  Unblock-File -LiteralPath $file -ErrorAction Stop`,
-      `  powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $file ${args}`,
-      `} else { Write-Warning 'Script not found. Download ai-workbench-dsh-sync.ps1 first.' }`,
-    ];
-    return findScript.join("\n");
+  function buildRunnerCommand(args: string, allowProviders: string[] = []) {
+    const providerLines = allowProviders.length > 0
+      ? [`  $allowProviders = @(`, ...allowProviders.map((p) => `    '${p}'`), `  )`]
+      : [];
+    const providerArg = allowProviders.length > 0 ? ` -AllowProviders ($allowProviders -join ',')` : "";
+    return [
+      `& {`,
+      `  $rawDl = (Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders' -ErrorAction SilentlyContinue).'{374DE290-123F-4565-9164-39C4925E467B}'`,
+      `  $expDl = if ($rawDl) { [Environment]::ExpandEnvironmentVariables([string]$rawDl) } else { $null }`,
+      `  $dirs = @($expDl, "$HOME\\Downloads", "$HOME\\Desktop", 'D:\\Downloads', 'D:\\Download', 'E:\\Downloads', 'E:\\Download', (Get-Location).Path) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) } | Select-Object -Unique`,
+      `  $file = $dirs | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter 'ai-workbench-dsh-sync*.ps1' -File -ErrorAction SilentlyContinue } | Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName`,
+      `  if (-not $file) { $file = ((Read-Host 'Drag ai-workbench-dsh-sync.ps1 here and press Enter') -replace '^&\\s*', '').Trim([char[]]'"'' ') }`,
+      ...providerLines,
+      `  if ($file -and (Test-Path -LiteralPath $file -PathType Leaf)) {`,
+      `    Unblock-File -LiteralPath $file -ErrorAction Stop`,
+      `    powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File $file ${args}${providerArg}`,
+      `  } else {`,
+      `    Write-Warning 'Script not found. Download ai-workbench-dsh-sync.ps1 first.'`,
+      `  }`,
+      `}`,
+    ].join("\n");
   }
 
   const parsedProviders = parseExtraProviders(extraProviders);
 
   function setupCommand(mode: DshConnectorMode) {
     if (!validOrigin) return "";
-    const providerArg = parsedProviders.providers.length > 1
-      ? ` -AllowProviders ${parsedProviders.providers.map((p) => `'${p}'`).join(",")}`
-      : "";
-    return buildRunnerCommand(`-Action setup -Mode ${mode} -WorkbenchUrl '${validOrigin}'${providerArg}`);
+    const extraList = parsedProviders.providers.length > 1 ? parsedProviders.providers : [];
+    return buildRunnerCommand(`-Action setup -Mode ${mode} -WorkbenchUrl '${validOrigin}'`, extraList);
   }
 
   async function manage(mode: DshConnectorMode, action: "issue" | "revoke") {
