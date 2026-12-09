@@ -1319,7 +1319,17 @@ function Get-Configuration([string] $SelectedMode) {
     return $config
 }
 
+function Import-WindowsPowerShellSecurityModule {
+    if ($PSVersionTable.PSEdition -ne 'Desktop') { return }
+
+    # An inherited module path can point Windows PowerShell at another edition's security module.
+    $moduleRoot = Join-Path $PSHOME 'Modules'
+    $securityManifest = Join-Path $moduleRoot 'Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1'
+    Import-Module -Name $securityManifest -ErrorAction Stop
+}
+
 function Get-PlainToken($Config) {
+    Import-WindowsPowerShellSecurityModule
     try { $secure = ConvertTo-SecureString ([string]$Config.tokenProtected) -ErrorAction Stop }
     catch { throw '无法解锁本机上传密钥；请用配置此电脑的 Windows 用户运行 Codex。' }
     $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
@@ -1543,6 +1553,7 @@ function Setup-Connector([string] $SelectedMode, [string] $SiteUrl) {
     }
 
     Write-Host "额度快照将上传至 $origin"
+    Import-WindowsPowerShellSecurityModule
     $secureInput = Read-Host '请粘贴该 Workbench 的上传密钥（输入隐藏）' -AsSecureString
     $protectedToken = ConvertFrom-SecureString $secureInput
     $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureInput)
