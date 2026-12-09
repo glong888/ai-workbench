@@ -2,6 +2,7 @@ export interface WorkspaceView {
   label: string;
   href: string;
   adminOnly?: boolean;
+  connector?: string;
 }
 
 export const PROJECT_GITHUB_REPO = "glong888/ai-workbench";
@@ -18,10 +19,10 @@ export const workspaces = {
       { label: "账户额度", href: "/ai" },
       { label: "Gemini 额度", href: "/ai/quota" },
       { label: "用量分析", href: "/ai/usage" },
-      { label: "Codex 本机同步", href: "/ai/codex-connector" },
-      { label: "WorkBuddy 本机同步", href: "/ai/workbuddy-connector" },
-      { label: "DeepSeek 本机同步", href: "/ai/dsh-connector" },
-      { label: "Pi Agent 本机同步", href: "/ai/pi-connector" },
+      { label: "Codex 本机同步", href: "/ai/codex-connector", connector: "Codex" },
+      { label: "WorkBuddy 本机同步", href: "/ai/workbuddy-connector", connector: "WorkBuddy" },
+      { label: "DeepSeek 本机同步", href: "/ai/dsh-connector", connector: "DeepSeek" },
+      { label: "Pi Agent 本机同步", href: "/ai/pi-connector", connector: "Pi Agent" },
     ] as readonly WorkspaceView[],
   },
   finance: { label: "订阅与账单", href: "/finance", views: [] as readonly WorkspaceView[] },

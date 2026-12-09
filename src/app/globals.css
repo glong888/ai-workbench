@@ -164,6 +164,7 @@ code {
 .workspace-views a { display: inline-flex; align-items: center; min-height: 44px; padding: 6px 2px; margin-bottom: -1px; border-bottom: 2.5px solid transparent; color: var(--muted); font-size: 15.5px; font-weight: 500; transition: color 0.15s ease, border-color 0.15s ease; }
 .workspace-views a[aria-current], .workspace-views a:hover { color: var(--cyan); }
 .workspace-views a[aria-current] { border-bottom-color: currentColor; font-weight: 600; }
+.workspace-connector-select { display: none; }
 .topbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 24px; }
 .eyebrow { color: var(--muted); font-size: 14px; margin-bottom: 6px; }
 h1, h2, h3, p { margin: 0; }
@@ -569,6 +570,10 @@ select.analytics-input { max-width: min(100%, 280px); }
 }
 @media (max-width: 640px) {
   .shell-inner { padding-block: 8px; }
+  .workspace-views-ai { flex-wrap: nowrap; align-items: center; gap: 7px; }
+  .workspace-views-ai a { padding-inline: 0; font-size: 14px; white-space: nowrap; }
+  .workspace-views-ai .workspace-connector-link { display: none; }
+  .workspace-connector-select { display: block; flex: 0 1 auto; min-width: 0; max-width: 112px; min-height: 44px; margin-left: auto; border: 0; color: var(--cyan); background: var(--panel-soft); font-size: 14px; }
   .shell-session { grid-area: 1 / 2; gap: 5px; }
   .shell-identity { max-width: min(22vw, 130px); }
   .shell-identity strong { max-width: 100%; font-size: 13.5px; }

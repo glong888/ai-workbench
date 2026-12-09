@@ -5,11 +5,11 @@ import { useState, type ReactNode } from "react";
 import { SlidersHorizontal } from "lucide-react";
 import {
   DEFAULT_USD_TO_CNY,
+  budgetMetrics,
   estimateMonthlySubscriptionsCny,
   formatMoneyDisplay,
   minorToCost,
   toCnyRate,
-  type BillCurrency,
   type MonthBill,
 } from "@/lib/finance";
 import type { Subscription } from "@/lib/types";
@@ -82,20 +82,6 @@ function buildUnifiedCnySummary(bill: MonthBill, usdRate: number) {
   };
 }
 
-function computeBudgetMetrics(cost: number | null, budgetMinor: number | null) {
-  const limit = budgetMinor === null ? null : minorToCost(budgetMinor);
-  const ratio = limit !== null && limit > 0 && cost !== null ? cost / limit : null;
-  const remaining = limit !== null && cost !== null ? limit - cost : limit;
-  const state: BillCurrency["state"] =
-    limit === null ? "unset"
-      : cost === null ? "ok"
-        : cost > limit ? "over"
-          : cost === limit ? "limit"
-            : cost >= limit * 0.8 ? "near"
-              : "ok";
-  return { limit, ratio, remaining, state };
-}
-
 export function FinanceSummary({ bill, subscriptions, home = false, onBudget, children }: {
   bill: MonthBill;
   subscriptions?: Subscription[];
@@ -132,9 +118,9 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
   const displayCash = isUnifiedCny ? unified.cash : (rawRow?.cash ?? null);
   const displayBudgetMinor = isUnifiedCny ? unified.budgetMinor : rawBudget.limitMinor;
   const inheritedFrom = isUnifiedCny ? unified.inheritedFrom : rawBudget.inheritedFrom;
-  const isPartial = isUnifiedCny ? unified.partial : Boolean(rawRow?.partial);
+  const isPartial = isUnifiedCny ? unified.partial : (rawRow?.partial ?? bill.rows.some((row) => !row.untracked && row.currency === null && row.gap !== ""));
 
-  const { ratio, remaining, state } = computeBudgetMetrics(displayCost, displayBudgetMinor);
+  const { ratio, remaining, state } = budgetMetrics(displayCost, displayBudgetMinor, isPartial);
   const budgetText = displayBudgetMinor !== null ? formatMoneyDisplay(minorToCost(displayBudgetMinor), displayCurrency) : "未设置";
   const editTargetCurrency = isUnifiedCny ? "CNY" : activeView;
   const editTargetBudget = resolveBudgetFor(bill, editTargetCurrency);
@@ -142,7 +128,7 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
   const monthlySubSummary = subscriptions && subscriptions.length > 0
     ? estimateMonthlySubscriptionsCny(subscriptions, bill.today, usdRate)
     : null;
-  const hasAnyActivity = displayCost !== null || displayCash !== null || displayBudgetMinor !== null || (monthlySubSummary?.counted ?? 0) > 0;
+  const hasAnyActivity = isPartial || displayCost !== null || displayCash !== null || displayBudgetMinor !== null || (monthlySubSummary?.counted ?? 0) > 0;
 
   return <section className="panel ledger-panel" aria-label="花费和预算">
     <div className="panel-header">
@@ -229,7 +215,7 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
           <dl className="finance-amounts">
             <div>
               <dt>{isPartial ? "已记录花费" : "本月花费"}</dt>
-              <dd>{displayCost === null ? formatMoneyDisplay(0, displayCurrency) : formatMoneyDisplay(displayCost, displayCurrency)}</dd>
+              <dd>{formatMoneyDisplay(displayCost, displayCurrency)}</dd>
             </div>
             {!home && (
               <div>
@@ -279,9 +265,9 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
 
           {!home && (
             <p className="secondary">
-              API 实扣 {displayApi === null ? formatMoneyDisplay(0, displayCurrency) : formatMoneyDisplay(displayApi, displayCurrency)}
+              API 实扣 {formatMoneyDisplay(displayApi, displayCurrency)}
               {" · "}
-              本月已分摊订阅 {displaySubs === null ? formatMoneyDisplay(0, displayCurrency) : formatMoneyDisplay(displaySubs, displayCurrency)}
+              本月已分摊订阅 {formatMoneyDisplay(displaySubs, displayCurrency)}
               {monthlySubSummary && monthlySubSummary.counted > 0 && (
                 <>
                   {" · "}

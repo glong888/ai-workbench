@@ -134,7 +134,8 @@ describe("DeepSeek Harness connector storage and site analytics", () => {
       tokens: 25_375_000,
       sources: ["dsh"],
     });
-    expect(siteBoard.rows[0].costs.CNY).toBe(Math.round(1.25 * SUB2API_MONEY_SCALE));
+    expect(siteBoard.rows[0].costs).toEqual({});
+    expect(siteBoard.rows[0].estimatedCosts.CNY).toBe(Math.round(1.25 * SUB2API_MONEY_SCALE));
 
     // Disabling user (non-admin id > 1) revokes DSH token and hides from team & model board
     const user2 = await setLogin("dshmember2", "StrongPass123!", false);

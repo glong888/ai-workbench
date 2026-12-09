@@ -386,7 +386,7 @@ function SharedQuotaPageInner() {
         cnyRate: Number.isFinite(rate) ? rate : DEFAULT_CNY_RATE,
       },
       isSoloCreate
-        ? "个人 Gemini 额度池已创建（仅自己可见）。请在下方生成上传密钥并配对本机同步客户端。"
+        ? "个人 Gemini 额度池已创建。请在下方生成上传密钥并配对本机同步客户端。"
         : "共享额度池已创建。请在下方生成上传密钥并完成本机同步配对。",
     );
     if (result?.poolId) {
@@ -508,16 +508,16 @@ function SharedQuotaPageInner() {
         </button>
       </WorkspaceHeader>
 
-      {state.error && <div className="notice page-error" role="alert">{state.error}</div>}
+      {state.error && <div className="notice page-error" role="alert">{state.error} <button className="button small" onClick={() => void state.refresh()}>重新读取</button></div>}
       {message && <p className="notice page-error" role="status">{message}</p>}
       <WindowsSilentFixBanner />
       {state.loading && <p className="empty" role="status">正在读取 Gemini 额度…</p>}
 
-      {!state.loading && state.data.pools.length === 0 && (
+      {!state.loading && !state.error && state.data.pools.length === 0 && (
         <section className={styles.emptyHero}>
           <h2>接入 Antigravity / Gemini 实时额度</h2>
           <p>
-            <strong>支持个人独享（无需 Google 家庭共享）</strong>，也支持和熟人合租共享套餐。在电脑运行只读同步工具定时上报 15 分钟用量与 5h/周剩余比例，多台电脑用同一密钥自动累加；个人独享池严格隔离，仅自己可见。
+            <strong>支持个人独享与多人合租。</strong>个人池的剩余额度仅本人可见。请求数与 Tokens 计入团队排行，等效花费遵循个人设置中的花费可见范围。
           </p>
           <div className="detail-actions">
             <button type="button" className="button primary" onClick={() => openCreateModal("solo")}>
@@ -551,7 +551,7 @@ function SharedQuotaPageInner() {
                 <span className={styles.poolTitle}>{activePool.name}</span>
               )}
               <span className={`tag ${activeIsSolo ? "cyan" : ""}`}>
-                {activeIsSolo ? "个人独享 · 仅自己可见" : `${activePool.members.length} 位成员共享`}
+                {activeIsSolo ? "个人独享 · 剩余额度仅本人可见" : `${activePool.members.length} 位成员共享`}
               </span>
               <span className="secondary-text">参考汇率 1 USD = ¥{activePool.cnyRate}</span>
             </div>
@@ -821,7 +821,7 @@ function SharedQuotaPageInner() {
 
             <p className="secondary-text" style={{ margin: 0 }}>
               {createMode === "solo"
-                ? "仅自己可见、数据完全隔离。直接用你本机登录的 Antigravity / Gemini 账号同步 5h 与周额度（多台电脑复用同一上传密钥会自动累加），以后想合租也可以随时邀请成员。"
+                ? "5 小时与周剩余额度仅本人可见。请求数与 Tokens 计入团队排行，等效花费可在个人设置中隐藏。以后可以邀请成员共享额度池。"
                 : "和几位熟人共用同一份 Gemini / Antigravity 套餐时使用；池内成员各自运行本机同步客户端，自动按真实用量换算分摊占比。"}
             </p>
 

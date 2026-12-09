@@ -373,6 +373,12 @@ export function recordSharedQuotaReport(
     const poolId = Number(member.pool_id);
     const userId = Number(member.user_id);
 
+    const sampleBucketMs = Math.floor(sampledAtMs / BUCKET_MS) * BUCKET_MS;
+    const oldestBucketMs = Math.min(...report.buckets.map((bucket) => bucket.bucketStartMs));
+    // Older clients start at an exact number of days before sampling. Their first
+    // bucket can contain only the tail, so it must not shrink an existing count.
+    const partialEdge = sampledAtMs > sampleBucketMs && oldestBucketMs < sampleBucketMs
+      && (sampleBucketMs - oldestBucketMs) % 86_400_000 === 0;
     const upsertBucket = db.prepare(`
       INSERT INTO shared_quota_buckets (
         pool_id, user_id, device_id, bucket_start_ms, model_pool, model,
@@ -388,7 +394,8 @@ export function recordSharedQuotaReport(
         cost_usd = excluded.cost_usd,
         client_cost_usd = excluded.client_cost_usd,
         updated_at = excluded.updated_at
-      WHERE excluded.updated_at >= shared_quota_buckets.updated_at
+       WHERE excluded.updated_at >= shared_quota_buckets.updated_at
+         AND (? = 0 OR excluded.requests >= shared_quota_buckets.requests)
     `);
 
     let bucketsStored = 0;
@@ -410,6 +417,7 @@ export function recordSharedQuotaReport(
         canonicalUsd,
         roundUsd(bucket.costUsd),
         sampledAtIso,
+        Number(partialEdge && bucket.bucketStartMs === oldestBucketMs),
       );
       if (result.changes) bucketsStored++;
     }

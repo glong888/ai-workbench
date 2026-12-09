@@ -21,10 +21,12 @@ function currentDeployId(): string {
   return `r${latestReleaseId}`;
 }
 
-export const GET = withWorkspace(() => Response.json(
-  { releaseId: latestReleaseId, readId: readReleaseId(workspaceId()), notes },
-  { headers: { "X-AIW-Deploy-Id": currentDeployId() } },
-));
+export const GET = withWorkspace((request) => {
+  const view = new URL(request.url).searchParams.get("view");
+  const status = { releaseId: latestReleaseId, readId: readReleaseId(workspaceId()) };
+  const payload = view === "status" ? status : { ...status, notes: view === "latest" ? notes.slice(0, 1) : notes };
+  return Response.json(payload, { headers: { "X-AIW-Deploy-Id": currentDeployId() } });
+});
 
 export const POST = withWorkspace(async (request) => {
   try { assertSameOrigin(request); } catch { return Response.json({ error: "请求来源无效" }, { status: 403 }); }

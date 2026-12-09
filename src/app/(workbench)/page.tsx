@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowUpRight, Compass, LoaderCircle, RefreshCw } from "lucide-react";
+import { ArrowUpRight, Compass } from "lucide-react";
 import Link from "next/link";
 import { ClientPage, useApi } from "@/components/ClientPage";
 import { ResourceCard } from "@/components/ResourceCard";
@@ -18,7 +18,6 @@ import type { PiReport } from "@/lib/pi-connector";
 import type { HomeSharedQuotaSummary } from "@/lib/shared-quota";
 import { FinanceSummary } from "@/components/FinanceSummary";
 import { formatMoneyDisplay, minorToCost, type MonthBill } from "@/lib/finance";
-import { formatUsageCost } from "@/lib/usage-format";
 import { useAccountRefresh } from "@/components/useAccountRefresh";
 import { UsageOverview } from "@/components/UsageOverview";
 import type { UsageOverview as UsageSummary } from "@/lib/usage-overview";
@@ -37,62 +36,6 @@ function isPlanAccount(account: Account) {
   return account.adapter === "glmcoding" || account.adapter === "opencodego" || account.adapter === "codex";
 }
 
-function hostLabel(baseUrl: string | null) {
-  if (!baseUrl) return "Sub2API 中转站";
-  try {
-    return new URL(baseUrl).host;
-  } catch {
-    return baseUrl.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
-  }
-}
-
-type WalletDisplayItem =
-  | { kind: "single"; account: Account }
-  | { kind: "merged-sub2api"; key: string; host: string; currency: string; balance: number; accounts: Account[]; sampledAt: string | null; hasError: boolean };
-
-function groupWalletAccounts(accounts: Account[]): WalletDisplayItem[] {
-  const result: WalletDisplayItem[] = [];
-  const sub2apiGroups = new Map<string, Account[]>();
-
-  for (const account of accounts) {
-    const snap = account.sub2apiUsage?.snapshot;
-    if (account.adapter === "sub2api" && account.baseUrl && snap?.currency && snap.walletBalance != null) {
-      const normalizedBase = account.baseUrl.trim().replace(/\/+$/, "").toLowerCase();
-      const groupKey = `${normalizedBase}|${snap.currency}|${snap.walletBalance}`;
-      const list = sub2apiGroups.get(groupKey) ?? [];
-      list.push(account);
-      sub2apiGroups.set(groupKey, list);
-    } else {
-      result.push({ kind: "single", account });
-    }
-  }
-
-  for (const [key, group] of sub2apiGroups) {
-    if (group.length === 1) {
-      result.push({ kind: "single", account: group[0] });
-    } else {
-      const snap = group[0].sub2apiUsage!.snapshot!;
-      const sampledAt = group
-        .map((acc) => acc.sub2apiUsage?.sampledAt ?? null)
-        .filter((v): v is string => Boolean(v))
-        .sort()
-        .at(-1) ?? null;
-      const hasError = group.some((acc) => acc.sub2apiUsage?.status === "error");
-      result.push({
-        kind: "merged-sub2api",
-        key,
-        host: hostLabel(group[0].baseUrl),
-        currency: snap.currency!,
-        balance: snap.walletBalance!,
-        accounts: group,
-        sampledAt,
-        hasError,
-      });
-    }
-  }
-  return result;
-}
-
 export default function HomePage() {
   const { data, error, refresh } = useApi<Overview>("/api/overview", { today: "", timezone: "Asia/Shanghai", accounts: [], subscriptions: [], bill: null, usage: null, personalCodex: null, sharedQuotas: [] });
   const [message, setMessage] = useState("");
@@ -106,13 +49,10 @@ export default function HomePage() {
     return data.accounts.filter(isPlanAccount).sort((a, b) => order(a) - order(b) || a.id - b.id);
   }, [data.accounts]);
 
-  const walletItems = useMemo(
-    () => groupWalletAccounts(data.accounts.filter((account) => !isPlanAccount(account))),
-    [data.accounts],
-  );
+  const walletAccounts = data.accounts.filter((account) => !isPlanAccount(account));
 
   const hasPlanGroup = planAccounts.length > 0 || (data.sharedQuotas?.length ?? 0) > 0 || Boolean(data.personalCodex) || Boolean(data.personalWorkbuddy?.report) || Boolean(data.personalDsh?.report) || Boolean(data.personalPi?.report);
-  const hasWalletGroup = walletItems.length > 0;
+  const hasWalletGroup = walletAccounts.length > 0;
   const hasAnyResource = hasPlanGroup || hasWalletGroup;
 
   const billing = data.bill && <FinanceSummary bill={data.bill} subscriptions={data.subscriptions} home>
@@ -199,63 +139,9 @@ export default function HomePage() {
           <div className="resource-group">
             <div className="resource-group-title">中转站余额</div>
             <div className="resource-grid">
-              {walletItems.map((item) => {
-                if (item.kind === "single") {
-                  return (
-                    <ResourceCard
-                      key={item.account.id}
-                      account={item.account}
-                      balanceOnly
-                      onRefresh={refreshAccount}
-                      refreshing={refreshing.has(item.account.id)}
-                      weeklyResetNow={now}
-                    />
-                  );
-                }
-                const leadAccount = item.accounts[0];
-                const isBusy = item.accounts.some((acc) => refreshing.has(acc.id));
-                return (
-                  <article key={item.key} className="resource-card resource-wallet-compact" aria-label={`${item.host} 共享钱包`} data-ag-spotlight="">
-                    <div className="resource-top">
-                      <div>
-                        <h3 className="resource-name">{item.host}</h3>
-                        <div className="resource-sub">Sub2API 共享钱包 · {item.accounts.map((a) => a.name).join(" / ")}</div>
-                      </div>
-                      <button
-                        type="button"
-                        className="icon-button"
-                        data-ag-label="刷新"
-                        onClick={() => void refreshAccount(leadAccount)}
-                        title={isBusy ? "正在刷新" : "刷新余额"}
-                        aria-label={`刷新 ${item.host} 余额`}
-                        disabled={isBusy}
-                        aria-busy={isBusy}
-                      >
-                        {isBusy ? <LoaderCircle size={15} className="sync-spinner" /> : <RefreshCw size={15} />}
-                      </button>
-                    </div>
-                    <dl className="resource-metrics">
-                      <div>
-                        <dt>钱包余额</dt>
-                        <dd>{item.currency} {formatUsageCost(item.balance)}</dd>
-                      </div>
-                    </dl>
-                    <div className="resource-footer">
-                      <span className={`resource-status${item.hasError ? " error" : ""}`}>
-                        {item.hasError ? "部分 Key 同步异常" : "更新于"}
-                        {item.sampledAt && (
-                          <>
-                            {" "}
-                            <time dateTime={item.sampledAt}>
-                              {new Date(item.sampledAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
-                            </time>
-                          </>
-                        )}
-                      </span>
-                    </div>
-                  </article>
-                );
-              })}
+              {walletAccounts.map((account) => (
+                <ResourceCard key={account.id} account={account} balanceOnly onRefresh={refreshAccount} refreshing={refreshing.has(account.id)} weeklyResetNow={now} />
+              ))}
             </div>
           </div>
         )}

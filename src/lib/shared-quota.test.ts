@@ -13,7 +13,7 @@ import { POST as postReport } from "@/app/api/shared-quota/report/route";
 import { GET as downloadReporter } from "@/app/api/shared-quota/download/route";
 import { closeDb } from "@/db/client";
 import { closeIdentity, getIdentityDb, getTodayChampion, setLogin, updateTeamAlias } from "@/db/identity";
-import { pruneSharedQuotaHistory } from "@/db/shared-quota";
+import { createSharedQuotaPool, issueSharedQuotaToken, pruneSharedQuotaHistory, recordSharedQuotaReport } from "@/db/shared-quota";
 import { createAccount } from "@/db/repositories";
 import { saveUsageScan } from "@/db/usage-analytics";
 import { BUCKET_MS, computeCanonicalBucketCostUsd, evaluateMemberSyncStatus, QUOTA_SYNC_LAG_GRACE_MS } from "@/lib/shared-quota";
@@ -63,6 +63,25 @@ function alignBucket(ms: number) {
 }
 
 describe("shared quota pricing & attribution", () => {
+  it("preserves a full bucket when an older client resends only the moving lookback edge", async () => {
+    const now = Date.now();
+    const edge = alignBucket(now) - 8 * 86_400_000;
+    const owner = await setLogin("edge_member", password);
+    const pool = createSharedQuotaPool(owner, { name: "Edge" });
+    const { token } = issueSharedQuotaToken(owner, pool);
+    const send = (at: number, requests: number) => recordSharedQuotaReport(token, {
+      version: 1, deviceId: "fixture", sampledAt: new Date(at).toISOString(), quota: [],
+      buckets: [edge, edge + BUCKET_MS].map((bucketStartMs) => ({ bucketStartMs, requests, model: "Gemini 4 Neon", modelPool: "gemini", inputTokens: requests * 100, outputTokens: 0, cacheReadTokens: 0, costUsd: 0 })),
+    });
+    const aligned = alignBucket(now);
+    send(aligned, 2);
+    send(aligned + 300_000, 1);
+    const counts = () => getIdentityDb().prepare("SELECT requests FROM shared_quota_buckets WHERE pool_id = ? ORDER BY bucket_start_ms").all(pool).map(row => row.requests);
+    expect(counts()).toEqual([2, 1]);
+    send(aligned + 360_000, 3);
+    expect(counts()).toEqual([3, 3]);
+  });
+
   it("normalizes pricing to canonical server standard rates and falls back cleanly for unknown models", () => {
     // Gemini 4 Neon standard: input $3, cache $0.15, output $15 per 1M
     const neonCost = computeCanonicalBucketCostUsd({

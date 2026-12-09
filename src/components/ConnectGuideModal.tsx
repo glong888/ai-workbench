@@ -802,10 +802,10 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
                   <User size={16} style={{ color: "var(--cyan)" }} aria-hidden="true" />
                   个人独享 Gemini（Antigravity）
                 </strong>
-                <span className="tag cyan">无需家庭共享 · 仅自己可见</span>
+                <span className="tag cyan">无需家庭共享 · 剩余额度仅本人可见</span>
               </div>
               <p className={styles.itemMuted}>
-                单人使用 Antigravity CLI / 桌面端即可直接接入：只读同步本机 5 小时/周剩余额度与等效花费，数据严格私有，多台电脑复用同一上传密钥自动累加。
+                单人使用 Antigravity CLI / 桌面端即可接入。同步本机 5 小时和周剩余额度及等效花费，多台电脑复用同一上传密钥可汇总用量。请求数与 Tokens 计入团队排行，等效花费可在个人设置中隐藏。
               </p>
               <div>
                 <Link className="button small primary" href="/ai/quota?create=solo" onClick={onClose}>

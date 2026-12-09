@@ -9,6 +9,7 @@ import { CodexQuota } from "@/components/CodexQuota";
 import { ConnectGuideModal } from "@/components/ConnectGuideModal";
 import { DshSnapshot } from "@/components/DshSnapshot";
 import { PiSnapshot } from "@/components/PiSnapshot";
+import { WorkbuddySnapshot } from "@/components/WorkbuddySnapshot";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { Modal } from "@/components/Modal";
 import { ResourceCard } from "@/components/ResourceCard";
@@ -20,11 +21,12 @@ import { ADAPTER_CONNECT_GUIDES, capabilityDisplayLabel } from "@/lib/connect-gu
 import type { QuotaReport } from "@/lib/codex-connector";
 import type { DshReport } from "@/lib/dsh-connector";
 import type { PiReport } from "@/lib/pi-connector";
+import type { WorkbuddyReport } from "@/lib/workbuddy-connector";
 import type { HomeSharedQuotaSummary } from "@/lib/shared-quota";
 import type { Account } from "@/lib/types";
 import discoverStyles from "@/app/(workbench)/discover/discover.module.css";
 
-interface AccountResponse { accounts: Account[]; sharedQuotas?: HomeSharedQuotaSummary[]; personalCodex?: { report: QuotaReport | null } | null; personalDsh?: { report: DshReport | null } | null; personalPi?: { report: PiReport | null } | null; }
+interface AccountResponse { accounts: Account[]; sharedQuotas?: HomeSharedQuotaSummary[]; personalCodex?: { report: QuotaReport | null } | null; personalWorkbuddy?: { report: WorkbuddyReport } | null; personalDsh?: { report: DshReport | null } | null; personalPi?: { report: PiReport | null } | null; }
 
 const initialAccount = { name: "", kind: "relay" as Account["kind"], adapter: "newapi" as Account["adapter"], baseUrl: "", currency: "USD", siteTimezone: "Asia/Shanghai", credential: "", credentialKind: "account_token" as "account_token" | "model_key" };
 
@@ -159,9 +161,9 @@ function AiPageInner() {
       <button className="button" onClick={addAccount}><Plus size={15} />高级添加</button>
       <button className="button primary" onClick={() => setGuideOpen(true)}><Compass size={15} />接入指引</button>
     </WorkspaceHeader>
-    {accounts.error && <div className="notice page-error" role="alert">{accounts.error}</div>}
+    {accounts.error && <div className="notice page-error" role="alert">{accounts.error} <button className="button small" onClick={() => void accounts.refresh()}>重新读取</button></div>}
     <div className="page-grid"><section aria-label="中转站与套餐账户">
-      {accounts.data.accounts.length || accounts.data.sharedQuotas?.length || accounts.data.personalCodex?.report || accounts.data.personalDsh?.report || accounts.data.personalPi?.report ? <div className="resource-grid">
+      {accounts.data.accounts.length || accounts.data.sharedQuotas?.length || accounts.data.personalCodex?.report || accounts.data.personalWorkbuddy?.report || accounts.data.personalDsh?.report || accounts.data.personalPi?.report ? <div className="resource-grid">
         {accounts.data.personalCodex?.report && (
           <article className="resource-card" aria-label="个人 Codex 额度">
             <div className="resource-top">
@@ -172,6 +174,15 @@ function AiPageInner() {
               <Link className="text-link" href="/ai/codex-connector">同步设置 <ArrowUpRight size={14} /></Link>
             </div>
             <CodexQuota report={accounts.data.personalCodex.report} now={now} showWeeklyReset barStyle />
+          </article>
+        )}
+        {accounts.data.personalWorkbuddy?.report && (
+          <article className="resource-card" aria-label="个人 WorkBuddy 用量">
+            <div className="resource-top">
+              <h3 className="resource-name">个人 WorkBuddy 用量</h3>
+              <Link className="text-link" href="/ai/workbuddy-connector">同步设置 <ArrowUpRight size={14} /></Link>
+            </div>
+            <WorkbuddySnapshot report={accounts.data.personalWorkbuddy.report} now={now} compact />
           </article>
         )}
         {accounts.data.personalDsh?.report && (
@@ -221,7 +232,7 @@ function AiPageInner() {
             {account.adapter !== "sub2api" && account.adapter !== "glmcoding" && account.adapter !== "codex" && <button className="button small" onClick={() => { setFormError(""); setManualAccount(account); setManualForm({ consumedQuota: account.usage?.consumedQuota?.toString() || "", balanceQuota: account.usage?.balanceQuota?.toString() || "", remainingQuota: account.usage?.planRemainingQuota?.toString() || "" }); }} title="手动修正额度">手动额度</button>}
             <button className="button small" onClick={() => editAccount(account)}><Pencil size={13} />编辑</button><button className="button small danger" onClick={() => void removeAccount(account)}><Trash2 size={13} />归档</button>
           </div>
-      </ResourceCard>)}</div> : accounts.loading ? <div className="empty empty-line">正在读取账户…</div> : (
+      </ResourceCard>)}</div> : accounts.loading ? <div className="empty empty-line" role="status">正在读取账户…</div> : !accounts.error && (
         <div className={discoverStyles.leadBar} style={{ padding: "22px 24px" }}>
           <div className={discoverStyles.leadCopy}>
             <h2>还没有接入任何 AI 中转站或套餐账户</h2>

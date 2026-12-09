@@ -8,6 +8,7 @@ import { POST as adminUsersPost } from "@/app/api/admin/users/route";
 import { POST as signIn } from "@/app/api/auth/login/route";
 import { PATCH as editProfile } from "@/app/api/profile/route";
 import { GET as teamUsage } from "@/app/api/team-usage/route";
+import { GET as modelUsage } from "@/app/api/discover/model-usage/route";
 import { closeDb, getDb } from "@/db/client";
 import {
   closeIdentity,
@@ -24,7 +25,7 @@ import {
 import { createAccount, getCredential } from "@/db/repositories";
 import { resolveSiteAiConfig, saveSiteAiConfig, normalizeSiteAiBaseUrl } from "@/db/site-ai";
 import { submitSurveyResponse } from "@/db/survey";
-import { saveUsageScan } from "@/db/usage-analytics";
+import { saveUsageModels } from "@/db/usage-analytics";
 import { fetchJson } from "@/lib/adapters/http";
 import { decryptBackupBuffer, encryptBackupBuffer } from "@/lib/backup-crypto";
 import { resolveClientIp } from "@/lib/client-ip";
@@ -280,7 +281,8 @@ describe("Security hardening & encryption guarantees", () => {
     // Prepare workspace DB + backup directory for member and spend data for both users.
     inWorkspace(memberId, () => {
       const acc = createAccount({ name: "Member Relay", kind: "relay", adapter: "sub2api" });
-      saveUsageScan(acc.id, [{ date: today, requests: 12, tokens: 1200, actualCost: 500_000_000, currency: "USD" }], today, new Date().toISOString());
+      const usage = { date: today, requests: 12, tokens: 1200, actualCost: 500_000_000, currency: "USD" };
+      saveUsageModels(acc.id, today, usage, [{ ...usage, model: "fixture-model", inputTokens: 1000, outputTokens: 200, cacheCreationTokens: 0, cacheReadTokens: 0 }], today, new Date().toISOString());
     });
     const memberBackupDir = join(tempDir, "backups", "workspaces", String(memberId));
     mkdirSync(memberBackupDir, { recursive: true, mode: 0o700 });
@@ -296,10 +298,14 @@ describe("Security hardening & encryption guarantees", () => {
     if (ownerLogin.status !== "ok" || memberLogin.status !== "ok") throw new Error("login failed");
     const ownerCookie = `aiw_session=${ownerLogin.token}`;
     const memberCookie = `aiw_session=${memberLogin.token}`;
+    const board = async (cookie: string) => (await (await modelUsage(makeReq("/api/discover/model-usage?period=day", { cookie }))).json()).rows;
+    expect((await board(ownerCookie))[0].costs).toEqual({ USD: 500_000_000 });
 
     // Member enables hideTeamSpend -> owner sees spendHidden=true & empty costs, while member still sees own costs & both see requests/tokens.
     const hideRes = await editProfile(makeReq("/api/profile", { method: "PATCH", cookie: memberCookie, body: { hideTeamSpend: true } }));
     expect(hideRes.status).toBe(200);
+    expect((await board(memberCookie))[0].costs).toEqual({ USD: 500_000_000 });
+    expect((await board(ownerCookie))[0]).toMatchObject({ requests: 12, costs: {}, members: [{ userId: memberId, costs: {} }], daily: [{ costs: {} }] });
 
     const ownerTeam = await (await teamUsage(makeReq("/api/team-usage?period=day", { cookie: ownerCookie }))).json();
     const memberRowForOwner = ownerTeam.users.find((u: { userId: number }) => u.userId === memberId);

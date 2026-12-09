@@ -1,30 +1,8 @@
 "use client";
 
-import { useState, useEffect } from "react";
 import styles from "./YesterdayChampion.module.css";
 
-interface ChampionStatus {
-  isChampionToday: boolean;
-  hasQuote: boolean;
-  yesterdayChampion: { name: string; quote: string } | null;
-}
-
-export function YesterdayChampion() {
-  const [status, setStatus] = useState<ChampionStatus | null>(null);
-
-  useEffect(() => {
-    fetch("/api/me/champion-status")
-      .then((res) => res.json())
-      .then((data) => setStatus(data))
-      .catch(() => setStatus(null));
-  }, []);
-
-  if (!status?.yesterdayChampion) {
-    return null;
-  }
-
-  const { name, quote } = status.yesterdayChampion;
-
+export function YesterdayChampion({ name, quote }: { name: string; quote: string }) {
   return (
     <div className={styles.container} data-ag-tilt="" data-ag-tilt-max="4" data-ag-label="冠军">
       <div className={styles.header}>

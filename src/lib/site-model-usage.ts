@@ -1,6 +1,7 @@
 import { shiftUsageDate, stepUsagePeriod, usageDates, usageRange, type UsagePeriod } from "@/lib/usage-analytics";
 
-export type SiteModelMetric = "requests" | "tokens" | "actualCost";
+export type SiteCostMetric = "actualCost" | "estimatedCost";
+export type SiteModelMetric = "requests" | "tokens" | SiteCostMetric;
 export type SiteModelSource = "sub2api" | "codex" | "gemini" | "workbuddy" | "dsh" | "pi";
 
 export interface SiteModelUsageRecord {
@@ -18,13 +19,11 @@ export interface SiteModelTotals {
   requests: number;
   tokens: number;
   costs: Record<string, number>;
+  estimatedCosts: Record<string, number>;
 }
 
-export interface SiteModelMember {
+export interface SiteModelMember extends SiteModelTotals {
   userId: number;
-  requests: number;
-  tokens: number;
-  costs: Record<string, number>;
 }
 
 export interface SiteModelDailyPoint extends SiteModelTotals {
@@ -84,21 +83,29 @@ export function siteModelRanges(period: UsagePeriod, date: string, today: string
   };
 }
 
+export function isSiteCostMetric(metric: SiteModelMetric): metric is SiteCostMetric {
+  return metric === "actualCost" || metric === "estimatedCost";
+}
+
+export function siteMetricCosts(totals: SiteModelTotals, metric: SiteCostMetric) {
+  return metric === "actualCost" ? totals.costs : totals.estimatedCosts;
+}
+
 export function siteMetricValue(
-  totals: Pick<SiteModelTotals, "requests" | "tokens" | "costs">,
+  totals: SiteModelTotals,
   metric: SiteModelMetric,
   currency?: string,
 ): number {
   if (metric === "requests") return totals.requests;
   if (metric === "tokens") return totals.tokens;
-  return currency ? totals.costs[currency] ?? 0 : 0;
+  return currency ? siteMetricCosts(totals, metric)[currency] ?? 0 : 0;
 }
 
 export function siteMetricPrevious(row: SiteModelRow, metric: SiteModelMetric, currency?: string): number | null {
   if (!row.previous) return null;
-  if (metric !== "actualCost") return siteMetricValue(row.previous, metric);
+  if (!isSiteCostMetric(metric)) return siteMetricValue(row.previous, metric);
   if (!currency) return null;
-  return row.previous.costs[currency] ?? null;
+  return siteMetricCosts(row.previous, metric)[currency] ?? null;
 }
 
 export function describeDelta(current: number, previous: number | null): SiteModelDelta {
@@ -107,26 +114,22 @@ export function describeDelta(current: number, previous: number | null): SiteMod
   return { kind: "percent", value: ((current - previous) / previous) * 100 };
 }
 
-interface MemberState {
+interface TotalsState {
   requests: number;
   tokens: number;
   costs: Map<string, number>;
+  estimatedCosts: Map<string, number>;
 }
 
-interface DailyState {
-  requests: number;
-  tokens: number;
-  costs: Map<string, number>;
+function emptyTotals(): TotalsState {
+  return { requests: 0, tokens: 0, costs: new Map(), estimatedCosts: new Map() };
 }
 
-interface RowState {
+interface RowState extends TotalsState {
   displayNames: Map<string, number>;
-  requests: number;
-  tokens: number;
-  costs: Map<string, number>;
-  members: Map<number, MemberState>;
-  daily: Map<string, DailyState>;
-  previous: { requests: number; tokens: number; costs: Map<string, number> } | null;
+  members: Map<number, TotalsState>;
+  daily: Map<string, TotalsState>;
+  previous: TotalsState | null;
   sources: Set<SiteModelSource>;
 }
 
@@ -139,10 +142,14 @@ function costsToRecord(costs: Map<string, number>): Record<string, number> {
   return Object.fromEntries([...costs].sort(([a], [b]) => a.localeCompare(b)));
 }
 
-function addTotals(state: { requests: number; tokens: number; costs: Map<string, number> }, record: SiteModelUsageRecord) {
+function serializeTotals(state: TotalsState): SiteModelTotals {
+  return { requests: state.requests, tokens: state.tokens, costs: costsToRecord(state.costs), estimatedCosts: costsToRecord(state.estimatedCosts) };
+}
+
+function addTotals(state: TotalsState, record: SiteModelUsageRecord, showSpend: boolean) {
   state.requests += record.requests ?? 0;
   state.tokens += record.tokens ?? 0;
-  addCost(state.costs, record.costCurrency, record.costAmount);
+  if (showSpend) addCost(record.source === "sub2api" ? state.costs : state.estimatedCosts, record.costCurrency, record.costAmount);
 }
 
 function pickDisplayName(names: Map<string, number>): string {
@@ -159,7 +166,7 @@ function pickDisplayName(names: Map<string, number>): string {
 
 export function aggregateSiteModelUsage(
   records: readonly SiteModelUsageRecord[],
-  options: { start: string; dates: readonly string[]; memberLimit?: number },
+  options: { start: string; dates: readonly string[]; memberLimit?: number; hiddenSpendIds?: ReadonlySet<number> },
 ): SiteModelRow[] {
   const { start, dates } = options;
   const memberLimit = options.memberLimit ?? 50;
@@ -173,9 +180,7 @@ export function aggregateSiteModelUsage(
     if (!state) {
       state = {
         displayNames: new Map(),
-        requests: 0,
-        tokens: 0,
-        costs: new Map(),
+        ...emptyTotals(),
         members: new Map(),
         daily: new Map(),
         previous: null,
@@ -185,59 +190,39 @@ export function aggregateSiteModelUsage(
     }
     state.displayNames.set(display, (state.displayNames.get(display) ?? 0) + 1);
 
+    const showSpend = !options.hiddenSpendIds?.has(record.userId);
     if (record.date < start) {
-      if (!state.previous) state.previous = { requests: 0, tokens: 0, costs: new Map() };
-      addTotals(state.previous, record);
+      state.previous ??= emptyTotals();
+      addTotals(state.previous, record, showSpend);
       continue;
     }
 
     state.sources.add(record.source);
-    addTotals(state, record);
-    const member = state.members.get(record.userId) ?? { requests: 0, tokens: 0, costs: new Map<string, number>() };
-    addTotals(member, record);
+    addTotals(state, record, showSpend);
+    const member = state.members.get(record.userId) ?? emptyTotals();
+    addTotals(member, record, showSpend);
     state.members.set(record.userId, member);
 
-    const daily = state.daily.get(record.date) ?? { requests: 0, tokens: 0, costs: new Map<string, number>() };
-    addTotals(daily, record);
+    const daily = state.daily.get(record.date) ?? emptyTotals();
+    addTotals(daily, record, showSpend);
     state.daily.set(record.date, daily);
   }
 
   const rows: SiteModelRow[] = [];
   for (const [key, state] of states) {
     const members: SiteModelMember[] = [...state.members]
-      .map(([userId, member]) => ({
-        userId,
-        requests: member.requests,
-        tokens: member.tokens,
-        costs: costsToRecord(member.costs),
-      }))
+      .map(([userId, member]) => ({ userId, ...serializeTotals(member) }))
       .sort((a, b) => b.requests - a.requests || b.tokens - a.tokens || a.userId - b.userId)
       .slice(0, memberLimit);
 
     rows.push({
       key,
       model: pickDisplayName(state.displayNames),
-      requests: state.requests,
-      tokens: state.tokens,
-      costs: costsToRecord(state.costs),
+      ...serializeTotals(state),
       userCount: state.members.size,
       members,
-      daily: dates.map((date) => {
-        const daily = state.daily.get(date);
-        return {
-          date,
-          requests: daily?.requests ?? 0,
-          tokens: daily?.tokens ?? 0,
-          costs: daily ? costsToRecord(daily.costs) : {},
-        };
-      }),
-      previous: state.previous
-        ? {
-            requests: state.previous.requests,
-            tokens: state.previous.tokens,
-            costs: costsToRecord(state.previous.costs),
-          }
-        : null,
+      daily: dates.map((date) => ({ date, ...serializeTotals(state.daily.get(date) ?? emptyTotals()) })),
+      previous: state.previous ? serializeTotals(state.previous) : null,
       sources: [...state.sources].sort(),
     });
   }
