@@ -1,5 +1,5 @@
 import { hasWorkspaceDb } from "@/db/client";
-import { workspaceIds } from "@/db/identity";
+import { findPendingChampionNotificationDate, workspaceIds } from "@/db/identity";
 import { pruneNewsItems } from "@/db/news";
 import { pruneSharedQuotaHistory } from "@/db/shared-quota";
 import { pruneSiteAiCache } from "@/db/site-ai";
@@ -26,7 +26,7 @@ export interface WorkerLoopOptions {
   newsIntervalMs?: number;
   syncRadar?: () => Promise<unknown>;
   radarIntervalMs?: number;
-  checkDailyChampion?: typeof checkAndNotifyDailyChampion;
+  checkDailyChampion?: (timezone: string, baseUrl: string, targetDate?: string) => Promise<boolean | void>;
   now?: () => number;
   isShuttingDown?: () => boolean;
   onError?: (message: string, error: unknown) => void;
@@ -66,6 +66,9 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
   let lastNewsSyncAt = 0;
   let lastRadarSyncAt = 0;
   let lastChampionCheckDate = "";
+  const championRetryState = new Map<string, { retries: number; retryAfter: number }>();
+  let recoveredPendingChampion = false;
+  const exhaustedChampionDates = new Set<string>();
   let tickRunning = false;
 
   const syncKey = (accountId: number) => `${workspaceId()}:${accountId}`;
@@ -203,24 +206,85 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
             onError("worker global pruning failed", error);
           }
         }
-        // 每日冠军检查：每天 23:50 运行
+        // 每日冠军检查：在新闻/雷达/清理完成后重新取当前时间，避免跨午夜错判日期
+        let championTargetDate = "";
+        let championCurrentDate = "";
         try {
           const timezone = process.env.AIW_TIMEZONE || "Asia/Shanghai";
-          const currentDate = dateInTimezone(new Date(currentNow), timezone);
-          const currentTime = new Intl.DateTimeFormat("en-CA", {
+          const championNow = now();
+          championCurrentDate = dateInTimezone(new Date(championNow), timezone);
+          const timeParts = new Intl.DateTimeFormat("en-CA", {
             timeZone: timezone,
             hour: "2-digit",
             minute: "2-digit",
             hourCycle: "h23",
-          }).format(new Date(currentNow));
-          
-          // 检查是否到了 23:50，且今天还没运行过
-          if (currentTime === "23:50" && lastChampionCheckDate !== currentDate) {
-            lastChampionCheckDate = currentDate;
+          }).formatToParts(new Date(championNow));
+          const hour = Number(timeParts.find((part) => part.type === "hour")?.value ?? -1);
+          const minute = Number(timeParts.find((part) => part.type === "minute")?.value ?? -1);
+
+          const isDue = (date: string) => {
+            const state = championRetryState.get(date);
+            return !state || championNow >= state.retryAfter;
+          };
+
+          // 1) 23:50-23:59 窗口内优先启动当天尚未完成的评选（不被昨日恢复任务或退避阻塞）
+          const inWindow = hour === 23 && minute >= 50 && lastChampionCheckDate !== championCurrentDate;
+          if (inWindow && isDue(championCurrentDate)) {
+            championTargetDate = championCurrentDate;
+          } else {
+            // 2) 优先推进已处于跨午夜重试队列中且到期的前序日期
+            for (const [date] of championRetryState) {
+              if (date !== championCurrentDate && isDue(date)) {
+                championTargetDate = date;
+                break;
+              }
+            }
+            // 3) 若暂无到期重试任务，则从身份库逐条恢复昨日起未完成通知的历史记录
+            if (!championTargetDate && !recoveredPendingChampion) {
+              const yesterdayDate = new Date(`${championCurrentDate}T12:00:00Z`);
+              yesterdayDate.setUTCDate(yesterdayDate.getUTCDate() - 1);
+              const skipDates = [...new Set([...exhaustedChampionDates, ...championRetryState.keys()])];
+              const pendingFromDb = findPendingChampionNotificationDate(
+                yesterdayDate.toISOString().slice(0, 10),
+                skipDates,
+              );
+              if (pendingFromDb) {
+                championTargetDate = pendingFromDb;
+              } else if (championRetryState.size === 0) {
+                recoveredPendingChampion = true;
+              }
+            }
+          }
+
+          if (championTargetDate) {
             const baseUrl = process.env.AIW_BASE_URL || "";
-            await checkDailyChampion(timezone, baseUrl);
+            const completed = (await checkDailyChampion(timezone, baseUrl, championTargetDate)) !== false;
+            if (completed) {
+              if (championTargetDate === championCurrentDate) lastChampionCheckDate = championCurrentDate;
+              exhaustedChampionDates.add(championTargetDate);
+              championRetryState.delete(championTargetDate);
+            } else {
+              const nextRetries = (championRetryState.get(championTargetDate)?.retries ?? 0) + 1;
+              if (nextRetries <= 3) {
+                championRetryState.set(championTargetDate, { retries: nextRetries, retryAfter: now() + 60_000 });
+              } else {
+                if (championTargetDate === championCurrentDate) lastChampionCheckDate = championCurrentDate;
+                exhaustedChampionDates.add(championTargetDate);
+                championRetryState.delete(championTargetDate);
+              }
+            }
           }
         } catch (error) {
+          if (championTargetDate) {
+            const nextRetries = (championRetryState.get(championTargetDate)?.retries ?? 0) + 1;
+            if (nextRetries <= 3) {
+              championRetryState.set(championTargetDate, { retries: nextRetries, retryAfter: now() + 60_000 });
+            } else {
+              if (championTargetDate === championCurrentDate) lastChampionCheckDate = championCurrentDate;
+              exhaustedChampionDates.add(championTargetDate);
+              championRetryState.delete(championTargetDate);
+            }
+          }
           onError("worker daily champion check failed", error);
         }
       }

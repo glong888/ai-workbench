@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { sessionUser, getTodayChampion, getYesterdayChampion } from "@/db/identity";
+import { sessionUser, getTodayChampion, getYesterdayChampion, getPreviousChampionQuote } from "@/db/identity";
 import { requestToken, withWorkspace } from "@/lib/auth";
-import { todayInTimezone, dateInTimezone } from "@/lib/time";
+import { todayInTimezone } from "@/lib/time";
 
 export const GET = withWorkspace(async (request) => {
   const user = sessionUser(requestToken(request));
@@ -11,22 +11,24 @@ export const GET = withWorkspace(async (request) => {
   const today = todayInTimezone(timezone);
   
   // 计算昨天的日期
-  const todayDate = new Date(`${today}T00:00:00Z`);
-  const yesterdayDate = new Date(todayDate);
+  const yesterdayDate = new Date(`${today}T12:00:00Z`);
   yesterdayDate.setUTCDate(yesterdayDate.getUTCDate() - 1);
-  const yesterday = dateInTimezone(yesterdayDate, timezone);
+  const yesterday = yesterdayDate.toISOString().slice(0, 10);
 
   // 检查今日冠军
   const todayChampion = getTodayChampion(today);
   const isChampionToday = todayChampion?.userId === user.id;
   const hasQuote = isChampionToday && todayChampion?.quote !== null;
 
-  // 获取昨日冠军
+  // 获取昨日冠军（连冠当天若未重填名言，沿用该成员上一句冠军名言）
   const yesterdayChampion = getYesterdayChampion(yesterday);
   const yesterdayChampionData = yesterdayChampion
     ? {
         name: yesterdayChampion.userName,
-        quote: yesterdayChampion.quote || "这位冠军还未留下名言",
+        quote:
+          yesterdayChampion.quote?.trim() ||
+          getPreviousChampionQuote(yesterdayChampion.userId, yesterday) ||
+          "这位冠军还未留下名言",
       }
     : null;
 

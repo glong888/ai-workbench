@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeDb, getDb } from "@/db/client";
-import { closeIdentity, getTodayChampion, setLogin, updateMemberProfile } from "@/db/identity";
+import { claimDailyChampionNotification, closeIdentity, getIdentityDb, getPreviousChampionQuote, getTodayChampion, setLogin, setUserQuote, updateChampionQuote, updateMemberProfile } from "@/db/identity";
+import { POST as signIn } from "@/app/api/auth/login/route";
+import { GET as getChampionStatus } from "@/app/api/me/champion-status/route";
 import { createSharedQuotaPool, issueSharedQuotaToken, recordSharedQuotaReport } from "@/db/shared-quota";
 import { BUCKET_MS } from "@/lib/shared-quota";
 import {
@@ -68,7 +70,9 @@ describe("Worker loop reliability, ordering, recovery, and pruning", () => {
     vi.setSystemTime(new Date(`${followingDate}T15:50:00Z`));
     await checkAndNotifyDailyChampion("Asia/Shanghai", origin);
     await checkAndNotifyDailyChampion("Asia/Shanghai", origin);
-    expect(send).toHaveBeenCalledExactlyOnceWith("winner@example.test", "成员 02", `${origin}/team`);
+    expect(send).toHaveBeenCalledExactlyOnceWith("winner@example.test", "成员 02", `${origin}/team`, {
+      idempotencyKey: `daily-champion/${followingDate}/2`,
+    });
   });
 
   it("includes Gemini synced tokens in daily champion ranking and breaks token ties by requests", async () => {
@@ -128,7 +132,9 @@ describe("Worker loop reliability, ordering, recovery, and pruning", () => {
     vi.setSystemTime(new Date(`${date}T15:50:00Z`));
     await checkAndNotifyDailyChampion("Asia/Shanghai", origin);
     expect(getTodayChampion(date)?.userId).toBe(2);
-    expect(send).toHaveBeenCalledExactlyOnceWith("float@example.test", "成员 02", `${origin}/team`);
+    expect(send).toHaveBeenCalledExactlyOnceWith("float@example.test", "成员 02", `${origin}/team`, {
+      idempotencyKey: `daily-champion/${date}/2`,
+    });
 
     // Tie-break check on next day: equal tokens (1000 each), user 2 has more requests -> user 2 wins
     const nextDate = "2026-12-06";
@@ -142,7 +148,220 @@ describe("Worker loop reliability, ordering, recovery, and pruning", () => {
     });
     vi.setSystemTime(new Date(`${nextDate}T15:50:00Z`));
     await checkAndNotifyDailyChampion("Asia/Shanghai", origin);
+    await checkAndNotifyDailyChampion("Asia/Shanghai", origin);
+    expect(getTodayChampion(date)?.userId).toBe(2);
     expect(getTodayChampion(nextDate)?.userId).toBe(2);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenNthCalledWith(2, "float@example.test", "成员 02", `${origin}/team`, {
+      idempotencyKey: `daily-champion/${nextDate}/2`,
+    });
+  });
+
+  it("retains previous champion history and falls back to the member's previous quote on consecutive wins", async () => {
+    const send = vi.spyOn(email, "sendChampionNotification").mockResolvedValue(undefined);
+    const day1 = "2026-12-08";
+    const day2 = "2026-12-09";
+    const day3 = "2026-12-10";
+    const origin = "https://workbench.example.test";
+    updateMemberProfile(2, { notificationEmail: "streak@example.test" });
+
+    inWorkspace(2, () => {
+      const account = createAccount({ name: "Streak Relay", kind: "relay", adapter: "sub2api" });
+      saveUsageScan(account.id, [
+        { date: day1, tokens: 500, requests: 5, actualCost: null, currency: null },
+        { date: day2, tokens: 800, requests: 8, actualCost: null, currency: null },
+      ], day2, `${day2}T12:00:00.000Z`);
+    });
+
+    vi.setSystemTime(new Date(`${day1}T15:50:00Z`));
+    await checkAndNotifyDailyChampion("Asia/Shanghai", origin);
+    expect(updateChampionQuote(2, day1, "第一天名言")).toBe(true);
+    setUserQuote(2, "第一天名言");
+
+    vi.setSystemTime(new Date(`${day2}T15:50:00Z`));
+    await checkAndNotifyDailyChampion("Asia/Shanghai", origin);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(getTodayChampion(day1)?.quote).toBe("第一天名言");
+    expect(getTodayChampion(day2)?.quote).toBeNull();
+    expect(getPreviousChampionQuote(2, day2)).toBe("第一天名言");
+
+    // Day 3 morning: day 2 had no new quote -> yesterdayChampion falls back to day 1's quote.
+    vi.setSystemTime(new Date(`${day3}T02:00:00Z`));
+    const loginRes = await signIn(new Request(`${origin}/api/auth/login`, {
+      method: "POST",
+      headers: { host: "workbench.example.test", origin, "content-type": "application/json" },
+      body: JSON.stringify({ username: "member", password: "fixture-password-only" }),
+    }));
+    expect(loginRes.status).toBe(200);
+    const cookie = loginRes.headers.get("set-cookie")!.split(";")[0];
+    const req = new Request(`${origin}/api/me/champion-status`, {
+      headers: { cookie },
+    });
+    const res = await getChampionStatus(req);
+    expect(res.status).toBe(200);
+    const body = await res.json() as { yesterdayChampion: { name: string; quote: string } | null };
+    expect(body.yesterdayChampion).toEqual({ name: "成员 02", quote: "第一天名言" });
+
+    // Even if day 1 row was missing (legacy pre-migration data), current_quote still recovers it.
+    getIdentityDb().prepare("DELETE FROM daily_champions WHERE date = ?").run(day1);
+    expect(getPreviousChampionQuote(2, day2)).toBe("第一天名言");
+
+    // If a newer quote exists after day 2 and no earlier row exists, don't leak future quote backwards.
+    inWorkspace(2, () => {
+      const account = createAccount({ name: "Day 3 Relay", kind: "relay", adapter: "sub2api" });
+      saveUsageScan(account.id, [
+        { date: day3, tokens: 900, requests: 9, actualCost: null, currency: null },
+      ], day3, `${day3}T12:00:00.000Z`);
+    });
+    vi.setSystemTime(new Date(`${day3}T15:50:00Z`));
+    await checkAndNotifyDailyChampion("Asia/Shanghai", origin);
+    expect(updateChampionQuote(2, day3, "第三天名言")).toBe(true);
+    setUserQuote(2, "第三天名言");
+    expect(getPreviousChampionQuote(2, day2)).toBeNull();
+  });
+
+  it("triggers daily champion check once per day within the 23:50-23:59 window, retries transient mail errors, and uses fresh post-radar time", async () => {
+    // 1. If radar sync runs across midnight (23:59 -> 00:01), champion check must use post-radar clock and skip.
+    let clock = Date.parse("2026-12-09T15:59:30Z"); // 23:59:30 Asia/Shanghai
+    const checkDailyChampion = vi.fn().mockResolvedValue(true);
+    const midnightLoop = createWorkerLoop({
+      sync: async () => ({ status: "ok", message: "ok" }),
+      syncRadar: async () => { clock += 90_000; }, // crosses into 00:01:00 next day
+      checkDailyChampion,
+      now: () => clock,
+    });
+    await midnightLoop.tick();
+    expect(checkDailyChampion).not.toHaveBeenCalled();
+
+    // 2. Within 23:50-23:59: retries after 60s even across midnight with the original targetDate, then stops once true.
+    clock = Date.parse("2026-12-09T15:59:30Z"); // 23:59:30 Asia/Shanghai
+    const retryCheck = vi.fn()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    const retryLoop = createWorkerLoop({
+      sync: async () => ({ status: "ok", message: "ok" }),
+      checkDailyChampion: retryCheck,
+      now: () => clock,
+    });
+    await retryLoop.tick();
+    expect(retryCheck).toHaveBeenCalledTimes(1);
+    expect(retryCheck).toHaveBeenCalledWith("Asia/Shanghai", "", "2026-12-09");
+
+    // 30s later (00:00:00 next day): still in backoff -> not retried yet
+    clock += 30_000;
+    await retryLoop.tick();
+    expect(retryCheck).toHaveBeenCalledTimes(1);
+
+    // 60s after failure (00:00:30 next day): retried with original date 2026-12-09 and succeeds
+    clock += 30_000;
+    await retryLoop.tick();
+    expect(retryCheck).toHaveBeenCalledTimes(2);
+    expect(retryCheck).toHaveBeenNthCalledWith(2, "Asia/Shanghai", "", "2026-12-09");
+
+    // Next minute: already completed -> not called again
+    clock += 60_000;
+    await retryLoop.tick();
+    expect(retryCheck).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries failed champion email delivery and prevents concurrent duplicate sends via atomic claim", async () => {
+    const day = "2026-12-11";
+    const origin = "https://workbench.example.test";
+    updateMemberProfile(2, { notificationEmail: "retry@example.test" });
+    inWorkspace(2, () => {
+      const account = createAccount({ name: "Retry Relay", kind: "relay", adapter: "sub2api" });
+      saveUsageScan(account.id, [
+        { date: day, tokens: 1000, requests: 10, actualCost: null, currency: null },
+      ], day, `${day}T12:00:00.000Z`);
+    });
+
+    const send = vi.spyOn(email, "sendChampionNotification")
+      .mockRejectedValueOnce(new Error("SMTP temporary error"))
+      .mockResolvedValue(undefined);
+
+    vi.setSystemTime(new Date(`${day}T15:50:00Z`));
+    expect(await checkAndNotifyDailyChampion("Asia/Shanghai", origin, day)).toBe(false);
+    expect(getTodayChampion(day)?.userId).toBe(2);
+    expect(send).toHaveBeenCalledTimes(1);
+
+    // Retry after transient error succeeds and marks notified
+    expect(await checkAndNotifyDailyChampion("Asia/Shanghai", origin, day)).toBe(true);
+    expect(send).toHaveBeenCalledTimes(2);
+
+    // Further calls on same day are deduplicated
+    expect(await checkAndNotifyDailyChampion("Asia/Shanghai", origin, day)).toBe(true);
+    expect(send).toHaveBeenCalledTimes(2);
+
+    // Concurrent claim lease blocks second worker while in-flight and preserves persisted champion even if another user leads later
+    const concurrentDay = "2026-12-12";
+    const nowMs = Date.parse(`${concurrentDay}T15:50:00Z`);
+    const firstClaim = claimDailyChampionNotification(concurrentDay, 2, nowMs);
+    expect(firstClaim.status).toBe("claimed");
+    expect(claimDailyChampionNotification(concurrentDay, 1, nowMs + 1000)).toEqual({
+      status: "in_flight",
+      userId: 2,
+    });
+    expect(getTodayChampion(concurrentDay)?.userId).toBe(2);
+
+    // Without provider idempotency key (SMTP), an expired claim lease transitions to 'uncertain' instead of auto-resending
+    expect(claimDailyChampionNotification(concurrentDay, 2, nowMs + 180_000, 120_000, false)).toEqual({
+      status: "uncertain",
+      userId: 2,
+    });
+
+    // Worker restart recovers ALL unnotified 'pending' champion rows from yesterday onward in ascending date order
+    const dayYesterday = "2026-12-13";
+    const dayToday = "2026-12-14";
+    const yClaim = claimDailyChampionNotification(dayYesterday, 2, Date.parse(`${dayYesterday}T15:50:00Z`));
+    expect(yClaim.status).toBe("claimed");
+    const tClaim = claimDailyChampionNotification(dayToday, 2, Date.parse(`${dayToday}T15:50:00Z`));
+    expect(tClaim.status).toBe("claimed");
+
+    const restartCheck = vi.fn().mockResolvedValue(true);
+    const restartedLoop = createWorkerLoop({
+      sync: async () => ({ status: "ok", message: "ok" }),
+      checkDailyChampion: restartCheck,
+      now: () => Date.parse(`${dayToday}T10:00:00Z`), // 18:00 on 2026-12-14 Asia/Shanghai
+    });
+    await restartedLoop.tick();
+    await restartedLoop.tick();
+    await restartedLoop.tick();
+    expect(restartCheck).toHaveBeenCalledTimes(2);
+    expect(restartCheck).toHaveBeenNthCalledWith(1, "Asia/Shanghai", "", dayYesterday);
+    expect(restartCheck).toHaveBeenNthCalledWith(2, "Asia/Shanghai", "", dayToday);
+
+    // Uncertain SMTP transport error marks the record 'uncertain' instead of auto-resending
+    const uncertainDay = "2026-12-15";
+    inWorkspace(2, () => {
+      const account = createAccount({ name: "Uncertain Relay", kind: "relay", adapter: "sub2api" });
+      saveUsageScan(account.id, [
+        { date: uncertainDay, tokens: 1200, requests: 12, actualCost: null, currency: null },
+      ], uncertainDay, `${uncertainDay}T12:00:00.000Z`);
+    });
+    send.mockReset();
+    send.mockRejectedValueOnce(new email.EmailDeliveryError("QQ 邮箱发送冠军邮件失败", false));
+    expect(await checkAndNotifyDailyChampion("Asia/Shanghai", origin, uncertainDay)).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    // Subsequent invocation sees 'uncertain' state and does NOT auto-resend
+    expect(await checkAndNotifyDailyChampion("Asia/Shanghai", origin, uncertainDay)).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+
+    // At 23:58, today's election runs ahead of yesterday's pending recovery so yesterday's failure cannot starve today
+    const lateRestartDay = "2026-12-16";
+    const lateRestartPrev = "2026-12-15";
+    getIdentityDb().prepare("UPDATE daily_champions SET notify_state = 'pending', notified_at = NULL, notify_lease_until = NULL WHERE date = ?").run(lateRestartPrev);
+    const priorityCalls: string[] = [];
+    const priorityLoop = createWorkerLoop({
+      sync: async () => ({ status: "ok", message: "ok" }),
+      checkDailyChampion: async (_tz, _base, targetDate) => {
+        priorityCalls.push(targetDate ?? "");
+        return targetDate === lateRestartDay;
+      },
+      now: () => Date.parse(`${lateRestartDay}T15:58:00Z`), // 23:58 on 2026-12-16 Asia/Shanghai
+    });
+    await priorityLoop.tick();
+    await priorityLoop.tick();
+    expect(priorityCalls).toEqual([lateRestartDay, lateRestartPrev]);
   });
 
   it("drains manual requests across all workspaces before automatic syncs, skips uninitialized workspaces, and recovers interrupted runs", async () => {

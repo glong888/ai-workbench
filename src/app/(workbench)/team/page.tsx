@@ -259,7 +259,7 @@ function TeamRankings({ period, date, setToday, metric, setMetric, currencyChoic
 }
 
 export default function TeamPage() {
-  const champion = useApi<{ today: string; isChampionToday: boolean; hasQuote: boolean; yesterdayChampion: { name: string; quote: string } | null } | null>("/api/me/champion-status", null, 0);
+  const champion = useApi<{ today: string; isChampionToday: boolean; hasQuote: boolean; yesterdayChampion: { name: string; quote: string } | null } | null>("/api/me/champion-status", null);
   const championToday = champion.data?.today ?? "";
   const [submittedOn, setSubmittedOn] = useState("");
   const [period, setPeriod] = useState<UsagePeriod>("day");

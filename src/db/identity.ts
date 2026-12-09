@@ -84,11 +84,13 @@ function identity() {
       throw error;
     }
   }
-  const ensureColumn = (table: string, column: string, definition: string) => {
+  const ensureColumn = (table: string, column: string, definition: string): boolean => {
     const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
     if (!cols.some((c) => c.name === column)) {
       db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+      return true;
     }
+    return false;
   };
   ensureColumn("users", "disabled_at", "TEXT");
   ensureColumn("users", "created_at", "TEXT");
@@ -97,6 +99,23 @@ function identity() {
   ensureColumn("users", "email_verified_at", "TEXT");
   ensureColumn("users", "hide_team_spend", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn("news_items", "content_json", "TEXT NOT NULL DEFAULT ''");
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const addedChampionNotifiedAt = ensureColumn("daily_champions", "notified_at", "TEXT");
+    ensureColumn("daily_champions", "notify_lease_until", "INTEGER");
+    ensureColumn("daily_champions", "notify_claim_token", "TEXT");
+    const addedChampionNotifyState = ensureColumn("daily_champions", "notify_state", "TEXT NOT NULL DEFAULT 'pending'");
+    if (addedChampionNotifiedAt) {
+      db.exec("UPDATE daily_champions SET notified_at = created_at, notify_state = 'sent' WHERE notified_at IS NULL");
+    } else if (addedChampionNotifyState) {
+      db.exec("UPDATE daily_champions SET notify_state = 'sent' WHERE notified_at IS NOT NULL");
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    db.close();
+    throw error;
+  }
   hardenSqlitePermissions(dbPath);
   identityDb = db;
   return db;
@@ -1094,27 +1113,147 @@ export function getTodayChampion(date: string): DailyChampion | null {
 export function setTodayChampion(date: string, userId: number, quote?: string): void {
   const db = identity();
   const now = new Date().toISOString();
-  
+
+  db.prepare(`
+    INSERT INTO daily_champions (date, user_id, quote, created_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(date) DO UPDATE SET
+      user_id = excluded.user_id,
+      quote = CASE
+        WHEN daily_champions.user_id = excluded.user_id AND excluded.quote IS NULL THEN daily_champions.quote
+        ELSE excluded.quote
+      END,
+      created_at = excluded.created_at
+  `).run(date, userId, quote ?? null, now);
+}
+
+export type ChampionNotificationClaim =
+  | { status: "claimed"; userId: number; claimToken: string }
+  | { status: "already_notified"; userId: number }
+  | { status: "in_flight"; userId: number }
+  | { status: "uncertain"; userId: number };
+
+export function claimDailyChampionNotification(
+  date: string,
+  candidateUserId: number,
+  nowMs = Date.now(),
+  leaseMs = 120_000,
+  allowExpiredLeaseRetry = false,
+): ChampionNotificationClaim {
+  const db = identity();
+  const nowIso = new Date(nowMs).toISOString();
+  const leaseUntil = nowMs + leaseMs;
+  const claimToken = randomBytes(16).toString("hex");
+
   db.exec("BEGIN IMMEDIATE");
   try {
-    // 删除该用户的旧冠军记录（如果存在）
-    db.prepare("DELETE FROM daily_champions WHERE user_id = ?").run(userId);
-    
-    // 插入或更新今日冠军
+    const existing = db.prepare(`
+      SELECT user_id, created_at, notified_at, notify_lease_until, notify_state
+      FROM daily_champions
+      WHERE date = ?
+    `).get(date) as {
+      user_id: number;
+      created_at: string;
+      notified_at: string | null;
+      notify_lease_until: number | null;
+      notify_state: string | null;
+    } | undefined;
+
+    if (!existing) {
+      db.prepare(`
+        INSERT INTO daily_champions (date, user_id, quote, created_at, notified_at, notify_lease_until, notify_claim_token, notify_state)
+        VALUES (?, ?, NULL, ?, NULL, ?, ?, 'pending')
+      `).run(date, candidateUserId, nowIso, leaseUntil, claimToken);
+      db.exec("COMMIT");
+      return { status: "claimed", userId: candidateUserId, claimToken };
+    }
+
+    // 当日冠军落库后锁定人选，避免并发或迟到用量覆盖已评选冠军与名言
+    const championUserId = Number(existing.user_id);
+
+    if (existing.notified_at || existing.notify_state === "sent") {
+      db.exec("COMMIT");
+      return { status: "already_notified", userId: championUserId };
+    }
+
+    if (existing.notify_state === "uncertain") {
+      db.exec("COMMIT");
+      return { status: "uncertain", userId: championUserId };
+    }
+
+    if (existing.notify_lease_until !== null && Number(existing.notify_lease_until) > nowMs) {
+      db.exec("COMMIT");
+      return { status: "in_flight", userId: championUserId };
+    }
+
+    const createdAtMs = Date.parse(existing.created_at);
+    const withinIdempotencyWindow =
+      allowExpiredLeaseRetry && Number.isFinite(createdAtMs) && nowMs - createdAtMs < 23 * 60 * 60_000;
+    if (existing.notify_lease_until !== null && !withinIdempotencyWindow) {
+      // 上次发信租约过期且无有效服务商幂等窗口（SMTP 或超过 24h 幂等期），保留原 claim_token 以便迟到确认仍可落库
+      db.prepare(`
+        UPDATE daily_champions
+        SET notify_state = 'uncertain', notify_lease_until = NULL
+        WHERE date = ? AND user_id = ? AND notified_at IS NULL
+      `).run(date, championUserId);
+      db.exec("COMMIT");
+      return { status: "uncertain", userId: championUserId };
+    }
+
     db.prepare(`
-      INSERT INTO daily_champions (date, user_id, quote, created_at)
-      VALUES (?, ?, ?, ?)
-      ON CONFLICT(date) DO UPDATE SET
-        user_id = excluded.user_id,
-        quote = excluded.quote,
-        created_at = excluded.created_at
-    `).run(date, userId, quote ?? null, now);
-    
+      UPDATE daily_champions
+      SET notify_lease_until = ?, notify_claim_token = ?, notify_state = 'pending'
+      WHERE date = ? AND user_id = ? AND notified_at IS NULL
+    `).run(leaseUntil, claimToken, date, championUserId);
     db.exec("COMMIT");
+    return { status: "claimed", userId: championUserId, claimToken };
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
   }
+}
+
+export function markDailyChampionNotified(
+  date: string,
+  userId: number,
+  claimToken: string,
+  notifiedAt = new Date().toISOString(),
+): boolean {
+  const result = identity().prepare(`
+    UPDATE daily_champions
+    SET notified_at = ?, notify_state = 'sent', notify_lease_until = NULL, notify_claim_token = NULL
+    WHERE date = ? AND user_id = ? AND notify_claim_token = ?
+  `).run(notifiedAt, date, userId, claimToken);
+  return Boolean(result.changes);
+}
+
+export function releaseDailyChampionClaim(date: string, userId: number, claimToken: string): boolean {
+  const result = identity().prepare(`
+    UPDATE daily_champions
+    SET notify_lease_until = NULL, notify_claim_token = NULL
+    WHERE date = ? AND user_id = ? AND notify_claim_token = ? AND notified_at IS NULL
+  `).run(date, userId, claimToken);
+  return Boolean(result.changes);
+}
+
+export function markDailyChampionUncertain(date: string, userId: number, claimToken: string): boolean {
+  const result = identity().prepare(`
+    UPDATE daily_champions
+    SET notify_state = 'uncertain', notify_lease_until = NULL, notify_claim_token = NULL
+    WHERE date = ? AND user_id = ? AND notify_claim_token = ? AND notified_at IS NULL
+  `).run(date, userId, claimToken);
+  return Boolean(result.changes);
+}
+
+export function findPendingChampionNotificationDate(minDate: string, excludeDates: readonly string[] = []): string | null {
+  const rows = identity().prepare(`
+    SELECT date
+    FROM daily_champions
+    WHERE notified_at IS NULL AND COALESCE(notify_state, 'pending') = 'pending' AND date >= ?
+    ORDER BY date ASC
+  `).all(minDate) as Array<{ date: string }>;
+  const excluded = new Set(excludeDates);
+  return rows.find((row) => !excluded.has(row.date))?.date ?? null;
 }
 
 export function updateChampionQuote(userId: number, date: string, quote: string): boolean {
@@ -1129,6 +1268,29 @@ export function updateChampionQuote(userId: number, date: string, quote: string)
 
 export function getYesterdayChampion(yesterday: string): DailyChampion | null {
   return getTodayChampion(yesterday);
+}
+
+export function getPreviousChampionQuote(userId: number, beforeDate: string): string | null {
+  const db = identity();
+  const earlier = db.prepare(`
+    SELECT quote
+    FROM daily_champions
+    WHERE user_id = ? AND date < ? AND quote IS NOT NULL AND trim(quote) != ''
+    ORDER BY date DESC
+    LIMIT 1
+  `).get(userId, beforeDate) as { quote: string } | undefined;
+  if (earlier?.quote) return earlier.quote.trim();
+
+  const hasLaterQuote = db.prepare(`
+    SELECT 1
+    FROM daily_champions
+    WHERE user_id = ? AND date > ? AND quote IS NOT NULL AND trim(quote) != ''
+    LIMIT 1
+  `).get(userId, beforeDate);
+  if (hasLaterQuote) return null;
+
+  const current = getUserProfile(userId).currentQuote?.trim();
+  return current || null;
 }
 
 export function getNotificationEmail(userId: number): string | null {

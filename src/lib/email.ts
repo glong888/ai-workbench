@@ -36,7 +36,27 @@ export function isEmailDeliveryConfigured(): boolean {
   return Boolean(resendKey && resendFrom);
 }
 
-async function deliverEmail(message: EmailPayload, failureLabel: string): Promise<void> {
+export class EmailDeliveryError extends Error {
+  readonly retrySafe: boolean;
+  constructor(message: string, retrySafe: boolean) {
+    super(message);
+    this.name = "EmailDeliveryError";
+    this.retrySafe = retrySafe;
+  }
+}
+
+export function emailSupportsIdempotencyKey(): boolean {
+  const qqEmail = process.env.AIW_CHAMPION_QQ_EMAIL?.trim();
+  const qqAuthCode = process.env.AIW_CHAMPION_QQ_AUTH_CODE?.trim();
+  if (qqEmail || qqAuthCode) return false;
+  return Boolean(process.env.RESEND_API_KEY?.trim() && process.env.AIW_CHAMPION_EMAIL_FROM?.trim());
+}
+
+async function deliverEmail(
+  message: EmailPayload,
+  failureLabel: string,
+  options?: { idempotencyKey?: string },
+): Promise<void> {
   const qqEmail = process.env.AIW_CHAMPION_QQ_EMAIL?.trim();
   const qqAuthCode = process.env.AIW_CHAMPION_QQ_AUTH_CODE?.trim();
   if (qqEmail || qqAuthCode) {
@@ -57,23 +77,32 @@ async function deliverEmail(message: EmailPayload, failureLabel: string): Promis
       await smtp.sendMail({ ...message, from: { name: "爱之家", address: qqEmail } });
     } catch (cause) {
       const error = cause as { code?: string; responseCode?: number } | undefined;
-      if (error?.code === "EAUTH") throw new Error("QQ 邮箱拒绝 SMTP 登录，请检查邮箱授权码和 SMTP 开关");
+      if (error?.code === "EAUTH") {
+        throw new EmailDeliveryError("QQ 邮箱拒绝 SMTP 登录，请检查邮箱授权码和 SMTP 开关", true);
+      }
       const status = typeof error?.responseCode === "number" ? `（SMTP ${error.responseCode}）` : "";
-      throw new Error(`QQ 邮箱发送${failureLabel}失败${status}`);
+      const definitePreDataCodes = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EDNS"]);
+      const retrySafe =
+        (typeof error?.responseCode === "number" && error.responseCode >= 400) ||
+        Boolean(error?.code && definitePreDataCodes.has(error.code));
+      throw new EmailDeliveryError(`QQ 邮箱发送${failureLabel}失败${status}`, retrySafe);
     }
     return;
   }
 
   const from = process.env.AIW_CHAMPION_EMAIL_FROM?.trim();
   if (!from) throw new Error("AIW_CHAMPION_EMAIL_FROM 环境变量未设置");
-  const { error } = await getResend().emails.send({ ...message, from });
-  if (error) throw new Error(`Resend 拒绝发送${failureLabel}（${error.name}）`);
+  const { error } = options?.idempotencyKey
+    ? await getResend().emails.send({ ...message, from }, { idempotencyKey: options.idempotencyKey })
+    : await getResend().emails.send({ ...message, from });
+  if (error) throw new EmailDeliveryError(`Resend 拒绝发送${failureLabel}（${error.name}）`, true);
 }
 
 export async function sendChampionNotification(
   userEmail: string,
   userName: string,
-  quoteLink: string
+  quoteLink: string,
+  options?: { idempotencyKey?: string },
 ): Promise<void> {
   const message: EmailPayload = {
     to: userEmail,
@@ -120,7 +149,7 @@ ${quoteLink}
 此邮件由爱之家自动发送，请勿回复
     `.trim(),
   };
-  await deliverEmail(message, "冠军邮件");
+  await deliverEmail(message, "冠军邮件", options);
 }
 
 export async function sendVerificationCodeEmail(input: {
