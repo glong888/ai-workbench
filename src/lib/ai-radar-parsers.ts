@@ -21,6 +21,8 @@ export interface ParsedLeaderboardRow {
 
 export interface ParsedModelRelease {
   modelId: string;
+  canonicalSlug: string;
+  intelligence: number | null;
   name: string;
   vendor: string;
   releasedAt: string;
@@ -222,10 +224,16 @@ function stripHtmlTags(raw: string): string {
 function normalizeLicenseLabel(raw: string): string {
   const lower = raw.trim().toLowerCase();
   if (!lower) return "";
-  if (/open|apache|mit|bsd|gpl|llama|cc-by|qwen|deepseek/i.test(lower) && !/proprietary|closed/i.test(lower)) {
+  if (/open|apache|\bmit\b|bsd|gpl|llama|cc-by|qwen|deepseek|kimi/i.test(lower) && !/proprietary|closed/i.test(lower)) {
     return "open";
   }
-  return "proprietary";
+  return /proprietary|closed/i.test(lower) ? "proprietary" : "";
+}
+
+export function openLmSourceDate(html: string): string | null {
+  const tag = html.match(/<meta\b[^>]*\bproperty=["']article:modified_time["'][^>]*>/i)?.[0];
+  const value = tag?.match(/\bcontent=["']([^"']+)["']/i)?.[1];
+  return value && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
 }
 
 /**
@@ -243,34 +251,24 @@ export function parseOpenLmArenaHtml(
   };
 
   const tables = html.match(/<table[\s\S]*?<\/table>/gi) ?? [];
-  const targetTable = tables.find((tbl) => /arena/i.test(tbl) && /coding/i.test(tbl)) ?? tables[0];
+  const targetTable = tables.find((tbl) => /arena|elo/i.test(tbl) && /model/i.test(tbl));
   if (!targetTable) return result;
 
   const rowMatches = [...targetTable.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)];
   if (rowMatches.length < 2) return result;
 
-  let modelCol = 1;
-  let textCol = 2;
-  let codeCol = 3;
-  let visionCol = 4;
-  let orgCol = 7;
-  let licenseCol = 8;
-
   const headerCells = [...rowMatches[0][1].matchAll(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/gi)].map((m) =>
     stripHtmlTags(m[1]).toLowerCase(),
   );
-  if (headerCells.length >= 5) {
-    const findCol = (pattern: RegExp, fallback: number) => {
-      const idx = headerCells.findIndex((h) => pattern.test(h));
-      return idx >= 0 ? idx : fallback;
-    };
-    modelCol = findCol(/\bmodel\b/, modelCol);
-    textCol = findCol(/arena|overall|text|elo/, textCol);
-    codeCol = findCol(/coding|code/, codeCol);
-    visionCol = findCol(/vision|multimodal/, visionCol);
-    orgCol = findCol(/organization|creator|vendor|org/, orgCol);
-    licenseCol = findCol(/license/, licenseCol);
-  }
+  // Missing columns must not silently use a neighbouring metric.
+  const findCol = (pattern: RegExp) => headerCells.findIndex((h) => pattern.test(h));
+  const modelCol = findCol(/\bmodel\b/);
+  const textCol = findCol(/^(arena|overall|text|elo)/);
+  const codeCol = findCol(/coding|code/);
+  const visionCol = findCol(/vision|multimodal/);
+  const orgCol = findCol(/organization|creator|vendor|org/);
+  const licenseCol = findCol(/license/);
+  if (modelCol < 0) return result;
 
   interface RawOpenLmItem {
     modelName: string;
@@ -286,14 +284,14 @@ export function parseOpenLmArenaHtml(
   for (let i = 1; i < rowMatches.length; i += 1) {
     const cells = [...rowMatches[i][1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map((m) => stripHtmlTags(m[1]));
     if (cells.length <= Math.max(modelCol, textCol)) continue;
-    const modelName = (cells[modelCol] ?? "").trim();
+    const modelName = (cells[modelCol] ?? "").replace(/\s*✅$/, "").trim();
     if (!modelName) continue;
     const modelKey = normalizeModelMatchKey(modelName) || modelName.toLowerCase();
     const textScore = toFiniteNumber(cells[textCol]);
     const codeScore = codeCol < cells.length ? toFiniteNumber(cells[codeCol]) : null;
     const visionScore = visionCol < cells.length ? toFiniteNumber(cells[visionCol]) : null;
-    const rawOrg = orgCol < cells.length ? cells[orgCol] : "";
-    const rawLic = licenseCol < cells.length ? cells[licenseCol] : "";
+    const rawOrg = cells[orgCol] ?? "";
+    const rawLic = cells[licenseCol] ?? "";
 
     parsedItems.push({
       modelName: modelName.slice(0, 120),
@@ -344,7 +342,7 @@ export function parseOpenLmArenaHtml(
 
 /**
  * Parses Artificial Analysis live SSR RSC payload from https://artificialanalysis.ai/leaderboards/models
- * into Intelligence Index (text) and Coding Index (code) leaderboards.
+ * into Intelligence Index (text) and FrontierCode-AA 2.0 (code) leaderboards.
  */
 export function parseArtificialAnalysisHtml(
   html: string,
@@ -372,9 +370,7 @@ export function parseArtificialAnalysisHtml(
     const creator = (chunk.match(/"modelCreatorName":"([^"]+)"/) ?? [])[1]?.trim() || "";
     const openWeights = (chunk.match(/"isOpenWeights":(true|false)/) ?? [])[1];
     const intel = match[3] === "null" ? null : toFiniteNumber(match[3]);
-    const fc2 = toFiniteNumber((chunk.match(/"frontiercode-2-0":([\d.]+)/) ?? [])[1]);
-    const tb4 = toFiniteNumber((chunk.match(/"terminalbench-4-1":([\d.]+)/) ?? [])[1]);
-    const rawCode = fc2 ?? tb4;
+    const rawCode = toFiniteNumber((chunk.match(/"frontiercode-2-0":([\d.]+)/) ?? [])[1]);
     const codeScore =
       rawCode === null
         ? null
@@ -424,7 +420,7 @@ export function parseArtificialAnalysisHtml(
 
   return {
     text: rankBy((m) => m.intel, "Artificial Analysis (官方)"),
-    code: rankBy((m) => m.codeScore, "Artificial Analysis Coding (官方)"),
+    code: rankBy((m) => m.codeScore, "FrontierCode-AA 2.0"),
   };
 }
 
@@ -433,7 +429,7 @@ function parsePerMillionPrice(raw: unknown): number | null {
   if (perToken === null || perToken < 0) return null;
   const perM = perToken * 1_000_000;
   if (!Number.isFinite(perM) || perM > 10_000) return null;
-  return Math.round(perM * 1000) / 1000;
+  return Number(perM.toPrecision(8));
 }
 
 function formatModalities(arch: Record<string, unknown> | null): string {
@@ -474,6 +470,7 @@ export function parseOpenRouterModelsJson(raw: unknown): ParsedModelRelease[] {
     const createdSec = toFiniteNumber(rec.created);
     if (!createdSec || createdSec < 1_600_000_000) continue;
     const releasedMs = createdSec > 1e12 ? createdSec : createdSec * 1000;
+    if (releasedMs < 1_600_000_000_000 || releasedMs > 8.64e15) continue;
     const releasedAt = new Date(releasedMs).toISOString();
 
     const rawName = String(rec.name ?? modelId).trim();
@@ -481,12 +478,16 @@ export function parseOpenRouterModelsJson(raw: unknown): ParsedModelRelease[] {
     const pricing = rec.pricing && typeof rec.pricing === "object" ? (rec.pricing as Record<string, unknown>) : null;
     const arch = rec.architecture && typeof rec.architecture === "object" ? (rec.architecture as Record<string, unknown>) : null;
     const ctx = toFiniteNumber(rec.context_length);
+    const benchmarks = rec.benchmarks as { artificial_analysis?: { intelligence_index?: unknown } } | null;
+    const intelligence = toFiniteNumber(benchmarks?.artificial_analysis?.intelligence_index);
 
     seen.add(modelId);
     out.push({
       modelId: modelId.slice(0, 140),
+      canonicalSlug: typeof rec.canonical_slug === "string" ? rec.canonical_slug.trim().slice(0, 200) : "",
+      intelligence: intelligence !== null && intelligence > 0 && intelligence <= 100 ? intelligence : null,
       name: (cleanedName || modelId).slice(0, 120),
-      vendor: inferVendorName("", modelId),
+      vendor: inferVendorName(rawName.includes(": ") ? rawName.split(": ")[0] : "", modelId),
       releasedAt,
       contextLength: ctx && ctx > 0 ? Math.round(ctx) : null,
       promptPricePerM: parsePerMillionPrice(pricing?.prompt),
@@ -497,9 +498,24 @@ export function parseOpenRouterModelsJson(raw: unknown): ParsedModelRelease[] {
     });
   }
 
-  return out
-    .sort((a, b) => Date.parse(b.releasedAt) - Date.parse(a.releasedAt) || a.modelId.localeCompare(b.modelId))
-    .slice(0, 180);
+  return out.sort((a, b) => Date.parse(b.releasedAt) - Date.parse(a.releasedAt) || a.modelId.localeCompare(b.modelId));
+}
+
+export function routerIntelligenceBoard(models: ParsedModelRelease[], fetchedAt: string): ParsedLeaderboardRow[] {
+  const rows: ParsedLeaderboardRow[] = [];
+  const seen = new Set<string>();
+  const sorted = models.filter((model) => model.intelligence !== null).sort((a, b) =>
+    Number(b.intelligence) - Number(a.intelligence) || a.modelId.localeCompare(b.modelId));
+  for (const model of sorted) {
+    const modelKey = normalizeModelMatchKey(model.modelId);
+    if (!modelKey || seen.has(modelKey)) continue;
+    seen.add(modelKey);
+    rows.push({ modelKey, modelName: model.name.replace(/\s*\((batch|tee|free)\)$/i, ""), vendor: model.vendor,
+      license: "", rank: rows.length + 1, score: model.intelligence, ci: null, votes: null,
+      sourceName: "Artificial Analysis (OpenRouter)", fetchedAt });
+    if (rows.length === 60) break;
+  }
+  return rows;
 }
 
 interface PlanMatcher {

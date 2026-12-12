@@ -1,11 +1,19 @@
 import { getIdentityDb } from "@/db/identity";
+import type { ParsedLeaderboardRow } from "@/lib/ai-radar-parsers";
+import { modelGroups } from "@/lib/model-timeline";
 import {
+  BOARD_PROVIDERS,
+  boardHealth,
   LEADERBOARD_CATEGORIES,
   normalizeModelMatchKey,
   OFFICIAL_SUBSCRIPTION_BASELINE,
+  type BoardProvider,
+  type BoardSnapshot,
+  type BoardStatus,
   type LeaderboardCategory,
   type LeaderboardEntry,
   type ModelReleaseEntry,
+  type ModelReleaseGroup,
   type PricingCategory,
   type RadarSyncKey,
   type RadarSyncStatus,
@@ -13,8 +21,8 @@ import {
 } from "@/lib/ai-radar";
 
 const SYNC_LABELS: Record<RadarSyncKey, string> = {
-  leaderboard: "AI 能力榜单（Artificial Analysis / Arena）",
-  releases: "新模型发布目录（OpenRouter）",
+  leaderboard: "AI 排行榜",
+  releases: "模型目录（含各版本，OpenRouter）",
   priceai: "AI 订阅比价（PriceAI）",
 };
 
@@ -61,59 +69,53 @@ export function ensureBaselineSubscriptionPrices(nowIso = new Date().toISOString
   }
 }
 
-export function replaceLeaderboardCategory(
+export function saveBoardSnapshot(
   category: LeaderboardCategory,
-  entries: Array<{
-    modelKey: string;
-    modelName: string;
-    vendor: string;
-    license: string;
-    rank: number;
-    score: number | null;
-    ci: number | null;
-    votes: number | null;
-    sourceName: string;
-    fetchedAt: string;
-  }>,
-): number {
-  if (!entries.length) return 0;
+  provider: BoardProvider,
+  startedAt: string,
+  result: { rows: ParsedLeaderboardRow[]; sourceAt: string | null } | { error: string },
+): boolean {
   const db = getIdentityDb();
   db.exec("BEGIN IMMEDIATE");
   try {
-    const prevRows = db
-      .prepare("SELECT model_key, rank FROM ai_leaderboard_entries WHERE category = ?")
-      .all(category) as Array<{ model_key: string; rank: number }>;
-    const prevRankMap = new Map<string, number>();
-    for (const row of prevRows) {
-      prevRankMap.set(row.model_key, Number(row.rank));
+    const old = db.prepare(`SELECT * FROM ai_board_snapshots WHERE category = ? AND provider = ?`)
+      .get(category, provider);
+    // Manual refresh and worker can finish in reverse order.
+    if (old && String(old.attempted_at) > startedAt) {
+      db.exec("COMMIT");
+      return !old.last_error;
     }
-
-    db.prepare("DELETE FROM ai_leaderboard_entries WHERE category = ?").run(category);
-    const insert = db.prepare(`
-      INSERT INTO ai_leaderboard_entries (
-        category, model_key, model_name, vendor, license,
-        rank, prev_rank, score, ci, votes, source_name, fetched_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    for (const entry of entries) {
-      const prevRank = prevRankMap.has(entry.modelKey) ? prevRankMap.get(entry.modelKey)! : null;
-      insert.run(
-        category,
-        entry.modelKey,
-        entry.modelName,
-        entry.vendor,
-        entry.license,
-        entry.rank,
-        prevRank,
-        entry.score,
-        entry.ci,
-        entry.votes,
-        entry.sourceName,
-        entry.fetchedAt,
-      );
+    const previous: LeaderboardEntry[] = JSON.parse(String(old?.entries_json ?? "[]"));
+    const now = new Date().toISOString();
+    let error = "error" in result ? result.error : "";
+    if ("rows" in result) {
+      if (result.rows.length < Math.max(5, previous.length / 2)) error = "榜单条目不足";
+      if (result.sourceAt && result.sourceAt > now) error = "来源日期异常";
+      if (old?.source_at && (!result.sourceAt || result.sourceAt < String(old.source_at))) error = "来源日期缺失或早于上次";
     }
+    if (error || !("rows" in result)) {
+      db.prepare(`INSERT INTO ai_board_snapshots (category, provider, attempted_at, last_error) VALUES (?, ?, ?, ?)
+        ON CONFLICT(category, provider) DO UPDATE SET attempted_at = excluded.attempted_at, last_error = excluded.last_error`)
+        .run(category, provider, startedAt, error || "来源暂不可用");
+      db.exec("COMMIT");
+      return false;
+    }
+    const changed = result.rows.length !== previous.length || result.rows.some((row, i) =>
+      row.modelKey !== previous[i]?.modelKey || row.score !== previous[i]?.score || row.modelName !== previous[i]?.modelName);
+    const prevRanks = new Map(previous.map(row => [row.modelKey, row.rank]));
+    const rows = result.rows.map((row, i) => ({
+      ...row, category,
+      prevRank: changed ? prevRanks.get(row.modelKey) ?? null : previous[i].prevRank,
+      isNew: changed ? previous.length > 0 && !prevRanks.has(row.modelKey) : previous[i].isNew,
+    }));
+    db.prepare(`INSERT INTO ai_board_snapshots
+      (category, provider, attempted_at, checked_at, source_at, changed_at, entries_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(category, provider) DO UPDATE SET
+      attempted_at = excluded.attempted_at, checked_at = excluded.checked_at, source_at = excluded.source_at,
+      changed_at = excluded.changed_at, entries_json = excluded.entries_json, last_error = ''`)
+      .run(category, provider, startedAt, now, result.sourceAt, changed ? now : old?.changed_at ?? now, JSON.stringify(rows));
     db.exec("COMMIT");
-    return entries.length;
+    return true;
   } catch (error) {
     try {
       db.exec("ROLLBACK");
@@ -127,6 +129,7 @@ export function replaceLeaderboardCategory(
 export function upsertModelReleases(
   items: Array<{
     modelId: string;
+    canonicalSlug?: string;
     name: string;
     vendor: string;
     releasedAt: string;
@@ -152,9 +155,10 @@ export function upsertModelReleases(
       INSERT INTO ai_model_releases (
         model_id, name, vendor, released_at, context_length,
         prompt_price_per_m, completion_price_per_m, modalities,
-        description, source_url, first_seen_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        description, source_url, first_seen_at, updated_at, canonical_slug
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(model_id) DO UPDATE SET
+        canonical_slug = excluded.canonical_slug,
         name = excluded.name,
         vendor = excluded.vendor,
         released_at = excluded.released_at,
@@ -182,15 +186,11 @@ export function upsertModelReleases(
         item.sourceUrl,
         nowIso,
         nowIso,
+        item.canonicalSlug ?? "",
       );
     }
-    // Keep the most recent 240 models to keep SQLite lean.
-    db.prepare(`
-      DELETE FROM ai_model_releases
-      WHERE model_id NOT IN (
-        SELECT model_id FROM ai_model_releases ORDER BY released_at DESC, model_id ASC LIMIT 240
-      )
-    `).run();
+    // Older active models are still needed for leaderboard prices. Expire retired entries only.
+    db.prepare(`DELETE FROM ai_model_releases WHERE julianday(updated_at) < julianday(?, '-90 days')`).run(nowIso);
     db.exec("COMMIT");
     return { total: items.length, newlyAdded };
   } catch (error) {
@@ -337,28 +337,78 @@ export function readRadarSyncStatuses(): RadarSyncStatus[] {
   });
 }
 
+function readBoards(nowIso: string) {
+  const db = getIdentityDb();
+  const saved = db.prepare("SELECT * FROM ai_board_snapshots").all();
+  const boards: BoardSnapshot[] = [];
+  const selected = {} as Record<LeaderboardCategory, BoardSnapshot>;
+  for (const category of LEADERBOARD_CATEGORIES) {
+    const sources = BOARD_PROVIDERS[category].map((provider): BoardSnapshot => {
+      const item = saved.find(row => row.category === category && row.provider === provider);
+      return {
+        category, provider, attemptedAt: item?.attempted_at ? String(item.attempted_at) : null,
+        checkedAt: item?.checked_at ? String(item.checked_at) : null,
+        changedAt: item?.changed_at ? String(item.changed_at) : null,
+        sourceAt: item?.source_at ? String(item.source_at) : null,
+        error: String(item?.last_error ?? ""), rows: JSON.parse(String(item?.entries_json ?? "[]")),
+      };
+    });
+    const available = sources.filter(board => board.rows.length > 0);
+    if (!available.length) {
+      const legacy = db.prepare(`SELECT category, model_key AS modelKey, model_name AS modelName, vendor,
+        license, rank, NULL AS prevRank, score, ci, votes, source_name AS sourceName, fetched_at AS fetchedAt
+        FROM ai_leaderboard_entries WHERE category = ? ORDER BY rank`).all(category) as unknown as LeaderboardEntry[];
+      if (legacy.length) {
+        const board: BoardSnapshot = { category, provider: "legacy", attemptedAt: null, checkedAt: null,
+          sourceAt: null, changedAt: null, error: "正在展示改版前的历史快照", rows: legacy };
+        sources.push(board);
+        available.push(board);
+      }
+    }
+    boards.push(...sources);
+    const healthy = available.find(board => boardHealth(board, Date.parse(nowIso)) === "已检查");
+    selected[category] = healthy ?? available.sort((a, b) =>
+      Number(!!a.error) - Number(!!b.error) || (b.checkedAt ?? "").localeCompare(a.checkedAt ?? ""))[0] ?? sources[0];
+  }
+  return { boards, selected };
+}
+
+export function boardStatus(board: BoardSnapshot): BoardStatus {
+  const { category, provider, attemptedAt, checkedAt, changedAt, sourceAt, error } = board;
+  return { category, provider, attemptedAt, checkedAt, changedAt, sourceAt, error };
+}
+
+export function readBoardStatuses() {
+  const { boards, selected } = readBoards(new Date().toISOString());
+  return boards.map(board => ({ ...boardStatus(board), count: board.rows.length, selected: selected[board.category] === board }));
+}
+
 export function readAiRadarPayload(nowIso = new Date().toISOString()): {
+  nowIso: string;
+  boards: BoardSnapshot[];
+  defaults: Record<LeaderboardCategory, BoardStatus>;
   leaderboards: Record<LeaderboardCategory, LeaderboardEntry[]>;
-  releases: ModelReleaseEntry[];
+  releases: ModelReleaseGroup[];
   prices: SubscriptionPriceEntry[];
   syncStatuses: RadarSyncStatus[];
 } {
-  ensureBaselineSubscriptionPrices(nowIso);
   const db = getIdentityDb();
+  if (!db.prepare("SELECT 1 FROM ai_subscription_prices LIMIT 1").get()) ensureBaselineSubscriptionPrices(nowIso);
 
   const releaseRows = db
     .prepare(`
       SELECT model_id, name, vendor, released_at, context_length,
              prompt_price_per_m, completion_price_per_m, modalities,
-             description, source_url, first_seen_at, updated_at
+             description, source_url, first_seen_at, updated_at, canonical_slug
       FROM ai_model_releases
-      ORDER BY released_at DESC, name ASC
-      LIMIT 120
+      WHERE updated_at = (SELECT MAX(updated_at) FROM ai_model_releases) AND released_at <= ?
+      ORDER BY released_at DESC, model_id ASC
     `)
-    .all() as Record<string, unknown>[];
+    .all(new Date(nowIso).toISOString()) as Record<string, unknown>[];
 
-  const releases: ModelReleaseEntry[] = releaseRows.map((row) => ({
+  const catalogue: ModelReleaseEntry[] = releaseRows.map((row) => ({
     modelId: String(row.model_id),
+    canonicalSlug: String(row.canonical_slug ?? ""),
     name: String(row.name),
     vendor: String(row.vendor ?? ""),
     releasedAt: String(row.released_at ?? ""),
@@ -374,51 +424,24 @@ export function readAiRadarPayload(nowIso = new Date().toISOString()): {
 
   // Build quick lookup from normalized model key -> OpenRouter API price & context window.
   const pricingLookup = new Map<string, ModelReleaseEntry>();
-  for (const rel of releases) {
+  for (const rel of catalogue) {
+    if (rel.modelId.includes(":")) continue;
     const k1 = normalizeModelMatchKey(rel.modelId);
     const k2 = normalizeModelMatchKey(rel.name);
     if (k1 && !pricingLookup.has(k1)) pricingLookup.set(k1, rel);
     if (k2 && !pricingLookup.has(k2)) pricingLookup.set(k2, rel);
   }
 
-  const lbRows = db
-    .prepare(`
-      SELECT category, model_key, model_name, vendor, license,
-             rank, prev_rank, score, ci, votes, source_name, fetched_at
-      FROM ai_leaderboard_entries
-      ORDER BY category ASC, rank ASC, model_name ASC
-    `)
-    .all() as Record<string, unknown>[];
-
-  const leaderboards: Record<LeaderboardCategory, LeaderboardEntry[]> = {
-    text: [],
-    code: [],
-    vision: [],
-  };
-
-  for (const row of lbRows) {
-    const cat = String(row.category) as LeaderboardCategory;
-    if (!LEADERBOARD_CATEGORIES.includes(cat)) continue;
-    const modelName = String(row.model_name);
-    const matchKey = normalizeModelMatchKey(modelName);
-    const matchedRelease = pricingLookup.get(matchKey);
-    leaderboards[cat].push({
-      category: cat,
-      modelKey: String(row.model_key),
-      modelName,
-      vendor: String(row.vendor ?? ""),
-      license: String(row.license ?? ""),
-      rank: Number(row.rank),
-      prevRank: row.prev_rank == null ? null : Number(row.prev_rank),
-      score: row.score == null ? null : Number(row.score),
-      ci: row.ci == null ? null : Number(row.ci),
-      votes: row.votes == null ? null : Number(row.votes),
-      sourceName: String(row.source_name ?? ""),
-      fetchedAt: String(row.fetched_at ?? ""),
-      promptPricePerM: matchedRelease?.promptPricePerM ?? null,
-      completionPricePerM: matchedRelease?.completionPricePerM ?? null,
-      contextLength: matchedRelease?.contextLength ?? null,
-    });
+  const { boards, selected } = readBoards(nowIso);
+  for (const board of boards) {
+    for (const row of board.rows) {
+      const model = pricingLookup.get(row.modelKey) ?? pricingLookup.get(normalizeModelMatchKey(row.modelName));
+      if (!model) continue;
+      row.modelId = model.modelId;
+      row.promptPricePerM = model.promptPricePerM;
+      row.completionPricePerM = model.completionPricePerM;
+      row.contextLength = model.contextLength;
+    }
   }
 
   const priceRows = db
@@ -455,8 +478,10 @@ export function readAiRadarPayload(nowIso = new Date().toISOString()): {
   }));
 
   return {
-    leaderboards,
-    releases,
+    nowIso, boards,
+    defaults: { text: boardStatus(selected.text), code: boardStatus(selected.code), vision: boardStatus(selected.vision) },
+    leaderboards: { text: selected.text.rows, code: selected.code.rows, vision: selected.vision.rows },
+    releases: modelGroups(catalogue, nowIso),
     prices,
     syncStatuses: readRadarSyncStatuses(),
   };

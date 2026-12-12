@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   ArrowUpRight,
+  CalendarDays,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -44,6 +45,9 @@ import {
 } from "@/lib/ai-advisor";
 import { AI_CATALOG_CATEGORIES, type AiCatalogCategory, type AiToolAccess } from "@/lib/ai-catalog";
 import type { OwnedStackSummary } from "@/lib/discover-context";
+import { boardHealth, BOARD_SOURCES, LEADERBOARD_CATEGORIES, LEADERBOARD_CATEGORY_META, type BoardStatus, type LeaderboardCategory } from "@/lib/ai-radar";
+import { relativeDay, shanghaiDay } from "@/lib/model-timeline";
+import radarStyles from "@/app/(workbench)/discover/radar.module.css";
 import styles from "@/app/(workbench)/discover/discover.module.css";
 
 interface HubCatalogItem {
@@ -85,6 +89,7 @@ interface HubResponse {
   aiConfig: { enabled: boolean; dailyUserLimit: number; remainingToday: number };
   ownedStack: OwnedStackSummary;
   catalog: HubCatalogItem[];
+  skillSearch: Array<{ id: string; title: string; tool: string; task: string }>;
   channels: HubChannelItem[];
   skillsSummary: {
     total: number;
@@ -109,6 +114,13 @@ interface HubResponse {
     }>;
   };
   radarPulse: {
+    nowIso: string;
+    today: string;
+    recentModels: Array<{ name: string; vendor: string; releasedAt: string; modelId: string }>;
+    modelsCheckedAt?: string | null;
+    modelsError?: string;
+    boardStatus?: Record<LeaderboardCategory, BoardStatus>;
+    topVision: { modelName: string; vendor: string; score: number | null } | null;
     topText: { modelName: string; vendor: string; score: number | null } | null;
     topCode: { modelName: string; vendor: string; score: number | null } | null;
     latestRelease: { name: string; vendor: string; releasedAt: string } | null;
@@ -156,9 +168,10 @@ const emptyHub: HubResponse = {
   aiConfig: { enabled: false, dailyUserLimit: 20, remainingToday: 0 },
   ownedStack: { ownedToolIds: [], ownedLabels: [], hasRelayAccount: false },
   catalog: [],
+  skillSearch: [],
   channels: [],
   skillsSummary: { total: 0, publishedIds: [], featured: [] },
-  radarPulse: { topText: null, topCode: null, latestRelease: null, teamHotModels: [] },
+  radarPulse: { nowIso: "", today: "", recentModels: [], topVision: null, topText: null, topCode: null, latestRelease: null, teamHotModels: [] },
   latestDigest: null,
 };
 
@@ -320,6 +333,65 @@ function accessBadgeTone(access: AiToolAccess): string {
 }
 
 type PortalTab = "featured" | AiCatalogCategory | "channels";
+
+function DiscoverHighlights({ data, loading, onScenario }: { data: HubResponse; loading: boolean; onScenario: (query: string) => void }) {
+  const [search, setSearch] = useState("");
+  const q = search.trim().toLowerCase();
+  const pulse = data.radarPulse;
+  const tops = { text: pulse.topText, code: pulse.topCode, vision: pulse.topVision };
+  const linkFor = (id: string) => ({ pathname: "/discover/rankings", query: { tab: "releases", q: id } });
+  const matches = (text: string) => text.toLowerCase().includes(q);
+  return (
+    <div className={radarStyles.stack}>
+      <div className={radarStyles.finder}>
+        <label><Search size={18} /><input type="search" placeholder="搜索新模型、工具、Skill 或使用场景" value={search} onChange={e => setSearch(e.target.value)} /></label>
+        {q && <div className={radarStyles.quickLinks} aria-label="发现搜索结果">
+          {pulse.recentModels.filter(m => matches(`${m.name} ${m.vendor} ${m.modelId}`)).slice(0, 5).map(m => (
+            <Link key={m.modelId} href={linkFor(m.modelId)}>模型 · {m.name}</Link>
+          ))}
+          {data.catalog.filter(t => matches(`${t.name} ${t.tagline}`)).slice(0, 5).map(t => (
+            <a key={t.id} href={t.url} target="_blank" rel="noopener noreferrer">工具 · {t.name} ↗</a>
+          ))}
+          {data.skillSearch.filter(sk => matches(`${sk.title} ${sk.tool} ${sk.task}`)).slice(0, 5).map(sk => (
+            <Link key={sk.id} href={`/share/${sk.id}`}>Skill · {sk.title}</Link>
+          ))}
+          {QUICK_PROMPTS.filter(p => matches(`${p.label} ${p.query}`)).slice(0, 3).map(p => (
+            <button type="button" key={p.id} onClick={() => onScenario(p.query)}>场景 · {p.label}</button>
+          ))}
+          <button type="button" onClick={() => onScenario(search.trim())}>用这句话选工具 →</button>
+        </div>}
+      </div>
+      <div className={radarStyles.panels}>
+        <section className={radarStyles.panel}>
+          <div className={radarStyles.panelTitle}><CalendarDays size={17}/><h2>最近上线</h2>
+            <Link href="/discover/rankings?tab=releases">查看时间轴 →</Link>
+          </div>
+          {pulse.recentModels.slice(0, 3).map(m => {
+            const day = shanghaiDay(m.releasedAt);
+            return <Link key={m.modelId} className={radarStyles.preview} href={linkFor(m.modelId)}>
+              <span>{relativeDay(pulse.today, day)} · {day.slice(5).replace("-", "/")}</span>
+              <strong>{m.name}</strong><small>{m.vendor}</small>
+            </Link>;
+          })}
+          {!pulse.recentModels.length && <p className="secondary-text">{loading ? "正在读取…" : pulse.modelsCheckedAt ? "近两个月暂无收录" : "等待首次同步"}</p>}
+          {pulse.modelsError && <p className={radarStyles.warning}>模型同步异常</p>}
+        </section>
+        <section className={radarStyles.panel}>
+          <div className={radarStyles.panelTitle}><Trophy size={17}/><h2>各榜第一名</h2><Link href="/discover/rankings">完整榜单 →</Link></div>
+          {LEADERBOARD_CATEGORIES.map(cat => {
+            const board = pulse.boardStatus?.[cat];
+            const health = board && boardHealth(board, Date.parse(pulse.nowIso));
+            return <Link key={cat} className={radarStyles.preview} href={`/discover/rankings?category=${cat}`}>
+              <span>{LEADERBOARD_CATEGORY_META[cat].label}</span>
+              <strong>{tops[cat]?.modelName ?? (loading ? "正在读取…" : "暂无数据")}</strong>
+              {board && <small>{health === "已检查" ? BOARD_SOURCES[board.provider].label : health}</small>}
+            </Link>;
+          })}
+        </section>
+      </div>
+    </div>
+  );
+}
 
 export function AiAdvisor() {
   const isAdmin = useIsAdmin();
@@ -810,21 +882,22 @@ function AiAdvisorWorkspace({
   return (
     <div className={styles.pageStack}>
       <WorkspaceHeader area="discover">
-        <Link className="button small" href="/discover/rankings">
-          AI 榜单与比价 <ArrowUpRight size={14} aria-hidden="true" />
-        </Link>
+        <a className="button small" href="#advisor">智能选型</a>
         <Link className="button small" href="/discover/news?tab=channels">
           便宜渠道 <ArrowUpRight size={14} aria-hidden="true" />
         </Link>
-        <Link className="button small" href="/discover/skills">
-          Skill 仓库 <ArrowUpRight size={14} aria-hidden="true" />
-        </Link>
       </WorkspaceHeader>
+
+      <DiscoverHighlights data={hub.data} loading={hub.loading} onScenario={query => {
+        setQueryText(query.slice(0, 500));
+        inputRef.current?.focus();
+        inputRef.current?.scrollIntoView({ block: "center" });
+      }} />
 
       {isAdmin && !hub.loading && !aiEnabled && (
         <div className={styles.adminHintBar}>
           <span>
-            <strong>站长提示：</strong>站点 AI 引擎尚未启用，目前选型运行在本地规则直达方案库；在管理后台 30 秒配置模型后即可开启结合实时榜单与用户已有工具的个性化深度点评。
+            选型助手正在使用本地规则。配置站点 AI 后可获取个性化点评。
           </span>
           <Link className="button small primary" href="/settings/admin">
             <Sparkles size={13} aria-hidden="true" />
@@ -834,12 +907,12 @@ function AiAdvisorWorkspace({
       )}
 
       {/* 1. Hero Instant Advisor Command Bar (No Modal Wall!) */}
-      <section className={styles.commandHero} aria-label="一句话 AI 智能选型与直达">
+      <section className={styles.commandHero} id="advisor" style={{ scrollMarginTop: 128 }} aria-label="一句话 AI 智能选型与直达">
         <div className={styles.commandHead}>
           <div>
-            <h2>说一句你想用 AI 做什么，立刻给出最优组合并一键直达</h2>
+            <h2>想用 AI 做什么？</h2>
             <p className={styles.cardSub}>
-              结合站内实时能力榜、团队近 30 天实测热用模型与你已接入的额度，跳过空话直接给可访问入口。
+              结合模型榜单、团队常用工具和你的现有额度，推荐适合的组合。
             </p>
           </div>
           {!hub.loading && (
@@ -1551,32 +1624,21 @@ function AiAdvisorWorkspace({
         )}
       </section>
 
-      {/* 4. Bottom 3-Column Live Pulse Strip Connecting the Other Discover Sub-pages */}
+      {/* Team usage and other discovery resources */}
       <section className={styles.pulseGrid} aria-label="站内发现实时动态">
         <article className={styles.pulseCard}>
           <div className={styles.cardHead}>
             <span className={styles.pulseEyebrow}>
               <Trophy size={14} aria-hidden="true" />
-              实时榜单与比价
+              团队常用模型
             </span>
-            <Link className="text-link" href="/discover/rankings">
-              完整榜单 <ArrowUpRight size={13} />
+            <Link className="text-link" href="/team/models">
+              本站调用 <ArrowUpRight size={13} />
             </Link>
           </div>
           <div className={styles.pulseLines}>
-            <div>
-              <span className="secondary-text">综合 #1：</span>
-              <strong>{hub.data.radarPulse.topText?.modelName || "等待同步"}</strong>
-            </div>
-            <div>
-              <span className="secondary-text">编程 #1：</span>
-              <strong>{hub.data.radarPulse.topCode?.modelName || "等待同步"}</strong>
-            </div>
-            {hub.data.radarPulse.teamHotModels.length > 0 && (
-              <div className="secondary-text" style={{ fontSize: 13 }}>
-                本站热用：{hub.data.radarPulse.teamHotModels.slice(0, 3).map((m) => m.model).join(" · ")}
-              </div>
-            )}
+            {hub.data.radarPulse.teamHotModels.slice(0, 3).map(m => <div key={m.model}><strong>{m.model}</strong> · {m.userCount} 人使用</div>)}
+            {!hub.data.radarPulse.teamHotModels.length && <p className="secondary-text">暂无调用记录</p>}
           </div>
         </article>
 

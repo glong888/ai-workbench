@@ -19,12 +19,14 @@ import { syncAccount } from "@/lib/sync/runner";
 import { inWorkspace, workspaceId } from "@/lib/workspace";
 import { checkAndNotifyDailyChampion } from "@/lib/sync/daily-champion";
 import { dateInTimezone } from "@/lib/time";
+import type { RadarSyncSummary } from "@/lib/ai-radar-sync";
+import type { RadarSyncKey } from "@/lib/ai-radar";
 
 export interface WorkerLoopOptions {
   sync?: typeof syncAccount;
   syncNews?: () => Promise<unknown>;
   newsIntervalMs?: number;
-  syncRadar?: () => Promise<unknown>;
+  syncRadar?: (scope: RadarSyncKey | "all") => Promise<RadarSyncSummary | void>;
   radarIntervalMs?: number;
   checkDailyChampion?: (timezone: string, baseUrl: string, targetDate?: string) => Promise<boolean | void>;
   now?: () => number;
@@ -40,10 +42,10 @@ function defaultNewsIntervalMs(): number {
   return minutes * 60_000;
 }
 
-function defaultRadarIntervalMs(): number {
+function radarIntervals(override?: number): Record<RadarSyncKey, number> {
   const envMinutes = Number(process.env.AIW_RADAR_SYNC_INTERVAL_MINUTES);
-  const minutes = Number.isFinite(envMinutes) && envMinutes >= 30 && envMinutes <= 1440 ? envMinutes : 240;
-  return minutes * 60_000;
+  const interval = override ?? (envMinutes >= 30 && envMinutes <= 1440 ? envMinutes * 60_000 : null);
+  return { releases: interval ?? 3600_000, leaderboard: interval ?? 7200_000, priceai: interval ?? 14400_000 };
 }
 
 export function createWorkerLoop(options: WorkerLoopOptions = {}) {
@@ -51,7 +53,7 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
   const syncNews = options.syncNews;
   const newsIntervalMs = options.newsIntervalMs ?? defaultNewsIntervalMs();
   const syncRadar = options.syncRadar;
-  const radarIntervalMs = options.radarIntervalMs ?? defaultRadarIntervalMs();
+  const radarPeriod = radarIntervals(options.radarIntervalMs);
   const checkDailyChampion = options.checkDailyChampion ?? checkAndNotifyDailyChampion;
   const now = options.now ?? (() => Date.now());
   const isShuttingDown = options.isShuttingDown ?? (() => false);
@@ -64,7 +66,8 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
   const lastPrunedAt = new Map<number, number>();
   let lastSharedQuotaPrunedAt = 0;
   let lastNewsSyncAt = 0;
-  let lastRadarSyncAt = 0;
+  const radarDue = { releases: 0, leaderboard: 0, priceai: 0 };
+  const radarFailures = { releases: 0, leaderboard: 0, priceai: 0 };
   let lastChampionCheckDate = "";
   const championRetryState = new Map<string, { retries: number; retryAfter: number }>();
   let recoveredPendingChampion = false;
@@ -72,6 +75,28 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
   let tickRunning = false;
 
   const syncKey = (accountId: number) => `${workspaceId()}:${accountId}`;
+
+  async function syncDueRadar(current: number) {
+    if (!syncRadar) return;
+    const keys: RadarSyncKey[] = ["releases", "leaderboard", "priceai"];
+    const due = keys.filter(key => current >= radarDue[key]);
+    const batches: (RadarSyncKey | "all")[] = due.length === keys.length ? ["all"] : due;
+    await Promise.all(batches.map(async scope => {
+      let summary: RadarSyncSummary | void;
+      try {
+        summary = await syncRadar(scope);
+      } catch (error) {
+        onError(`worker ai radar ${scope} sync failed`, error);
+        summary = {};
+      }
+      for (const key of scope === "all" ? keys : [scope]) {
+        const failed = summary && (!summary[key]?.ok || (key === "leaderboard" && summary.leaderboard?.partial));
+        radarFailures[key] = failed ? radarFailures[key] + 1 : 0;
+        const retry = 10 * 60_000 * 2 ** Math.min(radarFailures[key] - 1, 5);
+        radarDue[key] = current + (failed ? Math.min(retry, radarPeriod[key]) : radarPeriod[key]);
+      }
+    }));
+  }
 
   async function processRequests(): Promise<void> {
     for (const request of pendingSyncRequests(10)) {
@@ -188,14 +213,7 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
             onError("worker news feed sync failed", error);
           }
         }
-        if (syncRadar && currentNow - lastRadarSyncAt >= radarIntervalMs) {
-          lastRadarSyncAt = currentNow;
-          try {
-            await syncRadar();
-          } catch (error) {
-            onError("worker ai radar sync failed", error);
-          }
-        }
+        await syncDueRadar(currentNow);
         if (currentNow - lastSharedQuotaPrunedAt >= PRUNE_INTERVAL_MS) {
           try {
             pruneSharedQuotaHistory(currentNow);

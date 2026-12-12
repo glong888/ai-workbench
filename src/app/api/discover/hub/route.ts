@@ -122,11 +122,19 @@ export const GET = withWorkspace((request) => {
     channels,
     skillsSummary,
     radarPulse: {
+      nowIso: new Date().toISOString(),
+      today: pulse.today,
+      boardStatus: pulse.boardStatus,
+      modelsCheckedAt: pulse.modelsCheckedAt,
+      modelsError: pulse.modelsError,
+      recentModels: pulse.recentModels,
+      topVision: pulse.leaderboards.vision[0] ?? null,
       topText: pulse.leaderboards.text[0] ?? null,
       topCode: pulse.leaderboards.code[0] ?? null,
       latestRelease: pulse.latestRelease,
       teamHotModels: pulse.teamHotModels.slice(0, 4),
     },
+    skillSearch: skills.map(({ id, title, task, tool }) => ({ id, title, task: task.slice(0, 100), tool })),
     latestDigest: pulse.latestDigest,
   });
 });

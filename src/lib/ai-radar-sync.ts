@@ -1,213 +1,112 @@
 import {
-  ensureBaselineSubscriptionPrices,
-  mergePriceAiOffers,
-  readAiRadarPayload,
-  recordRadarSyncResult,
-  replaceLeaderboardCategory,
-  upsertModelReleases,
+  ensureBaselineSubscriptionPrices, mergePriceAiOffers, readBoardStatuses, readRadarSyncStatuses, recordRadarSyncResult,
+  saveBoardSnapshot, upsertModelReleases,
 } from "@/db/ai-radar";
 import {
-  LEADERBOARD_CATEGORIES,
-  PRICEAI_HOME_URL,
-  type LeaderboardCategory,
-  type RadarSyncKey,
+  BOARD_SOURCES, LEADERBOARD_CATEGORIES, LEADERBOARD_CATEGORY_META, PRICEAI_HOME_URL,
+  type BoardProvider, type LeaderboardCategory, type RadarScope,
 } from "@/lib/ai-radar";
 import { AntiBotGateError, fetchPublicUrl, type PublicFetchResult } from "@/lib/ai-radar-fetch";
 import {
-  parseArenaLeaderboardJson,
-  parseArtificialAnalysisHtml,
-  parseOpenLmArenaHtml,
-  parseOpenRouterModelsJson,
-  parsePriceAiPayload,
-  type ParsedLeaderboardRow,
+  openLmSourceDate, parseArtificialAnalysisHtml, parseOpenLmArenaHtml, parseOpenRouterModelsJson,
+  parsePriceAiPayload, routerIntelligenceBoard, type ParsedLeaderboardRow, type ParsedModelRelease,
 } from "@/lib/ai-radar-parsers";
 
-export type RadarFetcher = (
-  url: string,
-  options?: { accept?: string; timeoutMs?: number },
-) => Promise<PublicFetchResult>;
-
+export type RadarFetcher = (url: string, options?: { accept?: string; timeoutMs?: number }) => Promise<PublicFetchResult>;
+type Result = { ok: boolean; count: number; error?: string };
 export interface RadarSyncSummary {
-  leaderboard?: { ok: boolean; count: number; error?: string };
-  releases?: { ok: boolean; count: number; newlyAdded: number; error?: string };
-  priceai?: { ok: boolean; count: number; error?: string };
+  leaderboard?: Result & { partial?: boolean };
+  releases?: Result & { newlyAdded: number };
+  priceai?: Result;
 }
 
-const OPENLM_ARENA_URL = "https://openlm.ai/chatbot-arena/";
-const AA_LIVE_LEADERBOARD_URL = "https://artificialanalysis.ai/leaderboards/models";
-const AA_INDEX_CDN_BASE = "https://cdn.jsdelivr.net/gh/EvanZhouDev/ai-model-index@main/data";
-const AA_CATEGORY_PATHS: Record<LeaderboardCategory, readonly string[]> = {
-  text: ["llm/aa-intelligence.json"],
-  code: ["llm/aa-coding.json", "llm/livecodebench.json"],
-  vision: ["text-to-image/elo.json", "image-editing/elo.json"],
-};
-const ARENA_API_BASE = "https://api.wulong.dev/arena-ai-leaderboards/v1/leaderboard";
-const ARENA_CDN_LATEST = "https://cdn.jsdelivr.net/gh/oolong-tea-2026/arena-ai-leaderboards@main/data/latest.json";
-const ARENA_CDN_DATA = "https://cdn.jsdelivr.net/gh/oolong-tea-2026/arena-ai-leaderboards@main/data";
 const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models";
+class IncompleteCatalogue extends Error {}
 
-function extractLatestDate(raw: unknown): string | null {
-  if (!raw || typeof raw !== "object") return null;
-  const obj = raw as Record<string, unknown>;
-  const candidates = [obj.date, obj.latest_date, obj.latestDate, obj.updated_at, obj.fetched_at];
-  for (const val of candidates) {
-    if (typeof val === "string") {
-      const m = val.match(/\d{4}-\d{2}-\d{2}/);
-      if (m) return m[0];
-    }
-  }
-  return null;
+function sourceFailure(error: unknown) {
+  if (error instanceof AntiBotGateError || error instanceof IncompleteCatalogue) return error.message;
+  if (error instanceof Error && error.name === "AbortError") return "请求超时";
+  if (error instanceof SyntaxError) return "数据格式异常";
+  return "来源暂不可用";
 }
 
-async function fetchArenaCategory(
-  category: LeaderboardCategory,
-  fetcher: RadarFetcher,
-  cachedDates: { cdn?: string | null },
-) {
-  const errors: string[] = [];
-
-  // 1. Primary: Artificial Analysis Intelligence / Coding (LiveCodeBench fallback) / Image Elo via jsDelivr CDN
-  for (const relPath of AA_CATEGORY_PATHS[category]) {
-    try {
-      const res = await fetcher(`${AA_INDEX_CDN_BASE}/${relPath}`, { accept: "application/json" });
-      const label = relPath.includes("livecodebench") ? "LiveCodeBench" : "Artificial Analysis";
-      const parsed = parseArenaLeaderboardJson(JSON.parse(res.body), category, label);
-      if (parsed.length > 0) return parsed;
-      errors.push(`${label} 返回空榜单`);
-    } catch (error) {
-      errors.push(error instanceof Error ? error.message : "Artificial Analysis 请求失败");
-    }
+async function fetchCatalogue(fetcher: RadarFetcher) {
+  const res = await fetcher(OPENROUTER_MODELS_URL, { accept: "application/json" });
+  const raw = JSON.parse(res.body);
+  const now = Date.now();
+  const models = parseOpenRouterModelsJson(raw).filter(row => Date.parse(row.releasedAt) <= now);
+  // The unpaginated endpoint must be a complete snapshot: a partial response would
+  // otherwise make every model from the missing pages disappear at once.
+  const previous = readRadarSyncStatuses().find(s => s.sourceKey === "releases")?.itemCount ?? 0;
+  if (!models.length || raw.links?.next || Number(raw.total_count) > raw.data.length || models.length < previous / 2) {
+    throw new IncompleteCatalogue("OpenRouter 目录不完整");
   }
-
-  // 2. Fallback: Arena AI REST mirror (wulong.dev)
-  try {
-    const res = await fetcher(`${ARENA_API_BASE}?name=${category}`, { accept: "application/json" });
-    const parsed = parseArenaLeaderboardJson(JSON.parse(res.body), category, "LMArena (Arena AI)");
-    if (parsed.length > 0) return parsed;
-    errors.push("Arena API 返回空榜单");
-  } catch (error) {
-    errors.push(error instanceof Error ? error.message : "Arena API 请求失败");
-  }
-
-  // 3. Fallback: oolong-tea-2026 jsDelivr CDN
-  try {
-    if (cachedDates.cdn === undefined) {
-      const latestRes = await fetcher(ARENA_CDN_LATEST, { accept: "application/json" });
-      cachedDates.cdn = extractLatestDate(JSON.parse(latestRes.body));
-    }
-    if (cachedDates.cdn) {
-      const res = await fetcher(`${ARENA_CDN_DATA}/${cachedDates.cdn}/${category}.json`, { accept: "application/json" });
-      const parsed = parseArenaLeaderboardJson(JSON.parse(res.body), category, "LMArena (jsDelivr 镜像)");
-      if (parsed.length > 0) return parsed;
-    }
-  } catch (error) {
-    errors.push(error instanceof Error ? error.message : "jsDelivr 镜像请求失败");
-  }
-
-  throw new Error(errors[0] || "无法拉取榜单数据");
+  return models;
 }
 
-async function syncLeaderboards(fetcher: RadarFetcher): Promise<{ ok: boolean; count: number; error?: string }> {
-  const cachedDates: { cdn?: string | null } = {};
-  const filled = new Set<LeaderboardCategory>();
-  let totalSaved = 0;
-  let lastError = "";
-
-  // 1. Primary live source: OpenLM Chatbot Arena unified table (covers Text / Coding / Vision with latest Elo rankings)
-  for (let attempt = 0; attempt < 2 && filled.size === 0; attempt += 1) {
-    try {
-      const res = await fetcher(OPENLM_ARENA_URL, {
-        accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
-        timeoutMs: 25_000,
-      });
-      const openLmBoards = parseOpenLmArenaHtml(res.body);
-      for (const cat of LEADERBOARD_CATEGORIES) {
-        if (openLmBoards[cat].length >= 5) {
-          totalSaved += replaceLeaderboardCategory(cat, openLmBoards[cat]);
-          filled.add(cat);
-        }
-      }
-      break;
-    } catch (error) {
-      lastError = error instanceof Error ? error.message : "OpenLM 榜单拉取失败";
-    }
-  }
-
-  // 2. Secondary live source: Artificial Analysis official leaderboard SSR page (for text/code if OpenLM failed)
-  if (!filled.has("text") || !filled.has("code")) {
-    try {
-      const res = await fetcher(AA_LIVE_LEADERBOARD_URL, {
-        accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1",
-        timeoutMs: 25_000,
-      });
-      const aaBoards = parseArtificialAnalysisHtml(res.body);
-      const candidates: Array<[LeaderboardCategory, ParsedLeaderboardRow[]]> = [
-        ["text", aaBoards.text],
-        ["code", aaBoards.code],
-      ];
-      for (const [cat, rows] of candidates) {
-        if (!filled.has(cat) && rows.length >= 5) {
-          totalSaved += replaceLeaderboardCategory(cat, rows);
-          filled.add(cat);
-        }
-      }
-    } catch (error) {
-      if (!lastError) {
-        lastError = error instanceof Error ? error.message : "Artificial Analysis 官方页拉取失败";
-      }
-    }
-  }
-
-  // 3. Tertiary fallback: jsDelivr mirrors & Arena REST API — only bootstrap empty/mirror categories, never overwrite fresh live data!
-  const existingBoards = readAiRadarPayload().leaderboards;
-  for (const cat of LEADERBOARD_CATEGORIES) {
-    if (filled.has(cat)) continue;
-    if (existingBoards[cat].length > 0 && /OpenLM|官方/.test(existingBoards[cat][0].sourceName)) {
-      continue;
-    }
-    try {
-      const rows = await fetchArenaCategory(cat, fetcher, cachedDates);
-      totalSaved += replaceLeaderboardCategory(cat, rows);
-      filled.add(cat);
-    } catch (error) {
-      lastError = error instanceof Error ? error.message : "榜单拉取失败";
-    }
-  }
-
-  if (totalSaved > 0) {
-    recordRadarSyncResult("leaderboard", { ok: true, itemCount: totalSaved });
-    return { ok: true, count: totalSaved };
-  }
-  const msg = lastError || "未能获取榜单数据";
-  recordRadarSyncResult("leaderboard", { ok: false, error: msg });
-  return { ok: false, count: 0, error: msg };
-}
-
-async function syncReleases(fetcher: RadarFetcher): Promise<{ ok: boolean; count: number; newlyAdded: number; error?: string }> {
+async function syncReleases(catalogue: Promise<ParsedModelRelease[]>) {
   try {
-    const res = await fetcher(OPENROUTER_MODELS_URL, { accept: "application/json" });
-    const parsed = parseOpenRouterModelsJson(JSON.parse(res.body));
-    if (!parsed.length) {
-      throw new Error("OpenRouter 模型列表解析为空");
-    }
-    const { total, newlyAdded } = upsertModelReleases(parsed);
+    const { total, newlyAdded } = upsertModelReleases(await catalogue);
     recordRadarSyncResult("releases", { ok: true, itemCount: total });
     return { ok: true, count: total, newlyAdded };
   } catch (error) {
-    const msg = error instanceof Error ? error.message : "拉取新模型目录失败";
+    const msg = sourceFailure(error);
     recordRadarSyncResult("releases", { ok: false, error: msg });
     return { ok: false, count: 0, newlyAdded: 0, error: msg };
   }
 }
 
-async function syncPriceAi(fetcher: RadarFetcher): Promise<{ ok: boolean; count: number; error?: string }> {
+async function syncLeaderboards(categories: readonly LeaderboardCategory[], fetcher: RadarFetcher, catalogue?: Promise<ParsedModelRelease[]>) {
+  const startedAt = new Date().toISOString();
+  type SourceResult = { rows: Partial<Record<LeaderboardCategory, ParsedLeaderboardRow[]>>; sourceAt: string | null };
+  const successes = new Set<LeaderboardCategory>();
+  let partial = false;
+  async function refresh(provider: BoardProvider, supported: LeaderboardCategory[], load: () => Promise<SourceResult>) {
+    const requested = categories.filter(category => supported.includes(category));
+    if (!requested.length) return;
+    let data: SourceResult | undefined;
+    let error = "";
+    try {
+      data = await load();
+    } catch (cause) {
+      error = sourceFailure(cause);
+    }
+    for (const category of requested) {
+      const ok = saveBoardSnapshot(category, provider, startedAt, data
+        ? { rows: data.rows[category] ?? [], sourceAt: data.sourceAt } : { error });
+      if (ok) successes.add(category);
+      else partial = true;
+    }
+  }
+  const options = { accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1", timeoutMs: 12_000 };
+  await Promise.all([
+    refresh("aa", ["text", "code"], async () => {
+      const res = await fetcher(BOARD_SOURCES.aa.href, options);
+      return { rows: parseArtificialAnalysisHtml(res.body), sourceAt: null };
+    }),
+    refresh("router", ["text"], async () => ({
+      rows: { text: routerIntelligenceBoard(await (catalogue ?? fetchCatalogue(fetcher)), startedAt) }, sourceAt: null,
+    })),
+    refresh("openlm", [...LEADERBOARD_CATEGORIES], async () => {
+      const res = await fetcher(BOARD_SOURCES.openlm.href, options);
+      return { rows: parseOpenLmArenaHtml(res.body), sourceAt: openLmSourceDate(res.body) };
+    }),
+  ]);
+  const failed = categories.filter(cat => !successes.has(cat));
+  const selected = readBoardStatuses().filter(row => row.selected && successes.has(row.category));
+  const count = selected.reduce((total, board) => total + board.count, 0);
+  const error = failed.length ? `${failed.map(cat => LEADERBOARD_CATEGORY_META[cat].label).join("、")}同步失败` : undefined;
+  const result = { ok: !failed.length, partial, count, error };
+  if (categories.length === LEADERBOARD_CATEGORIES.length) {
+    recordRadarSyncResult("leaderboard", { ...result, itemCount: count });
+  }
+  return result;
+}
+
+async function syncPriceAi(fetcher: RadarFetcher): Promise<Result> {
   ensureBaselineSubscriptionPrices();
   const customUrl = process.env.AIW_PRICEAI_JSON_URL?.trim();
-  const candidates = [
-    ...(customUrl ? [customUrl] : []),
-    `${PRICEAI_HOME_URL}/channels`,
-  ];
-
+  const candidates = [...(customUrl ? [customUrl] : []), `${PRICEAI_HOME_URL}/channels`];
   let lastError = "";
   for (const url of candidates) {
     try {
@@ -220,46 +119,37 @@ async function syncPriceAi(fetcher: RadarFetcher): Promise<{ ok: boolean; count:
       }
       lastError = "页面已连通，但未解析到结构化报价字段（已保留官方正价基准）";
     } catch (error) {
-      if (error instanceof AntiBotGateError) {
-        lastError = error.message;
-        break;
-      }
-      lastError = error instanceof Error ? error.message : "PriceAI 请求失败";
+      lastError = sourceFailure(error);
+      if (error instanceof AntiBotGateError) break;
     }
   }
-
-  recordRadarSyncResult("priceai", { ok: false, error: lastError || "暂未拉取到 PriceAI 实时报价" });
-  return { ok: false, count: 0, error: lastError || "暂未拉取到 PriceAI 实时报价" };
+  recordRadarSyncResult("priceai", { ok: false, error: lastError });
+  return { ok: false, count: 0, error: lastError };
 }
 
-let inFlightSync: Promise<RadarSyncSummary> | null = null;
+const inFlight = new Map<RadarScope, Promise<RadarSyncSummary>>();
 
-export async function syncAiRadar(
-  scope: "all" | RadarSyncKey = "all",
-  deps?: { fetcher?: RadarFetcher },
-): Promise<RadarSyncSummary> {
+export async function syncAiRadar(scope: RadarScope = "all", deps?: { fetcher?: RadarFetcher }): Promise<RadarSyncSummary> {
   const fetcher = deps?.fetcher ?? fetchPublicUrl;
-
-  const run = async (): Promise<RadarSyncSummary> => {
+  const run = async () => {
     const summary: RadarSyncSummary = {};
-    if (scope === "all" || scope === "releases") {
-      summary.releases = await syncReleases(fetcher);
-    }
-    if (scope === "all" || scope === "leaderboard") {
-      summary.leaderboard = await syncLeaderboards(fetcher);
-    }
-    if (scope === "all" || scope === "priceai") {
-      summary.priceai = await syncPriceAi(fetcher);
-    }
+    const categories = scope === "all" || scope === "leaderboard" ? LEADERBOARD_CATEGORIES
+      : scope === "priceai" || scope === "releases" ? [] : [scope];
+    const catalogue = scope === "all" || scope === "releases" ? fetchCatalogue(fetcher) : undefined;
+    const [releases, leaderboard, priceai] = await Promise.all([
+      catalogue && syncReleases(catalogue),
+      categories.length ? syncLeaderboards(categories, fetcher, catalogue) : undefined,
+      scope === "all" || scope === "priceai" ? syncPriceAi(fetcher) : undefined,
+    ]);
+    if (releases) summary.releases = releases;
+    if (leaderboard) summary.leaderboard = leaderboard;
+    if (priceai) summary.priceai = priceai;
     return summary;
   };
-
-  if (deps?.fetcher) {
-    return run();
-  }
-  if (inFlightSync) return inFlightSync;
-  inFlightSync = run().finally(() => {
-    inFlightSync = null;
-  });
-  return inFlightSync;
+  if (deps?.fetcher) return run();
+  const pending = inFlight.get(scope);
+  if (pending) return pending;
+  const task = run().finally(() => inFlight.delete(scope));
+  inFlight.set(scope, task);
+  return task;
 }

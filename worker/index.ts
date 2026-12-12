@@ -9,7 +9,7 @@ let inFlight: Promise<void> | null = null;
 const loop = createWorkerLoop({
   isShuttingDown: () => shuttingDown,
   syncNews: () => syncNewsFeeds(),
-  syncRadar: () => syncAiRadar("all"),
+  syncRadar: scope => syncAiRadar(scope),
 });
 
 function runTick(): Promise<void> {
