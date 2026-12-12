@@ -114,6 +114,21 @@ export interface SubscriptionCatalog {
   subscriptions: Subscription[];
 }
 
+export function resolveBudgetFor(bill: MonthBill, currency: string) {
+  const explicit = bill.currencies.find((row) => row.currency === currency)?.budgetMinor;
+  if (explicit != null) return { limitMinor: explicit, inheritedFrom: null };
+  const inherited = bill.inheritedBudgets?.find((row) => row.currency === currency);
+  return { limitMinor: inherited?.limitMinor ?? null, inheritedFrom: inherited?.fromMonth ?? null };
+}
+
+export function effectiveBillCurrencies(bill: MonthBill) {
+  const currencies = new Set([...bill.currencies.map((c) => c.currency), ...(bill.inheritedBudgets ?? []).map((b) => b.currency)]);
+  return summarizeBill(bill.rows, bill.cash, [...currencies].flatMap((currency) => {
+    const { limitMinor } = resolveBudgetFor(bill, currency);
+    return limitMinor === null ? [] : [{ currency, limitMinor }];
+  }));
+}
+
 export function budgetMetrics(cost: number | null, budgetMinor: number | null, partial: boolean) {
   const limit = budgetMinor === null ? null : minorToCost(budgetMinor);
   const ratio = limit !== null && limit > 0 && cost !== null ? cost / limit : null;

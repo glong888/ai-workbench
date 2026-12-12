@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { getIdentityDb } from "@/db/identity";
+import { geminiBuckets } from "@/db/gemini-buckets";
 import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
 import type { TeamGeminiSummary } from "@/lib/team-spend";
 import type { AnalyticsDay } from "@/lib/usage-analytics";
@@ -703,27 +704,7 @@ export function readTeamGeminiUsageByUser(start: string, end: string): Map<numbe
       SUM(total_tokens) AS tokens,
       SUM(cost_usd) AS cost_usd,
       GROUP_CONCAT(DISTINCT day_str) AS dates
-    FROM (
-      SELECT
-        b.user_id,
-        b.device_id,
-        b.bucket_start_ms,
-        b.model_pool,
-        b.model,
-        date(b.bucket_start_ms / 1000, 'unixepoch', '+8 hours') AS day_str,
-        MAX(b.requests) AS requests,
-        MAX(b.input_tokens + b.cache_read_tokens + b.output_tokens) AS total_tokens,
-        MAX(b.cost_usd) AS cost_usd
-      FROM shared_quota_buckets b
-      JOIN shared_quota_pools p ON p.id = b.pool_id
-      JOIN users u ON u.id = b.user_id
-      WHERE p.archived_at IS NULL
-        AND u.disabled_at IS NULL
-        AND b.model_pool = 'gemini'
-        AND b.bucket_start_ms >= ?
-        AND b.bucket_start_ms < ?
-      GROUP BY b.user_id, b.device_id, b.bucket_start_ms, b.model_pool, b.model
-    )
+    FROM (${geminiBuckets("team")})
     GROUP BY user_id
     HAVING SUM(requests) > 0 OR SUM(total_tokens) > 0 OR SUM(cost_usd) > 0
   `).all(startMs, endMs);
@@ -782,28 +763,7 @@ export function readUserGeminiAnalyticsDays(
       SUM(output_tokens) AS output_tokens,
       SUM(cost_usd) AS cost_usd,
       MAX(updated_at) AS sampled_at
-    FROM (
-      SELECT
-        b.device_id,
-        b.bucket_start_ms,
-        b.model_pool,
-        b.model,
-        date(b.bucket_start_ms / 1000, 'unixepoch', '+8 hours') AS day_str,
-        MAX(b.requests) AS requests,
-        MAX(b.input_tokens) AS input_tokens,
-        MAX(b.cache_read_tokens) AS cache_read_tokens,
-        MAX(b.output_tokens) AS output_tokens,
-        MAX(b.cost_usd) AS cost_usd,
-        MAX(b.updated_at) AS updated_at
-      FROM shared_quota_buckets b
-      JOIN shared_quota_pools p ON p.id = b.pool_id
-      WHERE b.user_id = ?
-        AND p.archived_at IS NULL
-        AND b.model_pool = 'gemini'
-        AND b.bucket_start_ms >= ?
-        AND b.bucket_start_ms < ?
-      GROUP BY b.device_id, b.bucket_start_ms, b.model_pool, b.model
-    )
+    FROM (${geminiBuckets("user")})
     GROUP BY day_str, model
     HAVING SUM(requests) > 0 OR SUM(input_tokens) > 0 OR SUM(cache_read_tokens) > 0 OR SUM(output_tokens) > 0
     ORDER BY day_str, model

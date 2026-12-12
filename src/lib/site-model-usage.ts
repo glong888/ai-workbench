@@ -63,6 +63,7 @@ export interface SiteModelBoardUser {
 
 export interface SiteModelUsageReport extends SiteModelRanges {
   period: UsagePeriod;
+  previousTotals: SiteModelTotals | null;
   rows: SiteModelRow[];
   users: SiteModelBoardUser[];
   partialModelDays: number;
@@ -72,14 +73,19 @@ export function normalizeModelKey(model: string): string {
   return model.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
-export function siteModelRanges(period: UsagePeriod, date: string, today: string): SiteModelRanges {
+export type ModelComparison = "aligned" | "full";
+
+export function siteModelRanges(period: UsagePeriod, date: string, today: string, comparison: ModelComparison = "aligned"): SiteModelRanges {
   const { start, end } = usageRange(period, date, today);
+  const dates = usageDates(start, end);
+  const previousStart = stepUsagePeriod(period, start, -1);
+  const previousLast = shiftUsageDate(start, -1);
   return {
     start,
     end,
-    previousStart: stepUsagePeriod(period, start, -1),
-    previousEnd: shiftUsageDate(start, -1),
-    dates: usageDates(start, end),
+    previousStart,
+    previousEnd: comparison === "full" ? previousLast : [previousLast, shiftUsageDate(previousStart, dates.length - 1)].sort()[0],
+    dates,
   };
 }
 
@@ -184,15 +190,29 @@ function pickDisplayName(names: Map<string, number>): string {
   return best;
 }
 
-export function aggregateSiteModelUsage(
+interface AggregateOptions {
+  start: string;
+  dates: readonly string[];
+  previousEnd?: string;
+  memberLimit?: number;
+  hiddenSpendIds?: ReadonlySet<number>;
+}
+
+export function aggregateSiteModelUsage(records: readonly SiteModelUsageRecord[], options: AggregateOptions): SiteModelRow[] {
+  return aggregateSiteModelReport(records, options).rows;
+}
+
+export function aggregateSiteModelReport(
   records: readonly SiteModelUsageRecord[],
-  options: { start: string; dates: readonly string[]; memberLimit?: number; hiddenSpendIds?: ReadonlySet<number> },
-): SiteModelRow[] {
+  options: AggregateOptions,
+) {
   const { start, dates } = options;
   const memberLimit = options.memberLimit ?? 50;
   const states = new Map<string, RowState>();
+  let previousTotals: TotalsState | null = null;
 
   for (const record of records) {
+    if (record.date < start && options.previousEnd && record.date > options.previousEnd) continue;
     const key = normalizeModelKey(record.model);
     if (!key) continue;
     const display = record.model.trim();
@@ -208,15 +228,17 @@ export function aggregateSiteModelUsage(
       };
       states.set(key, state);
     }
-    state.displayNames.set(display, (state.displayNames.get(display) ?? 0) + 1);
-
     const showSpend = !options.hiddenSpendIds?.has(record.userId);
     if (record.date < start) {
       state.previous ??= emptyTotals();
       addTotals(state.previous, record, showSpend);
+      previousTotals ??= emptyTotals();
+      addTotals(previousTotals, record, showSpend);
       continue;
     }
 
+    if (!record.requests && !record.tokens && !(showSpend && record.costAmount && record.costCurrency)) continue;
+    state.displayNames.set(display, (state.displayNames.get(display) ?? 0) + 1);
     state.sources.add(record.source);
     addTotals(state, record, showSpend);
     const member = state.members.get(record.userId) ?? emptyTotals();
@@ -230,6 +252,7 @@ export function aggregateSiteModelUsage(
 
   const rows: SiteModelRow[] = [];
   for (const [key, state] of states) {
+    if (state.members.size === 0) continue;
     const totals = serializeTotals(state);
     const allMembers: SiteModelMember[] = [...state.members]
       .map(([userId, member]) => ({ userId, ...serializeTotals(member) }))
@@ -270,5 +293,6 @@ export function aggregateSiteModelUsage(
     });
   }
 
-  return rows.sort((a, b) => b.requests - a.requests || b.tokens - a.tokens || a.model.localeCompare(b.model));
+  rows.sort((a, b) => b.requests - a.requests || b.tokens - a.tokens || a.model.localeCompare(b.model));
+  return { rows, previousTotals: previousTotals ? serializeTotals(previousTotals) : null };
 }

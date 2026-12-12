@@ -1,9 +1,25 @@
 import { expect, it } from "vitest";
 import type { AnalyticsDay } from "@/lib/usage-analytics";
-import { summarizeUsage } from "@/lib/usage-overview";
+import { overviewCostStatus, summarizeUsage } from "@/lib/usage-overview";
 import { previousCalendarMonth, summarizeCoverage } from "@/lib/usage-coverage";
 
 const createdDate = "2026-05-01";
+
+it("distinguishes missing, unpriced, partially priced and free relay activity", () => {
+  const today = createdDate;
+  const status = (...amounts: (number | null | undefined)[]) => {
+    const report = summarizeUsage(today, amounts.map((actualCost, id) => ({
+      id, name: `relay${id}`, createdDate, days: actualCost === undefined ? [] : [{
+        date: today, currency: "USD", actualCost, requests: 1, tokens: 42, sampledAt: "", modelsCurrent: false, modelsCheckedOn: null, models: [],
+      }],
+    }))).periods[0];
+    return [overviewCostStatus(report.coverage), report.costs];
+  };
+  expect(status(undefined)).toEqual(["等待同步", []]);
+  expect(status(null)).toEqual(["金额未知", []]);
+  expect(status(0)).toEqual(["", [["USD", 0]]]);
+  expect(status(100, null)).toEqual(["部分同步", [["USD", 100]]]);
+});
 
 it("keeps currency and month boundaries separate, and never turns gaps into zeros", () => {
   const base: AnalyticsDay = { date: "2026-06-01", currency: "USD", actualCost: 0, requests: 0, tokens: 0, sampledAt: "", modelsCurrent: true, modelsCheckedOn: "2026-06-01", models: [] };

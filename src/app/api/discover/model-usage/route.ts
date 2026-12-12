@@ -17,6 +17,7 @@ export const GET = withWorkspace((request) => {
 
   const params = new URL(request.url).searchParams;
   const period = params.get("period") ?? "week";
+  const comparison = params.get("comparison") === "full" ? "full" : "aligned";
   if (!Object.hasOwn(usagePeriods, period)) {
     return NextResponse.json({ error: "统计周期无效" }, { status: 400, headers: { "Cache-Control": "no-store" } });
   }
@@ -29,12 +30,12 @@ export const GET = withWorkspace((request) => {
   const audience = siteModelAudience(workspaceId());
   // A privacy change or deactivation must take effect even on a warm cache.
   const visibility = audience.users.map(({ id }) => audience.hiddenSpendIds.has(id) ? -id : id);
-  const key = `${period}:${date}:${today}:${visibility.join(",")}`;
+  const key = `${period}:${date}:${today}:${comparison}:${visibility.join(",")}`;
   const now = Date.now();
   const cached = cache.get(key);
   let report = cached && now - cached.at < CACHE_TTL_MS ? cached.report : null;
   if (!report) {
-    report = readSiteModelUsage(period as UsagePeriod, date, today, audience);
+    report = readSiteModelUsage(period as UsagePeriod, date, today, audience, comparison);
     if (cache.size >= CACHE_LIMIT) {
       const oldest = [...cache].sort(([, a], [, b]) => a.at - b.at)[0];
       if (oldest) cache.delete(oldest[0]);

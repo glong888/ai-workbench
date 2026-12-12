@@ -13,7 +13,8 @@ import { POST as postReport } from "@/app/api/shared-quota/report/route";
 import { GET as downloadReporter } from "@/app/api/shared-quota/download/route";
 import { closeDb } from "@/db/client";
 import { closeIdentity, getIdentityDb, getTodayChampion, setLogin, updateTeamAlias } from "@/db/identity";
-import { createSharedQuotaPool, issueSharedQuotaToken, pruneSharedQuotaHistory, recordSharedQuotaReport } from "@/db/shared-quota";
+import { createSharedQuotaPool, issueSharedQuotaToken, pruneSharedQuotaHistory, readTeamGeminiUsageByUser, readUserGeminiAnalyticsDays, recordSharedQuotaReport } from "@/db/shared-quota";
+import { readSiteModelUsage } from "@/db/site-model-usage";
 import { createAccount } from "@/db/repositories";
 import { saveUsageScan } from "@/db/usage-analytics";
 import { BUCKET_MS, computeCanonicalBucketCostUsd, evaluateMemberSyncStatus, QUOTA_SYNC_LAG_GRACE_MS } from "@/lib/shared-quota";
@@ -63,6 +64,31 @@ function alignBucket(ms: number) {
 }
 
 describe("shared quota pricing & attribution", () => {
+  it("keeps the same complete Gemini bucket for personal, team and model totals across overlapping pools", async () => {
+    const day = "2026-12-12";
+    const now = Date.parse(`${day}T04:00:00Z`);
+    vi.setSystemTime(now);
+    const owner = await setLogin("cross_pool", password);
+    const send = (name: string, inputTokens: number, outputTokens: number, age: number, deviceId = "laptop") => {
+      const pool = createSharedQuotaPool(owner, { name });
+      const { token } = issueSharedQuotaToken(owner, pool);
+      recordSharedQuotaReport(token, {
+        version: 1, deviceId, sampledAt: new Date(now - age).toISOString(), quota: [],
+        buckets: [{ bucketStartMs: now - BUCKET_MS, requests: 1, model: "Gemini 4 Neon", modelPool: "gemini", inputTokens, outputTokens, cacheReadTokens: 0, costUsd: 0 }],
+      });
+    };
+    send("First", 100, 10, 60000);
+    send("Second", 50, 60, 0);
+    const personal = () => readUserGeminiAnalyticsDays(owner, day, day)[0];
+    const team = () => readTeamGeminiUsageByUser(day, day).get(owner)?.summary;
+    const board = () => readSiteModelUsage("day", day, day).rows[0];
+    expect(personal()).toMatchObject({ tokens: 110, requests: 1, models: [{ inputTokens: 50, outputTokens: 60 }] });
+    expect(team()).toMatchObject({ tokens: 110, requests: 1, costUsd: personal().equivalentCostUsd });
+    expect(board()).toMatchObject({ tokens: 110, requests: 1 });
+    send("Desktop", 10, 20, 0, "desktop");
+    for (const report of [personal(), team(), board()]) expect(report).toMatchObject({ requests: 2, tokens: 140 });
+  });
+
   it("preserves a full bucket when an older client resends only the moving lookback edge", async () => {
     const now = Date.now();
     const edge = alignBucket(now) - 8 * 86_400_000;

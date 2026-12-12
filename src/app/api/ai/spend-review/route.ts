@@ -6,13 +6,12 @@ import { listSubscriptions } from "@/db/repositories";
 import { listOverviewUsageAccounts, readAnalyticsDays } from "@/db/usage-analytics";
 import { isCurrentSession, withWorkspace } from "@/lib/auth";
 import { readAuthBody } from "@/lib/auth-body";
-import { billingMoney, minorToCost } from "@/lib/finance";
+import { billingMoney, effectiveBillCurrencies, minorToCost, relayBillingCurrency } from "@/lib/finance";
 import { callSiteAiJson, hashAiCacheKey, SiteAiError } from "@/lib/site-ai";
 import { scrubSensitiveForAi } from "@/lib/redact";
 import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
 import { todayInTimezone } from "@/lib/time";
 import { ANALYTICS_TIMEZONE } from "@/lib/usage-analytics";
-import { previousCalendarMonth } from "@/lib/usage-coverage";
 import { assertSameOrigin, formatClientError, SameOriginError } from "@/lib/validation";
 import { workspaceId } from "@/lib/workspace";
 
@@ -53,18 +52,20 @@ export const POST = withWorkspace(async (request) => {
         renewDate: s.renewDate,
       }));
 
-    // Aggregate anonymized 30-day model spend across user's analytics accounts (no account names/URLs).
-    const start = previousCalendarMonth(today).start;
+    const start = bill.start;
     const usageAccounts = listOverviewUsageAccounts(start, today);
     const modelTotals = new Map<string, { requests: number; costScaled: number; currency: string }>();
     for (const acc of usageAccounts) {
       const days = readAnalyticsDays(acc.id, start, today);
       for (const day of days) {
+        const currency = relayBillingCurrency(day.currency);
+        if (!day.modelsCurrent || !currency) continue;
         for (const m of day.models) {
-          const key = `${m.model}::${day.currency || "USD"}`;
-          const cur = modelTotals.get(key) ?? { requests: 0, costScaled: 0, currency: day.currency || "USD" };
+          if (m.actualCost === null || m.currency !== day.currency) continue;
+          const key = `${m.model}::${currency}`;
+          const cur = modelTotals.get(key) ?? { requests: 0, costScaled: 0, currency };
           cur.requests += m.requests ?? 0;
-          cur.costScaled += m.actualCost ?? 0;
+          cur.costScaled += m.actualCost;
           modelTotals.set(key, cur);
         }
       }
@@ -87,8 +88,9 @@ export const POST = withWorkspace(async (request) => {
     const scaleToMajor = (value: number | null) => (value === null ? null : Number((value / SUB2API_MONEY_SCALE).toFixed(2)));
     const digest = {
       month,
-      currencies: bill.currencies.map((c) => ({
+      currencies: effectiveBillCurrencies(bill).map((c) => ({
         currency: c.currency,
+        partial: c.partial,
         budget: c.budgetMinor === null ? null : Number((c.budgetMinor / 100).toFixed(2)),
         totalCost: scaleToMajor(c.cost),
         apiCost: scaleToMajor(c.api),
@@ -114,7 +116,7 @@ export const POST = withWorkspace(async (request) => {
       systemPrompt,
       userPrompt,
       schema: spendReviewSchema,
-      cacheKey: hashAiCacheKey({ userId, digest, channels: channels.map((c) => c.title), v: 1 }),
+      cacheKey: hashAiCacheKey({ userId, digest, channels: channels.map((c) => c.title), v: 2 }),
       cacheTtlMs: 24 * 60 * 60_000,
       bypassCache: force,
       maxTokens: 900,

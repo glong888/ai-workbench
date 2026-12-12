@@ -7,7 +7,7 @@ import { readMonthBill, saveCashEntry, setMonthlyBudget } from "@/db/finance";
 import { archiveAccount, archiveSubscription, createAccount, createSubscription, deleteSubscriptionPermanently, listSubscriptions, restoreSubscription, saveSub2ApiUsage, updateAccount, updateSubscription } from "@/db/repositories";
 import { readTeamUsage } from "@/db/team-usage";
 import { listOverviewUsageAccounts, readAnalyticsDays, saveUsageScan } from "@/db/usage-analytics";
-import { estimateMonthlySubscriptionsCny, formatMoneyDisplay, minorToCost, parseMinor } from "@/lib/finance";
+import { effectiveBillCurrencies, estimateMonthlySubscriptionsCny, formatMoneyDisplay, minorToCost, parseMinor, resolveBudgetFor } from "@/lib/finance";
 import { dateInTimezone } from "@/lib/time";
 import { ANALYTICS_TIMEZONE, usageDates } from "@/lib/usage-analytics";
 import { summarizeUsage } from "@/lib/usage-overview";
@@ -257,6 +257,30 @@ it("detects tail-only backfill gaps in team usage and prevents switched-away ada
   expect(usage.previousMonth.coverage.reported).toBe(1);
 }));
 
+it("skips one month or stops a currency until the next setting without erasing previous limits", () => inWorkspace(1, () => {
+  const bill = (month: string) => readMonthBill(month, "2027-05-01");
+  const limit = (month: string) => resolveBudgetFor(bill(month), "CNY").limitMinor;
+  setMonthlyBudget("2026-10", "CNY", 50000);
+  setMonthlyBudget("2026-11", "CNY", 80000);
+  setMonthlyBudget("2026-11", "USD", 12000);
+  setMonthlyBudget("2027-04", "CNY", 70000);
+  setMonthlyBudget("2026-11", "CNY", null);
+  expect(limit("2026-11")).toBeNull();
+  expect(limit("2026-12")).toBe(80000);
+  setMonthlyBudget("2026-12", "CNY", null);
+  expect(limit("2026-12")).toBeNull();
+  expect(effectiveBillCurrencies(bill("2027-01"))).toMatchObject([{ currency: "CNY", budgetMinor: 80000 }, { currency: "USD", budgetMinor: 12000 }]);
+  setMonthlyBudget("2027-01", "CNY", null, true);
+  expect(limit("2026-10")).toBe(50000);
+  expect(limit("2027-03")).toBeNull();
+  expect(limit("2027-04")).toBe(70000);
+  expect(resolveBudgetFor(bill("2027-03"), "USD")).toEqual({ limitMinor: 12000, inheritedFrom: "2026-11" });
+  expect(() => setMonthlyBudget("2027-01", "CNY", -1)).toThrow();
+  expect(limit("2027-03")).toBeNull();
+  setMonthlyBudget("2027-01", "CNY", 42000);
+  expect(limit("2027-03")).toBe(42000);
+}));
+
 it("exposes inherited prior-month budgets and supports restoring or permanently deleting archived subscriptions", () => inWorkspace(1, () => {
   setMonthlyBudget("2026-10", "CNY", 50000);
   const novBill = readMonthBill("2026-11", "2026-11-10");
@@ -267,9 +291,11 @@ it("exposes inherited prior-month budgets and supports restoring or permanently 
   expect(readMonthBill("2026-11", "2026-11-10").inheritedBudgets).toBeUndefined();
   expect(readMonthBill("2026-12", "2026-12-05").inheritedBudgets).toEqual([{ currency: "CNY", limitMinor: 80000, fromMonth: "2026-11" }]);
 
-  // Clearing with clearInherited removes prior inherited rows up to that month
+  // Stopping inheritance never erases history.
   setMonthlyBudget("2026-12", "CNY", null, true);
   expect(readMonthBill("2026-12", "2026-12-05").inheritedBudgets).toBeUndefined();
+  expect(resolveBudgetFor(readMonthBill("2026-11", "2026-12-05"), "CNY").limitMinor).toBe(80000);
+  expect(resolveBudgetFor(readMonthBill("2026-10", "2026-12-05"), "CNY").limitMinor).toBe(50000);
 
   // Archive -> restore -> archive -> permanently delete subscription lifecycle
   const sub = createSubscription({ ...plan, name: "Gemini 合租", currency: "CNY", priceMinor: 3500 });

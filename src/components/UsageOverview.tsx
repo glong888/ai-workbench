@@ -6,7 +6,7 @@ import { ArrowUpRight, ChartColumnIncreasing, Layers3, WalletCards } from "lucid
 import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
 import { usagePeriods, type UsageMetric, type UsagePeriod } from "@/lib/usage-analytics";
 import { formatUsageCost, formatUsageCount } from "@/lib/usage-format";
-import type { PeriodOverview, RankedAmount, UsageOverview as UsageSummary } from "@/lib/usage-overview";
+import { overviewCostStatus, type PeriodOverview, type RankedAmount, type UsageOverview as UsageSummary } from "@/lib/usage-overview";
 import styles from "./UsageOverview.module.css";
 
 const count = new Intl.NumberFormat("zh-CN");
@@ -218,7 +218,7 @@ function ModelRanking({ report, hasSub2Api }: { report: PeriodOverview; hasSub2A
     ? report.models.find((group) => group.currency === currency)?.rows
     : report.modelUsage[activeMetric]) ?? [];
   const title = `${usagePeriods[report.period]}模型排行`;
-  const hasSyncGap = hasSub2Api && report.coverage.reported < report.coverage.tracked;
+  const hasSyncGap = hasSub2Api && (report.coverage.priced < report.coverage.tracked || report.coverage.verified < report.coverage.tracked);
 
   return <section className={styles.rankPanel} aria-label={title} data-ag-spotlight="">
     <div className={styles.sectionHead}>
@@ -287,9 +287,7 @@ export function UsageOverview({ usage, billing, resources }: { usage: UsageSumma
   const report = usage.periods.find((item) => item.period === period)!;
   const hasSub2Api = usage.accountCount > 0;
   const hasAnyUsage = hasSub2Api || usage.hasGemini || usage.hasCodex || usage.hasWorkbuddy || usage.hasDsh || usage.hasPi || usage.hasGlm;
-  const apiCostSummary = report.costs.length
-    ? report.costs.map(([unit, amount]) => `${unit} ${formatUsageCost(amount)}`).join(" · ")
-    : null;
+  const apiCostSummary = [...report.costs.map(([unit, amount]) => `${unit} ${formatUsageCost(amount)}`), overviewCostStatus(report.coverage)].filter(Boolean).join(" · ");
 
   return <div className={styles.dashboard}>
     <div className={styles.primary}>
@@ -322,11 +320,12 @@ export function UsageOverview({ usage, billing, resources }: { usage: UsageSumma
               {hasSub2Api && (
                 <div>
                   <dt>API 实扣</dt>
-                  <dd>{apiCostSummary ?? "0"}</dd>
+                  <dd>{apiCostSummary}</dd>
                 </div>
               )}
             </dl>
             <UsageLeaders report={report} />
+            {report.costs.some(([unit]) => unit === "USD") && <p className={styles.caption}>中转站按原始单位显示，账单每 1 USD 记作 ¥1。</p>}
             <p className={styles.caption}>
               {shortDate(report.start)}{report.end !== report.start && ` – ${shortDate(report.end)}`} · 北京时间
               {report.activeSources.length > 0 && ` · 已汇总 ${report.activeSources.join(" / ")}`}

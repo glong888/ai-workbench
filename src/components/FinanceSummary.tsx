@@ -9,6 +9,7 @@ import {
   estimateMonthlySubscriptionsCny,
   formatMoneyDisplay,
   minorToCost,
+  resolveBudgetFor,
   toCnyRate,
   type MonthBill,
 } from "@/lib/finance";
@@ -17,14 +18,6 @@ import type { Subscription } from "@/lib/types";
 const budgetStatus = { unset: "未设预算", unknown: "待同步", ok: "预算内", near: "接近预算", limit: "已达预算", over: "已超预算" };
 const percentage = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 1 });
 const CNY_TOTAL_VIEW = "__CNY_TOTAL__";
-
-function resolveBudgetFor(bill: MonthBill, currency: string): { limitMinor: number | null; inheritedFrom: string | null } {
-  const explicit = bill.currencies.find((row) => row.currency === currency && row.budgetMinor !== null);
-  if (explicit && explicit.budgetMinor !== null) return { limitMinor: explicit.budgetMinor, inheritedFrom: null };
-  const inherited = bill.inheritedBudgets?.find((b) => b.currency === currency);
-  if (inherited) return { limitMinor: inherited.limitMinor, inheritedFrom: inherited.fromMonth };
-  return { limitMinor: null, inheritedFrom: null };
-}
 
 function buildUnifiedCnySummary(bill: MonthBill, usdRate: number) {
   let api: number | null = null;
@@ -86,7 +79,7 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
   bill: MonthBill;
   subscriptions?: Subscription[];
   home?: boolean;
-  onBudget?: (currency: string, limit: number | null, inheritedFrom?: string | null) => void;
+  onBudget?: (currency: string) => void;
   children?: ReactNode;
 }) {
   const [view, setView] = useState("");
@@ -122,8 +115,7 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
 
   const { ratio, remaining, state } = budgetMetrics(displayCost, displayBudgetMinor, isPartial);
   const budgetText = displayBudgetMinor !== null ? formatMoneyDisplay(minorToCost(displayBudgetMinor), displayCurrency) : "未设置";
-  const editTargetCurrency = isUnifiedCny ? "CNY" : activeView;
-  const editTargetBudget = resolveBudgetFor(bill, editTargetCurrency);
+  const editTargetCurrency = isUnifiedCny ? unified.budgetConvertedFrom ?? "CNY" : activeView;
 
   const monthlySubSummary = subscriptions && subscriptions.length > 0
     ? estimateMonthlySubscriptionsCny(subscriptions, bill.today, usdRate)
@@ -133,7 +125,7 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
   return <section className="panel ledger-panel" aria-label="花费和预算">
     <div className="panel-header">
       <div>
-        <h2>{home ? "本月账单与续费" : "本月花费与预算"}</h2>
+        <h2>{home ? "本月账单与续费" : `${bill.month} 花费与预算`}</h2>
         <p>{bill.start} 至 {bill.end} · 人民币优先口径</p>
       </div>
       <div className="finance-toolbar">
@@ -142,7 +134,7 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
           <button
             type="button"
             className={`button small${displayBudgetMinor === null ? " primary" : ""}`}
-            onClick={() => onBudget(editTargetCurrency, editTargetBudget.limitMinor, editTargetBudget.inheritedFrom)}
+            onClick={() => onBudget(editTargetCurrency)}
           >
             <SlidersHorizontal size={14} aria-hidden="true" />
             {displayBudgetMinor === null ? "设置月预算" : "调整预算"}
@@ -231,7 +223,7 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
                     type="button"
                     className="inline-value"
                     aria-label={`编辑 ${editTargetCurrency} 预算`}
-                    onClick={() => onBudget(editTargetCurrency, editTargetBudget.limitMinor, editTargetBudget.inheritedFrom)}
+                    onClick={() => onBudget(editTargetCurrency)}
                   >
                     {budgetText}
                   </button>

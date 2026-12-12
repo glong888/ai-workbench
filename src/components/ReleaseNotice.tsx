@@ -83,7 +83,8 @@ export function ReleaseNotice() {
   const hasNewDeploy = Boolean(initialDeployId && latestDeployId && latestDeployId !== initialDeployId);
   const hasNewReleaseInSession = Boolean(initialReleaseId !== null && releaseId > initialReleaseId);
   const needsReload = hasNewDeploy || hasNewReleaseInSession;
-  const showHotfixBanner = !showUnread && !showHistory && hasNewDeploy && dismissedDeployId !== latestDeployId;
+  const updateId = latestDeployId ?? `r${releaseId}`;
+  const showHotfixBanner = !showUnread && !showHistory && needsReload && dismissedDeployId !== updateId;
   const entries = content.data?.notes ?? [];
 
   async function close() {
@@ -100,9 +101,6 @@ export function ReleaseNotice() {
       const result = await apiRequest<{ readId: number }>(endpoint, { method: "POST", body: JSON.stringify({ releaseId: displayedId }) });
       setAcknowledged(result.readId);
       setShowHistory(false);
-      if (needsReload) {
-        window.location.reload();
-      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "未能记录已读，请重试");
     } finally {
@@ -119,7 +117,7 @@ export function ReleaseNotice() {
         <Sparkles size={16} aria-hidden="true" className="deploy-update-icon" />
         <div className="deploy-update-copy">
           <strong>发现站点新版本</strong>
-          <span>已部署最新修复（#{latestDeployId}），刷新即可应用最新界面与脚本。</span>
+          <span>请先保存正在编辑的内容，再刷新应用新版本。</span>
         </div>
         <div className="deploy-update-actions">
           <button type="button" className="button small primary" onClick={() => window.location.reload()}>
@@ -131,7 +129,7 @@ export function ReleaseNotice() {
             className="icon-button"
             aria-label="稍后提醒"
             title="稍后提醒"
-            onClick={() => setDismissedDeployId(latestDeployId)}
+            onClick={() => setDismissedDeployId(updateId)}
           >
             <X size={14} aria-hidden="true" />
           </button>
@@ -159,7 +157,7 @@ export function ReleaseNotice() {
             <button type="button" className="button" disabled={saving} onClick={() => setShowHistory(true)}>查看全部更新</button>
           )}
           <button type="button" className="button primary" disabled={saving || (unread && !entries.length)} onClick={() => void close()}>
-            {saving ? "正在保存…" : unread && needsReload ? "知道了并刷新页面" : "知道了"}
+            {saving ? "正在保存…" : "知道了"}
           </button>
         </div>
       </div>

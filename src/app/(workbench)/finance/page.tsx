@@ -11,7 +11,7 @@ import { useToast } from "@/components/ToastProvider";
 import { parseError } from "@/lib/error-handler";
 import { CURRENCY_OPTIONS } from "@/lib/connect-guides";
 import type { Subscription } from "@/lib/types";
-import { cashKinds, parseMinor, type CashEntry, type CashKind, type MonthBill, type SubscriptionCatalog } from "@/lib/finance";
+import { cashKinds, parseMinor, resolveBudgetFor, type CashEntry, type CashKind, type MonthBill, type SubscriptionCatalog } from "@/lib/finance";
 import { stepUsagePeriod } from "@/lib/usage-analytics";
 import discoverStyles from "@/app/(workbench)/discover/discover.module.css";
 
@@ -115,7 +115,7 @@ function SpendReviewSection() {
 }
 
 type Editor =
-  | { type: "budget"; currency: string; limit: number | null; inheritedFrom?: string | null }
+  | { type: "budget"; currency: string }
   | { type: "cash"; entry?: CashEntry; subscription?: Subscription };
 
 const BUDGET_PRESETS: Record<string, readonly number[]> = {
@@ -125,7 +125,7 @@ const BUDGET_PRESETS: Record<string, readonly number[]> = {
 
 export default function FinancePage() {
   const [month, setMonth] = useState("");
-  const query = useApi<(MonthBill & { catalog: SubscriptionCatalog }) | null>(`/api/finance?include=subscriptions${month ? `&month=${month}` : ""}`, null);
+  const query = useApi<(MonthBill & { catalog: SubscriptionCatalog }) | null>(`/api/finance?include=subscriptions${month ? `&month=${month}` : ""}`, null, 180_000);
   const bill = query.data;
   const [editor, setEditor] = useState<Editor | null>(null);
   const [budgetCurrency, setBudgetCurrency] = useState("CNY");
@@ -138,13 +138,18 @@ export default function FinancePage() {
   const latest = query.lastData?.today.slice(0, 7);
   const paymentCurrency = editor?.type === "cash" ? editor.entry?.currency || editor.subscription?.currency || "CNY" : "CNY";
   const canLinkPayment = paymentKind === "subscription" || paymentKind === "refund";
+  const currentBudget = bill && resolveBudgetFor(bill, budgetCurrency);
+
+  function selectBudgetCurrency(code: string) {
+    const amount = bill && resolveBudgetFor(bill, code).limitMinor;
+    setBudgetCurrency(code);
+    setBudgetAmount(amount == null ? "" : String(amount / 100));
+  }
 
   const openEditor = (next: Editor) => {
     setError(""); // 清除表单错误
     if (next.type === "budget") {
-      const code = next.currency || "CNY";
-      setBudgetCurrency(code);
-      setBudgetAmount(next.limit !== null ? String(next.limit / 100) : "");
+      selectBudgetCurrency(next.currency);
     } else {
       setPaymentKind(next.entry?.kind ?? "subscription");
     }
@@ -167,6 +172,14 @@ export default function FinancePage() {
     }
   }
 
+  function clearBudget(stop: boolean) {
+    if (!bill || saving) return;
+    const action = stop ? `从 ${bill.month} 起停止沿用 ${budgetCurrency} 预算，直到下次设置` : `仅清除 ${bill.month} 的 ${budgetCurrency} 预算，其他月份不变`;
+    if (window.confirm(`${action}？`)) {
+      void write({ action: "budget", month: bill.month, currency: budgetCurrency, limitMinor: null, clearInherited: stop }, { successMsg: action });
+    }
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving || !editor || !bill) return;
@@ -177,8 +190,8 @@ export default function FinancePage() {
         const amount = budgetAmount.trim();
         const currency = budgetCurrency.trim().toUpperCase();
         void write(
-          { action: "budget", month: bill.month, currency, limitMinor: amount ? parseMinor(amount) : null },
-          { successMsg: amount ? `${bill.month} 月 ${currency} 预算已保存` : "预算已清除" },
+          { action: "budget", month: bill.month, currency, limitMinor: parseMinor(amount) },
+          { successMsg: `${bill.month} 月 ${currency} 预算已保存` },
         );
       } else {
         const amount = value("amount");
@@ -207,7 +220,7 @@ export default function FinancePage() {
       <FinanceSummary
         bill={bill}
         subscriptions={query.lastData?.catalog.subscriptions}
-        onBudget={(currency, limit, inheritedFrom) => openEditor({ type: "budget", currency, limit, inheritedFrom })}
+        onBudget={(currency) => openEditor({ type: "budget", currency })}
       />
     )}
     <SubscriptionsPanel catalog={query.lastData?.catalog} today={query.lastData?.today} month={selected} bill={bill} loading={query.loading}
@@ -217,7 +230,7 @@ export default function FinancePage() {
       onDeletePayment={(entry) => {
         if (window.confirm(`删除“${entry.title}”的付款记录？`)) void write({ action: "removeCash", id: entry.id }, { successMsg: "付款记录已删除" });
       }} />
-    <SpendReviewSection />
+    {bill && bill.month === latest && <SpendReviewSection key={bill.month} />}
     {editor && bill && <Modal title={editor.type === "budget" ? `设置 ${bill.month} 月预算` : editor.entry ? "编辑付款" : editor.subscription ? `登记付款 · ${editor.subscription.name}` : "记一笔付款"} onClose={() => { if (!saving) setEditor(null); }}>
       <form className="form" onSubmit={submit}>
         {editor.type === "budget" ? (
@@ -225,9 +238,9 @@ export default function FinancePage() {
             <p className="secondary-text" style={{ margin: 0 }}>
               默认按人民币（¥）设置月度预算；跨入下个月若未重设，系统会自动沿用最近一次的月预算。
             </p>
-            {editor.inheritedFrom && (
+            {currentBudget?.inheritedFrom && (
               <p className="notice" style={{ margin: 0 }}>
-                当前月正在沿用 <strong>{editor.inheritedFrom}</strong> 月预算，保存后将更新为 {bill.month} 月起的新预算。
+                正在沿用 <strong>{currentBudget.inheritedFrom}</strong> 的 {budgetCurrency} 预算，保存后将从 {bill.month} 起使用新预算。
               </p>
             )}
             <div className="form-row">
@@ -236,16 +249,10 @@ export default function FinancePage() {
                 <select
                   id="budget-currency"
                   value={budgetCurrency}
-                  onChange={(e) => {
-                    const nextCode = e.target.value;
-                    setBudgetCurrency(nextCode);
-                    const explicit = bill.currencies.find((c) => c.currency === nextCode && c.budgetMinor !== null);
-                    const inherited = bill.inheritedBudgets?.find((b) => b.currency === nextCode);
-                    const nextMinor = explicit?.budgetMinor ?? inherited?.limitMinor ?? null;
-                    setBudgetAmount(nextMinor !== null ? String(nextMinor / 100) : "");
-                  }}
+                  onChange={(e) => selectBudgetCurrency(e.target.value)}
                 >
                   {CURRENCY_OPTIONS.map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}
+                  {!CURRENCY_OPTIONS.some((c) => c.code === budgetCurrency) && <option value={budgetCurrency}>{budgetCurrency}</option>}
                 </select>
               </div>
               <label className="field">
@@ -341,25 +348,13 @@ export default function FinancePage() {
           </>
         )}
         {error && <p className="notice page-error" role="alert">{error}</p>}
+        {editor.type === "budget" && currentBudget?.limitMinor != null && (
+          <div className="form-actions" style={{ flexWrap: "wrap" }}>
+            <button type="button" className="button small danger" disabled={saving} onClick={() => clearBudget(false)}>仅清除所选月</button>
+            <button type="button" className="button small danger" disabled={saving} onClick={() => clearBudget(true)}>从所选月起停止沿用</button>
+          </div>
+        )}
         <div className="form-actions">
-          {editor.type === "budget" && editor.limit !== null && (
-            <button
-              type="button"
-              className="button danger"
-              disabled={saving}
-              style={{ marginRight: "auto" }}
-              onClick={() => {
-                if (window.confirm(`清除 ${budgetCurrency} 月预算设置？`)) {
-                  void write(
-                    { action: "budget", month: bill.month, currency: budgetCurrency, limitMinor: null, clearInherited: Boolean(editor.inheritedFrom) },
-                    { successMsg: `${budgetCurrency} 预算已清除` },
-                  );
-                }
-              }}
-            >
-              清除预算
-            </button>
-          )}
           <button type="button" className="button" disabled={saving} onClick={() => setEditor(null)}>取消</button>
           <button className="button primary" disabled={saving}>{saving ? "保存中…" : "保存"}</button>
         </div>

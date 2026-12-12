@@ -1,9 +1,11 @@
 import { getDb, hasWorkspaceDb } from "@/db/client";
+import { geminiBuckets } from "@/db/gemini-buckets";
 import { getIdentityDb, getUserProfile, listWorkspaceUsers } from "@/db/identity";
 import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
 import { piConnectorEnabled } from "@/lib/pi-connector";
 import {
-  aggregateSiteModelUsage,
+  aggregateSiteModelReport,
+  type ModelComparison,
   siteModelRanges,
   type SiteModelBoardUser,
   type SiteModelUsageRecord,
@@ -40,7 +42,7 @@ interface GeminiRow {
   cost_usd: number | null;
 }
 
-function readRelayRecords(start: string, end: string, users: ReturnType<typeof listWorkspaceUsers>) {
+function readRelayRecords(start: string, end: string, users: ReturnType<typeof listWorkspaceUsers>, currentStart: string) {
   const records: SiteModelUsageRecord[] = [];
   let partialModelDays = 0;
   for (const { id } of users) {
@@ -73,7 +75,7 @@ function readRelayRecords(start: string, end: string, users: ReturnType<typeof l
         WHERE usage_date BETWEEN ? AND ?
           AND models_sampled_at IS NULL
           AND (requests > 0 OR total_tokens > 0)
-      `).get(start, end) as { count: number } | undefined;
+      `).get(currentStart, end) as { count: number } | undefined;
       partialModelDays += Number(gap?.count ?? 0);
     });
   }
@@ -190,24 +192,9 @@ function readGeminiRecords(start: string, end: string) {
   const rows = getIdentityDb().prepare(`
     SELECT user_id, model, day_str,
       SUM(requests) AS requests,
-      SUM(tokens) AS tokens,
+      SUM(total_tokens) AS tokens,
       SUM(cost_usd) AS cost_usd
-    FROM (
-      SELECT b.user_id, b.model,
-        date(b.bucket_start_ms / 1000, 'unixepoch', '+8 hours') AS day_str,
-        MAX(b.requests) AS requests,
-        MAX(b.input_tokens + b.cache_read_tokens + b.output_tokens) AS tokens,
-        MAX(b.cost_usd) AS cost_usd
-      FROM shared_quota_buckets b
-      JOIN shared_quota_pools p ON p.id = b.pool_id
-      JOIN users u ON u.id = b.user_id
-      WHERE p.archived_at IS NULL
-        AND u.disabled_at IS NULL
-        AND b.model_pool = 'gemini'
-        AND b.bucket_start_ms >= ?
-        AND b.bucket_start_ms < ?
-      GROUP BY b.user_id, b.device_id, b.bucket_start_ms, b.model
-    )
+    FROM (${geminiBuckets("team")})
     GROUP BY user_id, model, day_str
   `).all(startMs, endMs) as unknown as GeminiRow[];
   return rows.map((row): SiteModelUsageRecord => ({
@@ -228,9 +215,9 @@ export function siteModelAudience(viewerId?: number) {
   return { users, hiddenSpendIds };
 }
 
-export function readSiteModelUsage(period: UsagePeriod, date: string, today: string, audience = siteModelAudience()): SiteModelUsageReport {
-  const ranges = siteModelRanges(period, date, today);
-  const { records: relayRecords, partialModelDays } = readRelayRecords(ranges.previousStart, ranges.end, audience.users);
+export function readSiteModelUsage(period: UsagePeriod, date: string, today: string, audience = siteModelAudience(), comparison: ModelComparison = "aligned"): SiteModelUsageReport {
+  const ranges = siteModelRanges(period, date, today, comparison);
+  const { records: relayRecords, partialModelDays } = readRelayRecords(ranges.previousStart, ranges.end, audience.users, ranges.start);
   const records = [
     ...relayRecords,
     ...readCodexRecords(ranges.previousStart, ranges.end),
@@ -239,7 +226,7 @@ export function readSiteModelUsage(period: UsagePeriod, date: string, today: str
     ...(piConnectorEnabled() ? readPiRecords(ranges.previousStart, ranges.end) : []),
     ...readGeminiRecords(ranges.previousStart, ranges.end),
   ];
-  const rows = aggregateSiteModelUsage(records, { start: ranges.start, dates: ranges.dates, hiddenSpendIds: audience.hiddenSpendIds });
+  const { rows, previousTotals } = aggregateSiteModelReport(records, { ...ranges, hiddenSpendIds: audience.hiddenSpendIds });
 
   const aliases = new Map(audience.users.map(({ id, teamAlias }) => [id, teamAlias]));
   const referenced = new Set<number>();
@@ -254,5 +241,5 @@ export function readSiteModelUsage(period: UsagePeriod, date: string, today: str
     };
   });
 
-  return { period, ...ranges, rows, users, partialModelDays };
+  return { period, ...ranges, rows, previousTotals, users, partialModelDays };
 }

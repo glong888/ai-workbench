@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   aggregateSiteModelUsage,
+  aggregateSiteModelReport,
   describeDelta,
   normalizeModelKey,
   siteMetricPrevious,
@@ -28,13 +29,13 @@ describe("normalizeModelKey", () => {
 });
 
 describe("siteModelRanges", () => {
-  it("keeps calendar month boundaries and a contiguous previous month", () => {
+  it("aligns elapsed days by default, with a full period option and month-end clamping", () => {
     const ranges = siteModelRanges("month", "2026-12-06", "2026-12-06");
     expect(ranges).toMatchObject({
       start: "2026-12-01",
       end: "2026-12-06",
       previousStart: "2026-11-01",
-      previousEnd: "2026-11-30",
+      previousEnd: "2026-11-06",
     });
     expect(ranges.dates).toEqual([
       "2026-12-01",
@@ -44,6 +45,9 @@ describe("siteModelRanges", () => {
       "2026-12-05",
       "2026-12-06",
     ]);
+    expect(siteModelRanges("month", "2026-12-06", "2026-12-06", "full").previousEnd).toBe("2026-11-30");
+    expect(siteModelRanges("month", "2024-03-31", "2024-03-31").previousEnd).toBe("2024-02-29");
+    expect(siteModelRanges("week", "2026-12-08", "2026-12-08").previousEnd).toBe("2026-12-01");
   });
 
   it("uses a full Monday-start week and the week before it", () => {
@@ -60,6 +64,19 @@ describe("siteModelRanges", () => {
 });
 
 describe("aggregateSiteModelUsage", () => {
+  it("keeps retired models in the prior baseline only and excludes later days and hidden costs", () => {
+    const ranges = siteModelRanges("month", "2026-12-12", "2026-12-12");
+    const { rows, previousTotals } = aggregateSiteModelReport([
+      record({ model: "old", date: "2026-11-01", requests: 100, costAmount: 22, costCurrency: "USD" }),
+      record({ model: "active", date: "2026-11-12", requests: 100, userId: 2, costAmount: 44, costCurrency: "USD" }),
+      record({ model: "active", date: "2026-11-13", requests: 300, costAmount: 55, costCurrency: "USD" }),
+      record({ model: "active", date: "2026-12-11", requests: 200 }),
+      record({ model: "empty", date: "2026-12-12", requests: 0, tokens: 0 }),
+    ], { ...ranges, hiddenSpendIds: new Set([2]) });
+    expect(rows).toMatchObject([{ model: "active", requests: 200, previous: { requests: 100, costs: {} } }]);
+    expect(previousTotals).toMatchObject({ requests: 200, costs: { USD: 22 } });
+  });
+
   it("merges model names across sources and picks the most common spelling", () => {
     const rows = aggregateSiteModelUsage([
       record({ model: "GPT-5.3 Codex", date: "2026-12-01", requests: 10, tokens: 100, userId: 1 }),
@@ -113,7 +130,7 @@ describe("aggregateSiteModelUsage", () => {
     expect(siteMetricPrevious(row, "estimatedCost", "USD")).toBe(7);
   });
 
-  it("ignores null counters, caps member lists, and keeps top token leaders", () => {
+  it("counts active members only, caps member lists, and keeps top token leaders", () => {
     const rows = aggregateSiteModelUsage([
       record({ model: "kimi", date: "2026-12-01", requests: null, tokens: 5, userId: 1 }),
       record({ model: "kimi", date: "2026-12-01", requests: 2, tokens: null, userId: 2 }),
@@ -121,7 +138,7 @@ describe("aggregateSiteModelUsage", () => {
       record({ model: "kimi", date: "2026-12-01", requests: 0, tokens: 0, userId: 4 }),
     ], { start: "2026-12-01", dates: ["2026-12-01"], memberLimit: 2 });
 
-    expect(rows[0]).toMatchObject({ requests: 3, tokens: 6, userCount: 4 });
+    expect(rows[0]).toMatchObject({ requests: 3, tokens: 6, userCount: 3 });
     expect(rows[0]?.members.map(({ userId }) => userId)).toEqual([2, 3, 1]);
   });
 
