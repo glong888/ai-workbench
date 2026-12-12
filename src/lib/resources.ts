@@ -6,6 +6,7 @@ import type { Account } from "@/lib/types";
 import type { WorkbuddyReport } from "@/lib/workbuddy-connector";
 
 export interface Resources {
+  workspaceId?: number;
   resourceOrder: string[];
   accounts: Account[];
   sharedQuotas: HomeSharedQuotaSummary[];

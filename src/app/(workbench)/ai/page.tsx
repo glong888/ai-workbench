@@ -152,7 +152,7 @@ function AiPageInner() {
     </WorkspaceHeader>
     {accounts.error && <div className="notice page-error" role="alert">{accounts.error} <button className="button small" onClick={() => void accounts.refresh()}>重新读取</button></div>}
     <div className="page-grid">
-      <ResourceBoard data={accounts.data} refresh={accounts.refresh} onRefresh={refreshAccount} refreshing={refreshing} now={now} details={(account) => <>
+      <ResourceBoard key={accounts.data.workspaceId} data={accounts.data} refresh={accounts.refresh} onRefresh={refreshAccount} refreshing={refreshing} now={now} details={(account) => <>
         {account.adapter === "sub2api" ? <Sub2ApiDetails usage={account.sub2apiUsage} /> : account.adapter !== "glmcoding" && account.adapter !== "codex" && <div className="trend-wrap"><div className="trend-heading">最近 7 日消耗</div><UsageTrend accountId={account.id} quotaPerUnit={account.quotaPerUnit} currency={account.currency} updatedAt={account.usage?.updatedAt} /></div>}
         {account.adapter === "codex" && <>
           <p className="secondary">在运行工作台的服务器上完成设备授权。将命令里的 <code>用户名</code> 换成你的工作台登录名。</p>

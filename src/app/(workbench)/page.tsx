@@ -19,7 +19,7 @@ import discoverStyles from "./discover/discover.module.css";
 import styles from "./home.module.css";
 
 interface HomeNewsItem { id: string; sourceName: string; section: string; title: string; titleZh: string; url: string; publishedAt: string; summary: string; }
-interface Overview extends Resources { workspaceId?: number; today: string; usage: UsageSummary | null }
+interface Overview extends Resources { today: string; usage: UsageSummary | null }
 interface Ledger { workspaceId?: number; subscriptions: Subscription[]; bill: MonthBill | null }
 const emptyLedger: Ledger = { subscriptions: [], bill: null };
 
@@ -53,7 +53,7 @@ export default function HomePage() {
     </FinanceSummary>}
   </>;
 
-  const resources = <ResourceBoard data={data} now={now} refresh={refresh} onRefresh={refreshAccount} refreshing={refreshing}>
+  const resources = <ResourceBoard key={data.workspaceId} data={data} now={now} refresh={refresh} onRefresh={refreshAccount} refreshing={refreshing}>
     <section className={styles.intro} aria-label="我的额度与余额">
       <h2>接入第一个 AI 账户</h2>
       <p>接入中转站、套餐或本机同步后，就能在这里查看用量、余额和额度提醒。</p>

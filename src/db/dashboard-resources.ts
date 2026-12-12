@@ -17,6 +17,7 @@ export function readDashboardResources(includeUnpairedCodex = false): Resources 
   const dsh = dshConnectorEnabled() && readDshConnectors(userId).find(({ mode }) => mode === "local")?.report;
   const pi = piConnectorEnabled() && readPiConnectors(userId).find(({ mode }) => mode === "local")?.report;
   return {
+    workspaceId: userId,
     accounts: listAccounts(),
     resourceOrder: readResourceOrder(getSettings().resourceOrder),
     sharedQuotas: readHomeSharedQuotas(userId),
