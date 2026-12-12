@@ -54,7 +54,7 @@ function UsageRanking({ users, metric }: { users: TeamMember[]; metric: Metric }
     return <li className={styles.row} key={member.label}>
       <span className={styles.rank} aria-hidden="true">{value !== null ? actualRank : "—"}</span>
       <div className={styles.nameWrap}>
-        <div className={styles.memberName}><AvatarDisplay userId={member.userId} avatarData={member.avatarData} size="small" /><span className={styles.name}>{member.label}</span></div>
+        <div className={styles.memberName}><AvatarDisplay userId={member.userId} avatarUrl={member.avatarUrl} size="small" /><span className={styles.name}>{member.label}</span></div>
       </div>
       <span className={styles.rankingValue} title={value?.toLocaleString("zh-CN")}>{value === null ? "未报告" : formatUsageCount(value)}
         {value !== null && partial && <small>含部分未同步</small>}
@@ -129,7 +129,7 @@ function CostRanking({ users, currency, periodDays }: { users: TeamMember[]; cur
       const row = <>
         <span className={styles.rank} aria-hidden="true">{rank}</span>
         <div className={styles.nameWrap}>
-           <div className={styles.memberName}><AvatarDisplay userId={member.userId} avatarData={member.avatarData} size="small" /><span className={styles.name}>{member.label}</span></div>
+            <div className={styles.memberName}><AvatarDisplay userId={member.userId} avatarUrl={member.avatarUrl} size="small" /><span className={styles.name}>{member.label}</span></div>
           {(cost?.apiCost != null || cost?.subscriptionCost != null) && (
             <span className={styles.nameMeta}>
               {cost?.apiCost != null && <span>中转实扣 {formatCurrencyAmount(cost.apiCost, displayCurrency)}</span>}
@@ -193,7 +193,7 @@ function TeamRankings({ period, date, setToday, metric, setMetric, currencyChoic
   metric: Metric; setMetric: (value: Metric) => void;
   currencyChoice: string; setCurrencyChoice: (value: string) => void;
 }) {
-  const { data, error } = useApi<TeamReport | null>(`/api/team-usage?period=${period}${date ? `&date=${encodeURIComponent(date)}` : ""}`, null);
+  const { data, error, refresh } = useApi<TeamReport | null>(`/api/team-usage?period=${period}${date ? `&date=${encodeURIComponent(date)}` : ""}`, null, 60_000);
   const reportedToday = data?.today;
   const hasForeignCurrency = Boolean(data?.currencies.some((c) => c !== "CNY"));
   const hasAnyGemini = Boolean(data?.users.some((u) => (u.gemini?.tokens ?? 0) > 0 || (u.gemini?.requests ?? 0) > 0));
@@ -208,7 +208,7 @@ function TeamRankings({ period, date, setToday, metric, setMetric, currencyChoic
 
   // Keep the date control available while a new period is loading.
   useEffect(() => { if (reportedToday) setToday(reportedToday); }, [reportedToday, setToday]);
-  if (error && !data) return <div className="notice page-error" role="alert">{error}</div>;
+  if (error && !data) return <div className="notice page-error" role="alert">{error} <button className="button small" onClick={() => void refresh()}>重新读取</button></div>;
   if (!data) return <p className="empty" role="status">正在读取团队用量…</p>;
 
   const label = date ? ({ day: "当日", week: "当周", month: "当月" } as const)[period] : usagePeriods[period];
@@ -216,7 +216,7 @@ function TeamRankings({ period, date, setToday, metric, setMetric, currencyChoic
   const unknownPlanCurrency = data.users.reduce((total, user) => total + (user.unknownPlanCurrency ?? 0), 0);
 
   return <>
-    {error && <div className="notice page-error" role="alert">刷新失败，正在显示上次同步的排行。</div>}
+    {error && <div className="notice page-error" role="alert">刷新失败，正在显示上次同步的排行。<button className="button small" onClick={() => void refresh()}>重新读取</button></div>}
     
     <p className={styles.periodLabel}>
       {data.start}{data.start !== data.end && ` 至 ${data.end}`} · 北京时间 · {data.users.length} 位成员 · 每日 23:50 按总 Tokens 评选昨日冠军

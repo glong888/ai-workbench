@@ -13,10 +13,11 @@ import { POST as postReport } from "@/app/api/shared-quota/report/route";
 import { GET as downloadReporter } from "@/app/api/shared-quota/download/route";
 import { closeDb } from "@/db/client";
 import { closeIdentity, getIdentityDb, getTodayChampion, setLogin, updateTeamAlias } from "@/db/identity";
-import { createSharedQuotaPool, issueSharedQuotaToken, pruneSharedQuotaHistory, recordSharedQuotaReport } from "@/db/shared-quota";
+import { createSharedQuotaPool, issueSharedQuotaToken, pruneSharedQuotaHistory, readHomeSharedQuotas, readSharedQuotaPoolsForUser, readTeamGeminiUsageByUser, readUserGeminiAnalyticsDays, recordSharedQuotaReport } from "@/db/shared-quota";
+import { readSiteModelUsage } from "@/db/site-model-usage";
 import { createAccount } from "@/db/repositories";
 import { saveUsageScan } from "@/db/usage-analytics";
-import { BUCKET_MS, computeCanonicalBucketCostUsd, evaluateMemberSyncStatus, QUOTA_SYNC_LAG_GRACE_MS } from "@/lib/shared-quota";
+import { BUCKET_MS, computeCanonicalBucketCostUsd, evaluateMemberSyncStatus, quotaSnapshotStale, quotaSyncLabel, QUOTA_SYNC_LAG_GRACE_MS } from "@/lib/shared-quota";
 import { checkAndNotifyDailyChampion } from "@/lib/sync/daily-champion";
 import { CODEX_ANALYTICS_ACCOUNT_ID } from "@/lib/usage-analytics";
 import { inWorkspace } from "@/lib/workspace";
@@ -63,6 +64,62 @@ function alignBucket(ms: number) {
 }
 
 describe("shared quota pricing & attribution", () => {
+  it("keeps usage without snapshots, includes the weekly edge, and ages each quota separately", async () => {
+    const now = Date.parse("2026-12-12T04:05:00Z");
+    vi.setSystemTime(now);
+    const owner = await setLogin("summary_member", password);
+    const poolId = createSharedQuotaPool(owner, { name: "Summary" });
+    const { token } = issueSharedQuotaToken(owner, poolId);
+    const sampledAt = new Date(now).toISOString();
+    const send = (hoursAgo: number, windowKind?: "5h" | "weekly", resetHours = 0) => recordSharedQuotaReport(token, {
+      version: 1, deviceId: "fixture", sampledAt: new Date(now - hoursAgo * 3600_000).toISOString(),
+      quota: windowKind ? [{ windowKind, modelPool: "gemini", remainingPercent: 50, resetAt: new Date(now + resetHours * 3600_000).toISOString() }] : [],
+      buckets: [alignBucket(now) - 7 * 86400_000, alignBucket(now)].map(bucketStartMs => ({
+        bucketStartMs, requests: 1, modelPool: "gemini", model: "Gemini 4 Neon", inputTokens: 100, outputTokens: 10, cacheReadTokens: 0, costUsd: 0,
+      })),
+    });
+    send(0);
+    const onlyUsage = readHomeSharedQuotas(owner)[0];
+    expect(onlyUsage).toMatchObject({ active5h: null, activeWeekly: null, lastSyncedAt: sampledAt, myWeeklyRequests: 2 });
+    expect(quotaSyncLabel(onlyUsage.lastSyncedAt, onlyUsage.tokenActive, now)).toBe("客户端上报正常");
+    send(6, "5h", -2);
+    send(4, "weekly", 100);
+    send(0, "5h", 4);
+    const home = readHomeSharedQuotas(owner)[0];
+    const detail = readSharedQuotaPoolsForUser(owner)[0].modelPools[0];
+    expect(detail.history).toHaveLength(1);
+    expect(home.active5h?.myCostUsd).toBe(detail.active5h?.totalCostUsd);
+    expect(home.activeWeekly?.myCostUsd).toBe(detail.activeWeekly?.totalCostUsd);
+    expect(quotaSnapshotStale(home.active5h!.sampledAt, now)).toBe(false);
+    expect(quotaSnapshotStale(home.activeWeekly!.sampledAt, now)).toBe(true);
+    expect(readHomeSharedQuotas(owner, now + 4 * 3600_000)[0].active5h).toBeNull();
+  });
+
+  it("keeps the same complete Gemini bucket for personal, team and model totals across overlapping pools", async () => {
+    const day = "2026-12-12";
+    const now = Date.parse(`${day}T04:00:00Z`);
+    vi.setSystemTime(now);
+    const owner = await setLogin("cross_pool", password);
+    const send = (name: string, inputTokens: number, outputTokens: number, age: number, deviceId = "laptop") => {
+      const pool = createSharedQuotaPool(owner, { name });
+      const { token } = issueSharedQuotaToken(owner, pool);
+      recordSharedQuotaReport(token, {
+        version: 1, deviceId, sampledAt: new Date(now - age).toISOString(), quota: [],
+        buckets: [{ bucketStartMs: now - BUCKET_MS, requests: 1, model: "Gemini 4 Neon", modelPool: "gemini", inputTokens, outputTokens, cacheReadTokens: 0, costUsd: 0 }],
+      });
+    };
+    send("First", 100, 10, 60000);
+    send("Second", 50, 60, 0);
+    const personal = () => readUserGeminiAnalyticsDays(owner, day, day)[0];
+    const team = () => readTeamGeminiUsageByUser(day, day).get(owner)?.summary;
+    const board = () => readSiteModelUsage("day", day, day).rows[0];
+    expect(personal()).toMatchObject({ tokens: 110, requests: 1, models: [{ inputTokens: 50, outputTokens: 60 }] });
+    expect(team()).toMatchObject({ tokens: 110, requests: 1, costUsd: personal().equivalentCostUsd });
+    expect(board()).toMatchObject({ tokens: 110, requests: 1 });
+    send("Desktop", 10, 20, 0, "desktop");
+    for (const report of [personal(), team(), board()]) expect(report).toMatchObject({ requests: 2, tokens: 140 });
+  });
+
   it("preserves a full bucket when an older client resends only the moving lookback edge", async () => {
     const now = Date.now();
     const edge = alignBucket(now) - 8 * 86_400_000;

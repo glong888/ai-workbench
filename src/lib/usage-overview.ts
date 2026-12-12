@@ -348,3 +348,9 @@ export function summarizeUsage(
 
 export type UsageOverview = ReturnType<typeof summarizeUsage>;
 export type PeriodOverview = UsageOverview["periods"][number];
+
+export function overviewCostStatus({ priced, reported, tracked }: PeriodOverview["coverage"]) {
+  if (priced > 0) return priced < tracked ? "部分同步" : "";
+  if (reported > 0) return "金额未知";
+  return tracked > 0 ? "等待同步" : "暂无数据";
+}

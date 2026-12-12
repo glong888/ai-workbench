@@ -11,7 +11,7 @@ interface SettingsResponse { settings: Record<string, string>; }
 
 export default function SystemSettingsPage() {
   const isAdmin = useIsAdmin();
-  const { data, error, refresh } = useApi<SettingsResponse>("/api/settings", { settings: {} });
+  const { data, error, refresh } = useApi<SettingsResponse>("/api/settings", { settings: {} }, 0);
   const [interval, setIntervalValue] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
@@ -47,7 +47,7 @@ export default function SystemSettingsPage() {
 
   return <>
     <WorkspaceHeader area="settings" />
-    {(error || actionError) && <p className="notice page-error" role="alert">{actionError || error}</p>}
+    {(error || actionError) && <p className="notice page-error" role="alert">{actionError || error} {error && <button className="button small" onClick={() => void refresh()}>重新读取</button>}</p>}
     {message && <p className="notice page-error" role="status">{message}</p>}
     <div className="profile-layout">
       <section className="panel"><div className="panel-header"><div><h2>同步策略</h2><p>设置当前工作区的自动同步间隔。Worker 每 5 秒检查手动请求。</p></div><ShieldCheck size={20} aria-hidden="true" /></div>

@@ -668,6 +668,8 @@ select.analytics-input { max-width: min(100%, 280px); }
 
 .toast-message {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 14.5px;
   line-height: 1.5;
   color: var(--text);
@@ -727,7 +729,10 @@ select.analytics-input { max-width: min(100%, 280px); }
   .toast-container.toast-bottom-right { right: 12px; }
   .toast-container.toast-top-center,
   .toast-container.toast-bottom-center { left: 12px; right: 12px; transform: none; }
-  .toast-item { min-width: 0; }
+  .toast-item { min-width: 0; animation-name: toastFadeIn; }
+  .toast-item.toast-exit { animation-name: toastFadeOut; }
+  @keyframes toastFadeIn { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes toastFadeOut { from { opacity: 1; } to { opacity: 0; } }
   .toast-content { padding: 12px 14px; gap: 10px; }
   .toast-action { padding: 5px 10px; font-size: 13px; }
 }
@@ -1109,10 +1114,6 @@ select:focus {
     height: 64px;
   }
 
-  /* Toast移动端优化 */
-  .toast-container {
-    max-width: calc(100vw - 16px);
-  }
 }
 
 /* 可访问性增强 */

@@ -110,7 +110,8 @@ export function readMonthBill(month: string, today: string): MonthBill {
   const db = getDb();
   const cash = db.prepare(`SELECT id, paid_on AS paidOn, title, kind, currency, amount_minor AS amountMinor, subscription_id AS subscriptionId FROM cash_entries
     WHERE paid_on BETWEEN ? AND ? ORDER BY paid_on DESC, id DESC`).all(start, end) as unknown as CashEntry[];
-  const budgets = db.prepare("SELECT currency, limit_minor AS limitMinor FROM monthly_budgets WHERE month = ?").all(month)
+  const budgets = db.prepare(`SELECT currency, limit_minor AS limitMinor FROM monthly_budgets b WHERE month = ?
+    AND NOT EXISTS (SELECT 1 FROM budget_exclusions x WHERE x.month = b.month AND x.currency = b.currency)`).all(month)
     .map(({ currency, limitMinor }) => ({ currency: String(currency), limitMinor: Number(limitMinor) }));
   const explicitCurrencies = new Set(budgets.map((b) => b.currency));
   const priorRows = db.prepare(`
@@ -122,8 +123,12 @@ export function readMonthBill(month: string, today: string): MonthBill {
       WHERE month < ?
       GROUP BY currency
     ) latest ON latest.currency = b.currency AND latest.max_month = b.month
+    WHERE NOT EXISTS (
+      SELECT 1 FROM budget_exclusions x WHERE x.currency = b.currency
+        AND x.month BETWEEN b.month AND ? AND (x.stop_inheritance = 1 OR x.month = ?)
+    )
     ORDER BY b.currency
-  `).all(month);
+  `).all(month, month, month);
   const inheritedBudgets = priorRows
     .map((row) => ({ currency: String(row.currency), limitMinor: Number(row.limitMinor), fromMonth: String(row.fromMonth) }))
     .filter((row) => !explicitCurrencies.has(row.currency));
@@ -137,15 +142,23 @@ export function readMonthBill(month: string, today: string): MonthBill {
 }
 
 export function setMonthlyBudget(month: string, currency: string, limit: number | null, clearInherited = false) {
-  if (limit === null) {
-    if (clearInherited) {
-      getDb().prepare("DELETE FROM monthly_budgets WHERE month <= ? AND currency = ?").run(month, currency);
+  const db = getDb();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    if (limit === null) {
+      // A skipped explicit budget still supplies the following month's default.
+      db.prepare(`INSERT INTO budget_exclusions(month, currency, stop_inheritance) VALUES (?, ?, ?)
+        ON CONFLICT(currency, month) DO UPDATE SET stop_inheritance = excluded.stop_inheritance`)
+        .run(month, currency, Number(clearInherited));
     } else {
-      getDb().prepare("DELETE FROM monthly_budgets WHERE month = ? AND currency = ?").run(month, currency);
+      db.prepare("DELETE FROM budget_exclusions WHERE month = ? AND currency = ?").run(month, currency);
+      db.prepare(`INSERT INTO monthly_budgets VALUES (?, ?, ?)
+        ON CONFLICT(month, currency) DO UPDATE SET limit_minor = excluded.limit_minor`).run(month, currency, limit);
     }
-  } else {
-    getDb().prepare(`INSERT INTO monthly_budgets VALUES (?, ?, ?)
-      ON CONFLICT(month, currency) DO UPDATE SET limit_minor = excluded.limit_minor`).run(month, currency, limit);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
   }
 }
 

@@ -260,7 +260,7 @@ export default function SettingsPage() {
   const { data, refresh, error } = useApi<ProfileResponse>("/api/profile", {
     profile: { userId: 0, username: "", teamAlias: "", avatarData: null, notificationEmail: "", emailVerifiedAt: null, hideTeamSpend: false },
     workspace: { accounts: 0, subscriptions: 0 },
-  });
+  }, 0);
   const [alias, setAlias] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [savingPrivacy, setSavingPrivacy] = useState(false);
@@ -298,7 +298,7 @@ export default function SettingsPage() {
 
   return <ClientPage>
     <WorkspaceHeader area="settings" />
-    {error && <div className="notice page-error" role="alert">{error}</div>}
+    {error && <div className="notice page-error" role="alert">{error} <button className="button small" onClick={() => void refresh()}>重新读取</button></div>}
     <div className="profile-layout">
       <section className="panel" aria-labelledby="profile-heading">
         <div className="panel-header"><div><h2 id="profile-heading">团队资料</h2><p>团队榜使用代号展示，不公开账户名称和登录用户名。</p></div><UserRound size={21} aria-hidden="true" /></div>

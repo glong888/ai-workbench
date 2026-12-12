@@ -90,7 +90,7 @@ export function NewsAndChannels() {
     isAdmin: false,
     aiEnabled: false,
     stats: { totalSources: 0, failedSources: 0, lastOkAt: null },
-  });
+  }, 900_000);
   const libQuery = useApi<LibraryResponse>(`/api/library?mode=resources&scope=${channelScope}`, {
     scope: channelScope,
     entries: [],

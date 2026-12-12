@@ -8,7 +8,7 @@ interface PodiumMember {
   member: {
     userId: number;
     label: string;
-    avatarData?: string;
+    avatarUrl?: string;
     currentQuote?: string;
   };
   value: number;
@@ -33,7 +33,7 @@ export function PodiumDisplay({ members, metricLabel }: PodiumDisplayProps) {
         {top2 && (
           <div className={`${styles.podiumItem} ${styles.second}`} data-ag-tilt="" data-ag-tilt-max="4" data-ag-label="TOP 2">
             <div className={styles.rank}>2</div>
-            <AvatarDisplay avatarData={top2.member.avatarData} userId={top2.member.userId} size="medium" />
+            <AvatarDisplay avatarUrl={top2.member.avatarUrl} userId={top2.member.userId} size="medium" />
             <div className={styles.name}>{top2.member.label}</div>
             <div className={styles.tokens}>{formatUsageCount(top2.value)}</div>
             <div className={styles.tokensLabel}>{metricLabel}</div>
@@ -44,7 +44,7 @@ export function PodiumDisplay({ members, metricLabel }: PodiumDisplayProps) {
         <div className={`${styles.podiumItem} ${styles.first}`} data-ag-tilt="" data-ag-tilt-max="4" data-ag-label="TOP 1">
           <div className={styles.crown}>👑</div>
           <div className={styles.rank}>1</div>
-          <AvatarDisplay avatarData={top1.member.avatarData} userId={top1.member.userId} size="large" />
+          <AvatarDisplay avatarUrl={top1.member.avatarUrl} userId={top1.member.userId} size="large" />
           <div className={styles.name}>{top1.member.label}</div>
           <div className={styles.tokens}>{formatUsageCount(top1.value)}</div>
           <div className={styles.tokensLabel}>{metricLabel}</div>
@@ -61,7 +61,7 @@ export function PodiumDisplay({ members, metricLabel }: PodiumDisplayProps) {
         {top3 && (
           <div className={`${styles.podiumItem} ${styles.third}`} data-ag-tilt="" data-ag-tilt-max="4" data-ag-label="TOP 3">
             <div className={styles.rank}>3</div>
-            <AvatarDisplay avatarData={top3.member.avatarData} userId={top3.member.userId} size="medium" />
+            <AvatarDisplay avatarUrl={top3.member.avatarUrl} userId={top3.member.userId} size="medium" />
             <div className={styles.name}>{top3.member.label}</div>
             <div className={styles.tokens}>{formatUsageCount(top3.value)}</div>
             <div className={styles.tokensLabel}>{metricLabel}</div>

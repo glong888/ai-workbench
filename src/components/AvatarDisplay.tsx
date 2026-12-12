@@ -4,6 +4,7 @@ import styles from "./Avatar.module.css";
 
 interface AvatarDisplayProps {
   avatarData?: string;
+  avatarUrl?: string;
   userId: number;
   size?: "small" | "medium" | "large";
 }
@@ -16,15 +17,16 @@ const defaultAvatars = [
   { icon: Trophy, color: "#10b981" },   // 绿色
 ];
 
-export function AvatarDisplay({ avatarData, userId, size = "medium" }: AvatarDisplayProps) {
+export function AvatarDisplay({ avatarData, avatarUrl, userId, size = "medium" }: AvatarDisplayProps) {
   const sizeClass = size === "small" ? styles.small : size === "large" ? styles.large : styles.medium;
   const pixels = size === "small" ? 32 : size === "large" ? 80 : 48;
 
   // 如果有自定义头像
-  if (avatarData && avatarData.startsWith("data:image")) {
+  const src = avatarData?.startsWith("data:image") ? avatarData : avatarUrl;
+  if (src) {
     return (
       <div className={`${styles.avatar} ${sizeClass}`}>
-        <Image src={avatarData} alt="用户头像" width={pixels} height={pixels} unoptimized className={styles.image} />
+        <Image src={src} alt="用户头像" width={pixels} height={pixels} unoptimized className={styles.image} />
       </div>
     );
   }

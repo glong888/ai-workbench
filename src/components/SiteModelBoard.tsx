@@ -61,6 +61,7 @@ const emptyReport: SiteModelUsageReport = {
   end: "",
   previousStart: "",
   previousEnd: "",
+  previousTotals: null,
   dates: [],
   rows: [],
   users: [],
@@ -631,7 +632,7 @@ function MemberList({
         return (
           <div className={styles.memberRow} key={member.userId}>
             <span className={styles.memberRank}>{index + 1}</span>
-            <AvatarDisplay userId={member.userId} avatarData={profile?.avatarData} size="small" />
+            <AvatarDisplay userId={member.userId} avatarUrl={profile?.avatarUrl} size="small" />
             <span className={styles.memberName}>{profile?.label ?? `成员 ${member.userId}`}</span>
             <span className={styles.memberBar} aria-hidden="true">
               <span style={{ width: `${barPct}%` }} />
@@ -647,6 +648,7 @@ function MemberList({
 
 export function SiteModelBoard({ compactHeader = false }: { compactHeader?: boolean }) {
   const [period, setPeriod] = useState<UsagePeriod>("week");
+  const [fullComparison, setFullComparison] = useState(false);
   const [metric, setMetric] = useState<SiteModelMetric>("requests");
   const [currency, setCurrency] = useState("CNY");
   const [query, setQuery] = useState("");
@@ -657,8 +659,9 @@ export function SiteModelBoard({ compactHeader = false }: { compactHeader?: bool
   const [hoveredRowKey, setHoveredRowKey] = useState<string | null>(null);
 
   const { data, error, loading, refresh } = useApi<SiteModelUsageReport>(
-    `/api/discover/model-usage?period=${period}`,
+    `/api/discover/model-usage?period=${period}${period !== "day" && fullComparison ? "&comparison=full" : ""}`,
     emptyReport,
+    60_000,
   );
 
   const costCurrencies = useMemo(() => {
@@ -688,18 +691,9 @@ export function SiteModelBoard({ compactHeader = false }: { compactHeader?: bool
   const hasMultiDay = data.dates.length >= 2;
   const maxValue = rankedAll.length ? siteMetricValue(rankedAll[0]!, activeMetric, activeCurrency) : 0;
   const totalValue = rankedAll.reduce((sum, row) => sum + siteMetricValue(row, activeMetric, activeCurrency), 0);
-  const previousTotal = useMemo(() => {
-    let hasAny = false;
-    let sum = 0;
-    for (const row of rankedAll) {
-      const prev = siteMetricPrevious(row, activeMetric, activeCurrency);
-      if (prev !== null) {
-        hasAny = true;
-        sum += prev;
-      }
-    }
-    return hasAny ? sum : null;
-  }, [rankedAll, activeMetric, activeCurrency]);
+  const previousTotal = !data.previousTotals ? null : isSiteCostMetric(activeMetric)
+    ? siteMetricCosts(data.previousTotals, activeMetric)[activeCurrency] ?? null
+    : siteMetricValue(data.previousTotals, activeMetric);
 
   const globalDailyMax = useMemo(() => {
     let peak = 0;
@@ -758,7 +752,7 @@ export function SiteModelBoard({ compactHeader = false }: { compactHeader?: bool
           <div className={styles.headerCopy}>
             <h2><Activity size={18} style={{ color: "var(--cyan)" }} aria-hidden="true" />本站模型调用榜</h2>
             <p>
-              汇总全体成员在中转站、Codex、Gemini 与 WorkBuddy 上的真实模型调用与每日趋势。GLM 暂无模型级明细，暂未纳入。
+              汇总中转站、Codex、Gemini、WorkBuddy、DeepSeek Harness 和 Pi Agent 的模型调用。GLM 暂无模型级明细。
             </p>
           </div>
           {data.start && (
@@ -811,6 +805,10 @@ export function SiteModelBoard({ compactHeader = false }: { compactHeader?: bool
             {currencies.map((code) => <option key={code}>{code}</option>)}
           </select>
         )}
+        {period !== "day" && <select className="analytics-input" aria-label="环比范围" value={fullComparison ? "full" : "aligned"} onChange={(event) => setFullComparison(event.target.value === "full")}>
+          <option value="aligned">对比上期同期</option>
+          <option value="full">对比完整上期</option>
+        </select>}
         <label className={`library-search ${styles.searchWrap}`}>
           <Search size={15} aria-hidden="true" />
           <input
@@ -822,6 +820,7 @@ export function SiteModelBoard({ compactHeader = false }: { compactHeader?: bool
         </label>
       </div>
 
+      {data.previousStart && <p className="secondary-text" style={{ margin: 0 }}>环比基准为 {data.previousStart} 至 {data.previousEnd}（北京时间）</p>}
       {isSiteCostMetric(activeMetric) && (
         <p className="secondary-text" style={{ margin: 0 }}>
           {activeMetric === "actualCost" ? "按中转站上报的实际扣款统计。" : "按 Gemini 等效价、DeepSeek 或 Pi 本机定价估算。"}金额仅汇总对你可见的记录。

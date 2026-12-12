@@ -1074,6 +1074,16 @@ export function getUserProfile(userId: number): UserProfile {
   };
 }
 
+export function boardAvatarUrl(userId: number, avatarData: string) {
+  const version = createHash("sha256").update(avatarData).digest("hex").slice(0, 24);
+  return `/api/users/${userId}/avatar?v=${version}`;
+}
+
+export function getBoardProfile(userId: number) {
+  const { avatarData, currentQuote } = getUserProfile(userId);
+  return { avatarUrl: avatarData ? boardAvatarUrl(userId, avatarData) : undefined, currentQuote };
+}
+
 export function setUserAvatar(userId: number, avatarData: string | null): void {
   const result = identity().prepare("UPDATE users SET avatar_data = ? WHERE id = ?").run(avatarData, userId);
   if (!result.changes) throw new Error("找不到用户");

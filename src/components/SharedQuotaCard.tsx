@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { formatQuotaTime } from "@/components/CodexQuota";
 import { WeeklyQuotaReset } from "@/components/WeeklyQuotaReset";
-import { modelPoolLabels, type HomeSharedQuotaSummary } from "@/lib/shared-quota";
+import { modelPoolLabels, quotaSnapshotStale, quotaSyncLabel, type HomeSharedQuotaSummary } from "@/lib/shared-quota";
 
 function fmtUsd(value: number) {
   if (value > 0 && value < 0.01) return `$${value.toFixed(4)}`;
@@ -14,25 +14,25 @@ function fmtCny(usd: number, rate: number) {
   return cny >= 100 ? `¥${cny.toFixed(0)}` : `¥${cny.toFixed(1)}`;
 }
 
-function formatResetShort(iso: string): string {
-  const date = new Date(iso);
-  if (!Number.isFinite(date.getTime())) return "重置未知";
-  return `重置 ${date.toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}`;
-}
-
 function QuotaWindowBar({
   label,
   window,
   cnyRate,
   isSolo,
-  weeklyResetNow,
+  now,
+  weekly,
 }: {
   label: string;
-  window: NonNullable<HomeSharedQuotaSummary["active5h"]>;
+  window: HomeSharedQuotaSummary["active5h"];
   cnyRate: number;
   isSolo: boolean;
-  weeklyResetNow?: number;
+  now: number;
+  weekly?: boolean;
 }) {
+  if (!window || Date.parse(window.resetAt) <= now) return <div className="plan-row-head">
+    <span className="plan-label">{label}</span><span className="resource-status stale">暂无快照</span>
+  </div>;
+  const stale = quotaSnapshotStale(window.sampledAt, now);
   const tone = window.remainingPercent <= 15 ? " critical" : window.remainingPercent <= 35 ? " warning" : "";
   const costPair = `${fmtUsd(window.myCostUsd)} (${fmtCny(window.myCostUsd, cnyRate)})`;
   const footText = isSolo
@@ -44,19 +44,20 @@ function QuotaWindowBar({
     <div className="plan-row">
       <div className="plan-row-head">
         <span className="plan-label">{label}</span>
-        <strong className={`plan-percent${tone}`}>剩 {window.remainingPercent.toFixed(0)}%</strong>
+        <strong className={`plan-percent${stale ? " warning" : tone}`}>{stale ? "上次剩" : "剩"} {window.remainingPercent.toLocaleString("zh-CN", { maximumFractionDigits: 2 })}%</strong>
       </div>
-      <div className="plan-bar" aria-hidden="true">
+      {!stale && <div className="plan-bar" aria-hidden="true">
         <div className={`plan-bar-fill${tone}`} style={{ width: `${Math.min(100, Math.max(0, window.remainingPercent))}%` }} />
-      </div>
-      <div className="plan-row-foot">{footText}</div>
-      {weeklyResetNow === undefined ? <time className="plan-row-foot" dateTime={window.resetAt}>{formatResetShort(window.resetAt)}</time>
-        : <WeeklyQuotaReset resetAt={window.resetAt} remaining={window.remainingPercent} sampledAt={window.sampledAt ?? null} now={weeklyResetNow} />}
+      </div>}
+      {window.sampledAt && <time className={`resource-status${stale ? " stale" : ""}`} dateTime={window.sampledAt}>{stale ? "快照已过期" : "快照更新"} · {formatQuotaTime(window.sampledAt)}</time>}
+      {!stale && <div className="plan-row-foot">{footText}</div>}
+      {!weekly ? <time className="plan-row-foot" dateTime={window.resetAt}>{formatQuotaTime(window.resetAt)} 重置（北京时间）</time>
+        : <WeeklyQuotaReset resetAt={window.resetAt} remaining={stale ? null : window.remainingPercent} sampledAt={window.sampledAt} now={now} />}
     </div>
   );
 }
 
-export function SharedQuotaCard({ pool, weeklyResetNow }: { pool: HomeSharedQuotaSummary; weeklyResetNow?: number }) {
+export function SharedQuotaCard({ pool, weeklyResetNow: now }: { pool: HomeSharedQuotaSummary; weeklyResetNow: number }) {
   const isSolo = pool.memberCount <= 1;
   const incomplete = !isSolo && Boolean((pool.active5h && !pool.active5h.isComplete) || (pool.activeWeekly && !pool.activeWeekly.isComplete));
   return (
@@ -68,21 +69,16 @@ export function SharedQuotaCard({ pool, weeklyResetNow }: { pool: HomeSharedQuot
             {isSolo ? "Antigravity 个人独享" : "Antigravity 共享套餐"} · {modelPoolLabels[pool.modelPool]}
           </div>
         </div>
-        <Link className="text-link" href="/ai/quota">{isSolo ? "用量详情" : "分摊详情"} <ArrowUpRight size={14} /></Link>
+        <Link className="text-link" href={`/ai/quota?pool=${pool.poolId}`}>{isSolo ? "用量详情" : "分摊详情"} <ArrowUpRight size={14} /></Link>
       </div>
-      {pool.active5h || pool.activeWeekly ? (
-        <div className="resource-windows">
-          {pool.active5h && <QuotaWindowBar label="5 小时额度" window={pool.active5h} cnyRate={pool.cnyRate} isSolo={isSolo} />}
-          {pool.activeWeekly && <QuotaWindowBar label="周额度" window={pool.activeWeekly} cnyRate={pool.cnyRate} isSolo={isSolo} weeklyResetNow={weeklyResetNow} />}
-        </div>
-      ) : (
-        <p className="resource-sub">
-          {isSolo ? "个人额度池已创建，等待本机同步客户端上报额度与用量" : "已加入共享池，等待客户端上报总池额度与用量"}
-        </p>
-      )}
+      <div className="resource-windows">
+        <QuotaWindowBar label="5 小时额度" window={pool.active5h} cnyRate={pool.cnyRate} isSolo={isSolo} now={now} />
+        <QuotaWindowBar label="周额度" window={pool.activeWeekly} cnyRate={pool.cnyRate} isSolo={isSolo} now={now} weekly />
+      </div>
+      {!pool.activeWeekly && pool.myWeeklyRequests > 0 && <p className="resource-sub">用量已同步 · 近 7 天 {pool.myWeeklyRequests.toLocaleString("zh-CN")} 次请求</p>}
       <div className="resource-footer">
         <span className="resource-status">
-          {pool.sampledAt ? `采样于 ${formatQuotaTime(pool.sampledAt)}` : "等待额度快照"}
+          {quotaSyncLabel(pool.lastSyncedAt, pool.tokenActive, now)}{pool.lastSyncedAt && ` · ${formatQuotaTime(pool.lastSyncedAt)}`}
         </span>
         {incomplete && <span className="resource-status stale">含未同步成员 · 待校准</span>}
       </div>
