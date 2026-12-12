@@ -5,6 +5,46 @@ export const PRICING_CATEGORIES = ["chat", "coding", "multimodal", "search"] as 
 export type PricingCategory = (typeof PRICING_CATEGORIES)[number];
 
 export type RadarSyncKey = "leaderboard" | "releases" | "priceai";
+export type RadarScope = RadarSyncKey | LeaderboardCategory | "all";
+
+export const BOARD_SOURCES = {
+  aa: { label: "Artificial Analysis", href: "https://artificialanalysis.ai/leaderboards/models" },
+  router: { label: "AA · OpenRouter 收录", href: "https://openrouter.ai/models" },
+  openlm: { label: "OpenLM Arena +", href: "https://openlm.ai/chatbot-arena/" },
+  legacy: { label: "历史快照", href: "" },
+} as const;
+export type BoardProvider = keyof typeof BOARD_SOURCES;
+export const BOARD_PROVIDERS: Record<LeaderboardCategory, BoardProvider[]> = {
+  text: ["aa", "router", "openlm"], code: ["aa", "openlm"], vision: ["openlm"],
+};
+
+export interface BoardSnapshot {
+  category: LeaderboardCategory;
+  provider: BoardProvider;
+  attemptedAt: string | null;
+  checkedAt: string | null;
+  sourceAt: string | null;
+  changedAt: string | null;
+  error: string;
+  rows: LeaderboardEntry[];
+}
+
+export type BoardStatus = Omit<BoardSnapshot, "rows">;
+
+export function boardHealth(board: BoardStatus, now: number) {
+  if (board.error || board.provider === "legacy") return "同步异常";
+  if (!board.checkedAt) return "等待同步";
+  if (now - Date.parse(board.checkedAt) > 6 * 3600_000) return "检查延迟";
+  if (board.sourceAt && now - Date.parse(board.sourceAt) > 7 * 86400_000) return "来源较旧";
+  if (board.changedAt && now - Date.parse(board.changedAt) > 7 * 86400_000) return "近期无变化";
+  return "已检查";
+}
+
+export function boardMetric(provider: BoardProvider, category: LeaderboardCategory) {
+  if (provider === "openlm") return "Elo";
+  if (provider === "legacy") return "分数";
+  return category === "code" ? "FrontierCode-AA 2.0" : "智能指数";
+}
 
 export interface LeaderboardEntry {
   category: LeaderboardCategory;
@@ -14,6 +54,8 @@ export interface LeaderboardEntry {
   license: string;
   rank: number;
   prevRank: number | null;
+  isNew?: boolean;
+  modelId?: string;
   score: number | null;
   ci: number | null;
   votes: number | null;
@@ -26,6 +68,7 @@ export interface LeaderboardEntry {
 
 export interface ModelReleaseEntry {
   modelId: string;
+  canonicalSlug?: string;
   name: string;
   vendor: string;
   releasedAt: string;
@@ -37,6 +80,10 @@ export interface ModelReleaseEntry {
   sourceUrl: string;
   firstSeenAt: string;
   updatedAt: string;
+}
+
+export interface ModelReleaseGroup extends ModelReleaseEntry {
+  variants: ModelReleaseEntry[];
 }
 
 export interface SubscriptionPriceEntry {
@@ -68,9 +115,9 @@ export interface RadarSyncStatus {
 }
 
 export const LEADERBOARD_CATEGORY_META: Record<LeaderboardCategory, { label: string; desc: string }> = {
-  text: { label: "综合最强", desc: "Chatbot Arena 盲测 Elo / Artificial Analysis 综合能力排行（对话、推理与知识）" },
-  code: { label: "编程最强", desc: "Chatbot Arena Coding Elo / 工程编程专项排行（代码生成、排错与重构）" },
-  vision: { label: "图像与多模态", desc: "Chatbot Arena 视觉理解 Elo / 文生图排行（识图、图表推理与多模态）" },
+  text: { label: "综合能力", desc: "对话、推理与知识" },
+  code: { label: "编程能力", desc: "代码生成、排错与重构" },
+  vision: { label: "视觉理解", desc: "识图、图表推理与多模态" },
 };
 
 export const PRICING_CATEGORY_META: Record<PricingCategory, { label: string }> = {
@@ -375,6 +422,10 @@ export const CHINESE_VENDORS = new Set([
   "01.AI",
   "Xiaomi",
 ]);
+
+export function isChineseModel(vendor: string, name: string): boolean {
+  return CHINESE_VENDORS.has(vendor) || /deepseek|qwen|glm|kimi|minimax|doubao|hunyuan|ernie|step-|baichuan/i.test(name);
+}
 
 export function normalizeModelMatchKey(raw: string): string {
   return raw

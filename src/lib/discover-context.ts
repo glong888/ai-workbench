@@ -19,7 +19,7 @@ import { ANALYTICS_TIMEZONE } from "@/lib/usage-analytics";
 import { workbuddyConnectorEnabled } from "@/lib/workbuddy-connector";
 import { inWorkspace } from "@/lib/workspace";
 import { sanitizeExternalHref } from "@/lib/ai-catalog";
-import type { LeaderboardCategory } from "@/lib/ai-radar";
+import type { BoardStatus, LeaderboardCategory } from "@/lib/ai-radar";
 
 export interface OwnedStackSummary {
   ownedToolIds: string[];
@@ -62,6 +62,10 @@ export interface SharedDiscoverPulse {
   today: string;
   radarTopKey: string;
   leaderboards: Record<LeaderboardCategory, CompactLeaderboardItem[]>;
+  boardStatus?: Record<LeaderboardCategory, BoardStatus>;
+  recentModels?: Array<{ name: string; vendor: string; releasedAt: string; modelId: string }>;
+  modelsCheckedAt?: string | null;
+  modelsError?: string;
   latestRelease: { name: string; vendor: string; releasedAt: string } | null;
   prices: CompactPriceItem[];
   teamHotModels: TeamHotModelItem[];
@@ -374,9 +378,8 @@ export function readSharedDiscoverPulse(nowMs = Date.now()): SharedDiscoverPulse
   };
 
   const radarTopKey = [
-    leaderboards.text[0]?.modelName ?? "",
-    leaderboards.code[0]?.modelName ?? "",
-    leaderboards.vision[0]?.modelName ?? "",
+    ...Object.values(radar.defaults).map(board => `${board.provider}:${board.changedAt ?? ""}`),
+    ...Object.values(leaderboards).map(rows => rows[0]?.modelName ?? ""),
   ].join("|");
 
   const firstRelease = radar.releases[0] ?? null;
@@ -424,10 +427,15 @@ export function readSharedDiscoverPulse(nowMs = Date.now()): SharedDiscoverPulse
     latestDigest = null;
   }
 
+  const modelsStatus = radar.syncStatuses.find(s => s.sourceKey === "releases");
   const data: SharedDiscoverPulse = {
     today,
     radarTopKey,
     leaderboards,
+    boardStatus: radar.defaults,
+    recentModels: radar.releases.map(({ name, vendor, releasedAt, modelId }) => ({ name, vendor, releasedAt, modelId })),
+    modelsCheckedAt: modelsStatus?.lastOkAt,
+    modelsError: modelsStatus?.lastError,
     latestRelease,
     prices,
     teamHotModels,

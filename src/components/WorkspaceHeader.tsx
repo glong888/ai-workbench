@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { useIsAdmin } from "@/components/AdminContext";
 import { workspaces, type Workspace } from "@/lib/navigation";
 
-export function WorkspaceHeader({ area, children }: { area: Workspace; children?: ReactNode }) {
+export function WorkspaceHeader({ area, children, activeHref }: { area: Workspace; children?: ReactNode; activeHref?: string }) {
   const pathname = usePathname();
   const router = useRouter();
   const isAdmin = useIsAdmin();
@@ -21,9 +21,9 @@ export function WorkspaceHeader({ area, children }: { area: Workspace; children?
         {children && <div className="workspace-actions">{children}</div>}
       </div>
       {visibleViews.length > 0 && (
-        <nav className={`workspace-views${connectors.length ? " workspace-views-ai" : ""}`} aria-label={`${label}栏目`}>
+        <nav className={`workspace-views${connectors.length ? " workspace-views-ai" : ""}${area === "discover" ? " workspace-discover" : ""}`} aria-label={`${label}栏目`}>
           {visibleViews.map((view) => (
-            <Link href={view.href} key={view.href} className={view.connector ? "workspace-connector-link" : undefined} aria-current={pathname === view.href ? "page" : undefined}>
+            <Link href={view.href} key={view.href} className={view.connector ? "workspace-connector-link" : undefined} aria-current={(activeHref ?? pathname) === view.href ? "page" : undefined}>
               {view.label}
             </Link>
           ))}

@@ -28,7 +28,8 @@ import { apiRequest, useApi } from "@/components/ClientPage";
 import { Modal } from "@/components/Modal";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import type { NewsSource } from "@/db/news";
-import type { RadarSyncStatus } from "@/lib/ai-radar";
+import { LEADERBOARD_CATEGORIES, LEADERBOARD_CATEGORY_META, type BoardStatus, type RadarScope, type RadarSyncStatus } from "@/lib/ai-radar";
+import { BoardDetails } from "@/components/RadarDetails";
 import type { FeedbackCounts, FeedbackRecord } from "@/lib/feedback";
 import type { SurveyListResponse } from "@/lib/survey";
 import { SITE_AI_PRESETS, type SiteAiPreset } from "@/lib/site-ai-presets";
@@ -458,7 +459,8 @@ function AdminConsole() {
   });
   const siteAiApi = useApi<SiteAiAdminResponse | null>(section === "admin-site-ai" ? "/api/site-ai/config" : null, null);
   const sourcesApi = useApi<{ sources: NewsSource[] }>(section === "admin-feeds" ? "/api/news/sources" : null, { sources: [] });
-  const radarApi = useApi<{ syncStatuses: RadarSyncStatus[] }>(section === "admin-radar" ? "/api/discover/radar" : null, { syncStatuses: [] });
+  const radarApi = useApi<{ nowIso: string; syncStatuses: RadarSyncStatus[]; boardStatuses: (BoardStatus & { count: number; selected: boolean })[] }>(
+    section === "admin-radar" ? "/api/discover/radar?view=status" : null, { nowIso: "", syncStatuses: [], boardStatuses: [] });
 
   const [createOpen, setCreateOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -663,7 +665,7 @@ function AdminConsole() {
     }
   }
 
-  async function handleSyncRadar() {
+  async function handleSyncRadar(scope: RadarScope = "all") {
     if (syncingRadar) return;
     setSyncingRadar(true);
     setBanner("");
@@ -671,16 +673,18 @@ function AdminConsole() {
     try {
       const res = await apiRequest<{
         summary: {
-          leaderboard?: { ok: boolean; count: number; error?: string };
+          leaderboard?: { ok: boolean; count: number; error?: string; partial?: boolean };
           releases?: { ok: boolean; count: number; newlyAdded: number; error?: string };
           priceai?: { ok: boolean; count: number; error?: string };
         };
-      }>("/api/discover/radar", { method: "POST", body: JSON.stringify({ action: "sync", scope: "all" }) });
+      }>("/api/discover/radar?view=status", { method: "POST", body: JSON.stringify({ action: "sync", scope }) });
       await radarApi.refresh();
       const s = res.summary;
-      setBanner(
-        `AI 榜单与比价同步完成：榜单 ${s.leaderboard?.count ?? 0} 条 · 新模型 ${s.releases?.count ?? 0} 款（新增 ${s.releases?.newlyAdded ?? 0}）· PriceAI 比价 ${s.priceai?.count ?? 0} 项。`,
-      );
+      setBanner([
+        s.leaderboard && (s.leaderboard.error || `榜单 ${s.leaderboard.count} 条${s.leaderboard.partial ? "（部分来源异常）" : ""}`),
+        s.releases && (s.releases.ok ? `目录 ${s.releases.count} 条（新增 ${s.releases.newlyAdded}）` : "模型目录同步失败"),
+        s.priceai && (s.priceai.ok ? `PriceAI ${s.priceai.count} 项` : "PriceAI 同步失败"),
+      ].filter(Boolean).join(" · "));
     } catch (cause) {
       setErr(cause instanceof Error ? cause.message : "榜单同步失败");
     } finally {
@@ -1023,7 +1027,7 @@ function AdminConsole() {
           <div style={{ minWidth: 0 }}>
             <h2 id="admin-radar-heading">AI 榜单、新模型与 PriceAI 比价同步</h2>
             <p className={styles.cardSub}>
-              后台每 4 小时自动同步 LMArena 能力榜、OpenRouter 新上线模型目录与 PriceAI（priceai.cc）订阅行情。
+              默认每小时检查模型目录，每 2 小时检查各榜，每 4 小时检查比价。来源异常时自动重试。
             </p>
           </div>
           <div className={styles.actionRow}>
@@ -1035,7 +1039,20 @@ function AdminConsole() {
           </div>
         </div>
         <div className={styles.matchList}>
-          {radarApi.data.syncStatuses.map((st) => (
+          {LEADERBOARD_CATEGORIES.map(category => (
+            <div className={styles.sourceRow} key={category}>
+              <div className={styles.sourceInfo}>
+                <strong>{LEADERBOARD_CATEGORY_META[category].label}</strong>
+                {radarApi.data.boardStatuses.filter(b => b.category === category).map(board => (
+                  <div key={board.provider}>{board.selected && <small>当前展示 · {board.count} 条</small>}
+                    <BoardDetails board={board} now={Date.parse(radarApi.data.nowIso)} />
+                  </div>
+                ))}
+              </div>
+              <button className="button small" disabled={syncingRadar} onClick={() => void handleSyncRadar(category)}>同步{LEADERBOARD_CATEGORY_META[category].label}榜</button>
+            </div>
+          ))}
+          {radarApi.data.syncStatuses.filter(st => st.sourceKey !== "leaderboard").map((st) => (
             <div key={st.sourceKey} className={styles.sourceRow}>
               <div className={styles.sourceInfo}>
                 <strong>
@@ -1049,6 +1066,7 @@ function AdminConsole() {
                   {st.lastError ? ` · 提示：${st.lastError}` : ""}
                 </span>
               </div>
+              <button className="button small" disabled={syncingRadar} onClick={() => void handleSyncRadar(st.sourceKey)}>单独同步</button>
             </div>
           ))}
         </div>

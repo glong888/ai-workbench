@@ -101,6 +101,7 @@ function identity() {
   ensureColumn("news_items", "content_json", "TEXT NOT NULL DEFAULT ''");
   db.exec("BEGIN IMMEDIATE");
   try {
+    ensureColumn("ai_model_releases", "canonical_slug", "TEXT NOT NULL DEFAULT ''");
     const addedChampionNotifiedAt = ensureColumn("daily_champions", "notified_at", "TEXT");
     ensureColumn("daily_champions", "notify_lease_until", "INTEGER");
     ensureColumn("daily_champions", "notify_claim_token", "TEXT");

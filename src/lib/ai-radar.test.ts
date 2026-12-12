@@ -2,8 +2,9 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { readAiRadarPayload } from "@/db/ai-radar";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readAiRadarPayload, upsertModelReleases } from "@/db/ai-radar";
+import { releaseStartDay, relativeDay, shanghaiDay } from "@/lib/model-timeline";
 import { closeIdentity, setLogin } from "@/db/identity";
 import { AntiBotGateError } from "@/lib/ai-radar-fetch";
 import {
@@ -29,6 +30,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   closeIdentity();
   for (const [k, v] of Object.entries(prevEnv)) {
     if (v === undefined) delete process.env[k];
@@ -210,8 +212,39 @@ describe("AI radar parsers", () => {
   });
 });
 
+function openLmPage(first: string, date = "2026-12-10", vision = true) {
+  const names = [first, first === "Claude Opus 5.5" ? "Gemini 4 Carbon" : "Claude Opus 5.5", "Three", "Four", "Five", "Six"];
+  return `<meta property="article:modified_time" content="${date}T00:00:00Z"><table>
+    <tr><th>Model</th><th>Arena Elo</th><th>Coding</th><th>${vision ? "Vision" : "Unrelated"}</th></tr>
+    ${names.map((name, index) => `<tr><td>${name}</td><td>${1500 - index}</td><td>${1400 - index}</td><td>1200</td></tr>`).join("")}</table>`;
+}
+
 describe("AI radar sync orchestration & SQLite persistence", () => {
-  it("syncs releases, leaderboards with CDN fallback & rank deltas, and PriceAI while handling anti-bot gracefully", async () => {
+  it("preserves the last complete directory when the provider returns one page or drops most rows", async () => {
+    vi.setSystemTime(new Date("2026-12-12T08:00:00Z"));
+    const models = Array.from({ length: 10 }, (_, i) => ({ id: `test/model-${i}`, created: 1796300000 }));
+    const sync = (body: unknown) => syncAiRadar("releases", { fetcher: async url => ({
+      url, status: 200, contentType: "application/json", body: JSON.stringify(body),
+    }) });
+    await sync({ data: models, total_count: 10 });
+    const previous = readAiRadarPayload();
+    vi.setSystemTime(new Date("2026-12-12T09:00:00Z"));
+    for (const partial of [
+      { data: models.slice(0, 9), total_count: 10 },
+      { data: models.slice(0, 9), links: { next: "/next" } },
+      { data: models.slice(0, 1) },
+    ]) {
+      expect((await sync(partial)).releases?.ok).toBe(false);
+      const current = readAiRadarPayload();
+      expect(current.releases).toEqual(previous.releases);
+      expect(current.syncStatuses.find(s => s.sourceKey === "releases")).toMatchObject({
+        lastOkAt: previous.nowIso, lastError: "OpenRouter 目录不完整", itemCount: 10,
+      });
+    }
+  });
+
+  it("keeps independent scores, context, rank movement and last usable prices when a provider fails", async () => {
+    vi.setSystemTime(new Date("2026-12-12T08:00:00Z"));
     let runNumber = 1;
     const mockFetcher: RadarFetcher = async (url) => {
       if (url.includes("openrouter.ai")) {
@@ -239,27 +272,8 @@ describe("AI radar sync orchestration & SQLite persistence", () => {
         return { url, status: 200, contentType: "application/json", body: JSON.stringify({ data: models }) };
       }
 
-      // Simulate primary OpenLM & AA live pages failing so jsDelivr/Arena fallback chain is exercised!
-      if (url.includes("openlm.ai") || url.includes("artificialanalysis.ai")) {
-        throw new Error("primary unavailable in fallback test");
-      }
-      if (url.includes("EvanZhouDev/ai-model-index") && runNumber === 1) {
-        throw new Error("timeout");
-      }
-      if (url.includes("latest.json")) {
-        return { url, status: 200, contentType: "application/json", body: JSON.stringify({ date: "2026-12-04" }) };
-      }
-      if (url.includes("arena-ai-leaderboards") || url.includes("ai-model-index")) {
-        const models = runNumber === 1
-          ? [
-              { rank: 1, model: "gemini-4-carbon", vendor: "Google", score: 1528, ci: 7, votes: 14000 },
-              { rank: 2, model: "claude-opus-5-5", vendor: "Anthropic", score: 1515, ci: 8, votes: 12000 },
-            ]
-          : [
-              { rank: 1, model: "claude-opus-5-5", vendor: "Anthropic", score: 1532, ci: 7, votes: 15000 },
-              { rank: 2, model: "gemini-4-carbon", vendor: "Google", score: 1528, ci: 7, votes: 14500 },
-            ];
-        return { url, status: 200, contentType: "application/json", body: JSON.stringify({ models }) };
+      if (url.includes("openlm.ai")) {
+        return { url, status: 200, contentType: "text/html", body: openLmPage(runNumber === 1 ? "Gemini 4 Carbon" : "Claude Opus 5.5") };
       }
 
       if (url.includes("priceai.cc")) {
@@ -287,7 +301,7 @@ describe("AI radar sync orchestration & SQLite persistence", () => {
     // Leaderboard row automatically joins OpenRouter context length & pricing!
     expect(payload1.leaderboards.text[0]).toMatchObject({
       rank: 1,
-      modelName: "gemini-4-carbon",
+      modelName: "Gemini 4 Carbon",
       contextLength: 1000000,
       promptPricePerM: 4,
       prevRank: null,
@@ -306,9 +320,74 @@ describe("AI radar sync orchestration & SQLite persistence", () => {
     expect(payload2.leaderboards.text[0]).toMatchObject({
       rank: 1,
       prevRank: 2,
-      modelName: "claude-opus-5-5",
+      modelName: "Claude Opus 5.5",
     });
     // Previously synced PriceAI offer and official baseline are preserved even when anti-bot triggers!
     expect(payload2.prices.find((p) => p.slug === "chatgpt_plus")?.channelLowCny).toBe(119);
+    vi.setSystemTime(new Date("2026-12-12T10:00:00Z"));
+    await syncAiRadar("text", { fetcher: mockFetcher });
+    const third = readAiRadarPayload();
+    expect(third.leaderboards.text[0].prevRank).toBe(2);
+    expect(third.defaults.text.changedAt).toBe(payload2.defaults.text.changedAt);
+    expect(third.defaults.text.checkedAt).not.toBe(payload2.defaults.text.checkedAt);
+    expect(third.defaults.code.checkedAt).toBe(payload2.defaults.code.checkedAt);
+  });
+
+  it("reports missing categories and source date regressions without overwriting valid rankings", async () => {
+    vi.setSystemTime(new Date("2026-12-12T08:00:00Z"));
+    let body = openLmPage("First");
+    const fetcher: RadarFetcher = async url => {
+      if (!url.includes("openlm")) throw Error();
+      return { url, status: 200, contentType: "text/html", body };
+    };
+    await syncAiRadar("leaderboard", { fetcher });
+    body = openLmPage("New", "2026-12-11", false);
+    expect((await syncAiRadar("leaderboard", { fetcher })).leaderboard).toMatchObject({ ok: false, partial: true, count: 12 });
+    const data = readAiRadarPayload();
+    expect(data.leaderboards.vision[0].modelName).toBe("First");
+    expect(data.defaults.vision.error).toBeTruthy();
+    expect(data.leaderboards.text[0]).toMatchObject({ modelName: "New", isNew: true });
+    body = openLmPage("Old", "2026-12-09");
+    expect((await syncAiRadar("text", { fetcher })).leaderboard?.ok).toBe(false);
+    expect(readAiRadarPayload().leaderboards.text[0].modelName).toBe("New");
+  });
+
+  it("uses the OpenRouter subset for intelligence when AA times out and keeps Elo independent", async () => {
+    vi.setSystemTime(new Date("2026-12-12T08:00:00Z"));
+    const fetcher: RadarFetcher = async url => {
+      if (url.includes("artificialanalysis")) throw Error();
+      if (url.includes("openlm")) return { url, status: 200, contentType: "text/html", body: openLmPage("First") };
+      const data = Array.from({ length: 6 }, (_, i) => ({ id: `test/model-${i}`, name: `Model ${i}`, created: 1796300000,
+        benchmarks: { artificial_analysis: { intelligence_index: 80 - i } } }));
+      return { url, status: 200, contentType: "application/json", body: JSON.stringify({ data: [...data, { ...data[0], id: "test/model-0:batch" }] }) };
+    };
+    expect((await syncAiRadar("leaderboard", { fetcher })).leaderboard).toMatchObject({ ok: true, partial: true });
+    const data = readAiRadarPayload();
+    expect(data.defaults.text.provider).toBe("router");
+    expect(data.leaderboards.text).toHaveLength(6);
+    expect(data.leaderboards.text[0]).toMatchObject({ score: 80, isNew: false });
+    expect(data.boards.find(b => b.provider === "openlm" && b.category === "text")?.rows[0].score).toBe(1500);
+    expect(data.defaults.code.provider).toBe("openlm");
+  });
+
+  it("retains the full rolling calendar window, merges variants, and still prices models outside it", async () => {
+    const now = "2026-04-30T05:00:00.000Z";
+    vi.setSystemTime(new Date(now));
+    expect(releaseStartDay("2024-04-30")).toBe("2024-02-29");
+    expect(releaseStartDay("2026-01-31")).toBe("2025-11-30");
+    expect(relativeDay("2026-04-30", shanghaiDay("2026-04-29T15:59:59Z"))).toBe("昨天");
+    const row = (id: string, time: string) => ({ id, name: id.split("/")[1], created: Date.parse(time) / 1000, pricing: { prompt: "0.000004" } });
+    const parsed = parseOpenRouterModelsJson({ data: [
+      row("test/First", "2026-02-27T15:59:59Z"), row("test/First:free", now), row("test/future", "2026-05-01T00:00:00Z"),
+      row("test/edge", "2026-02-27T16:00:00Z"), row("test/edge:batch", now),
+      ...Array.from({ length: 260 }, (_, i) => row(`test/m${i}`, now)),
+    ] });
+    upsertModelReleases(parsed, now);
+    await syncAiRadar("vision", { fetcher: async url => ({ url, status: 200, contentType: "text/html", body: openLmPage("First", "2026-04-29") }) });
+    const data = readAiRadarPayload(now);
+    expect(data.releases).toHaveLength(261);
+    expect(data.releases.at(-1)?.variants.map(row => row.modelId)).toEqual(["test/edge", "test/edge:batch"]);
+    expect(data.leaderboards.vision[0].promptPricePerM).toBe(4);
+    expect(readAiRadarPayload("2026-04-30T16:00:00Z").releases).toHaveLength(260);
   });
 });

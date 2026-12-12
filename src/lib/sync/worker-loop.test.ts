@@ -46,6 +46,26 @@ afterEach(() => {
 });
 
 describe("Worker loop reliability, ordering, recovery, and pruning", () => {
+  it("retries only a degraded leaderboard with backoff, independently of hourly models and four-hour prices", async () => {
+    vi.stubEnv("AIW_RADAR_SYNC_INTERVAL_MINUTES", "");
+    const start = Date.parse("2026-12-12T02:00:00Z");
+    let clock = start;
+    const calls: string[] = [];
+    const loop = createWorkerLoop({
+      now: () => clock,
+      syncRadar: async scope => {
+        calls.push(scope);
+        return { releases: { ok: true, count: 5, newlyAdded: 0 }, priceai: { ok: true, count: 1 },
+          leaderboard: { ok: true, count: 20, partial: calls.length < 3 } };
+      },
+    });
+    for (const minute of [0, 9, 10, 20, 30, 60, 120, 150]) {
+      clock = start + minute * 60_000;
+      await loop.tick();
+    }
+    expect(calls).toEqual(["all", "leaderboard", "leaderboard", "releases", "releases", "leaderboard"]);
+  });
+
   it("sends champion mail to the member's configured mailbox and skips members without one", async () => {
     const send = vi.spyOn(email, "sendChampionNotification").mockResolvedValue(undefined);
     const date = "2026-12-05";

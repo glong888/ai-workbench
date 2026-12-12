@@ -2396,10 +2396,10 @@ export function buildAdvisorAiPrompts(
 
   const radarLines: string[] = [];
   if (pulse) {
-    radarLines.push(`- 实时综合榜 Top 5：${formatBoard(pulse.leaderboards.text)}`);
-    radarLines.push(`- 实时编程榜 Top 5：${formatBoard(pulse.leaderboards.code)}`);
+    radarLines.push(`- 综合榜 Top 5：${formatBoard(pulse.leaderboards.text)}`);
+    radarLines.push(`- 编程榜 Top 5：${formatBoard(pulse.leaderboards.code)}`);
     if (hasGoal(intent, "creative") || pulse.leaderboards.vision.length > 0 && /图|视频|多模态|视觉/.test(safeQuery)) {
-      radarLines.push(`- 实时视觉/多模态榜 Top 5：${formatBoard(pulse.leaderboards.vision)}`);
+      radarLines.push(`- 视觉理解榜 Top 5：${formatBoard(pulse.leaderboards.vision)}`);
     }
     // Map raw model strings strictly to canonical public leaderboard names or exact known public IDs;
     // never forward arbitrary internal deployment aliases or custom namespaces to external Site AI.
