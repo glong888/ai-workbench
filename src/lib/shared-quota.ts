@@ -283,6 +283,9 @@ export interface HomeSharedQuotaSummary {
   poolId: number;
   poolName: string;
   memberCount: number;
+  lastSyncedAt: string | null;
+  tokenActive: boolean;
+  myWeeklyRequests: number;
   cnyRate: number;
   modelPool: ModelPool;
   active5h: {
@@ -306,6 +309,17 @@ export interface HomeSharedQuotaSummary {
     isComplete: boolean;
   } | null;
   sampledAt: string | null;
+}
+
+// The current upload protocol timestamps reports, not the source files.
+export function quotaSnapshotStale(reportedAt: string | null, nowMs: number) {
+  return Boolean(reportedAt && nowMs - Date.parse(reportedAt) >= 2 * 60 * 60_000);
+}
+
+export function quotaSyncLabel(lastSyncedAt: string | null, tokenActive: boolean, nowMs: number) {
+  if (!tokenActive) return lastSyncedAt ? "上传密钥已失效" : "待配对";
+  if (!lastSyncedAt) return "等待首次上报";
+  return nowMs - Date.parse(lastSyncedAt) > STALE_MEMBER_MS ? "超过 30 分钟未上报" : "客户端上报正常";
 }
 
 export function evaluateMemberSyncStatus(

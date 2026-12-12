@@ -18,6 +18,7 @@ import {
   roundPct,
   roundUsd,
   SHARED_QUOTA_TOKEN_TTL_MS,
+  WINDOW_DURATION_MS,
   type CycleAttribution,
   type HomeSharedQuotaSummary,
   type ModelPool,
@@ -452,6 +453,7 @@ function buildModelPoolView(
   members: PoolMemberMeta[],
   buckets: StoredBucket[],
   nowMs: number,
+  includeHistory: boolean,
 ): ModelPoolView {
   const byWindow = (kind: WindowKind) =>
     cycles
@@ -470,6 +472,7 @@ function buildModelPoolView(
       buckets,
       nowMs,
     });
+    if (!includeHistory) return { active, archived: [] };
     const archived = list
       .filter((item) => item.id !== activeCycle?.id)
       .slice(0, historyLimit)
@@ -499,6 +502,11 @@ function buildModelPoolView(
 }
 
 export function readSharedQuotaPoolsForUser(userId: number, nowMs = Date.now()): SharedQuotaPoolReport[] {
+  return readPools(userId, nowMs, "detail");
+}
+
+function readPools(userId: number, nowMs: number, view: "summary" | "detail"): SharedQuotaPoolReport[] {
+  const summary = view === "summary";
   const db = getIdentityDb();
   const poolRows = db.prepare(`
     SELECT p.id, p.name, p.provider, p.currency, p.cny_rate, p.created_at,
@@ -511,7 +519,9 @@ export function readSharedQuotaPoolsForUser(userId: number, nowMs = Date.now()):
 
   if (!poolRows.length) return [];
 
-  const minBucketLookbackMs = nowMs - 65 * 24 * 60 * 60 * 1000;
+  // Include the first overlapping 15-minute bucket even if the window starts mid-bucket.
+  const minBucketLookbackMs = summary ? nowMs - WINDOW_DURATION_MS.weekly - BUCKET_MS : nowMs - 65 * 24 * 60 * 60 * 1000;
+  const modelFilter = summary ? "model_pool = 'gemini'" : "model_pool <> 'claude'";
 
   return poolRows.map((poolRow) => {
     const poolId = Number(poolRow.id);
@@ -523,7 +533,7 @@ export function readSharedQuotaPoolsForUser(userId: number, nowMs = Date.now()):
       ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END, m.user_id ASC
     `).all(poolId);
 
-    const deviceRows = db.prepare(`
+    const deviceRows = summary ? [] : db.prepare(`
       SELECT user_id, device_id, MAX(updated_at) AS last_updated_at
       FROM shared_quota_buckets
       WHERE pool_id = ? AND model_pool <> 'claude'
@@ -557,10 +567,10 @@ export function readSharedQuotaPoolsForUser(userId: number, nowMs = Date.now()):
       SELECT id, pool_id, model_pool, window_kind, cycle_start_ms, reset_at_ms,
              remaining_pct, used_pct, source_user_id, source_device_id, sampled_at, sampled_at_ms
       FROM shared_quota_cycles
-      WHERE pool_id = ? AND model_pool <> 'claude'
-      ORDER BY reset_at_ms DESC, sampled_at_ms DESC
+      WHERE pool_id = ? AND ${modelFilter} AND reset_at_ms > ?
+      ORDER BY reset_at_ms DESC, sampled_at_ms DESC, id DESC
       LIMIT 200
-    `).all(poolId);
+    `).all(poolId, summary ? nowMs : 0);
 
     const cycles: StoredCycle[] = cycleRows.map((row) => ({
       id: Number(row.id),
@@ -581,7 +591,7 @@ export function readSharedQuotaPoolsForUser(userId: number, nowMs = Date.now()):
       SELECT user_id, device_id, bucket_start_ms, model_pool, model,
              requests, input_tokens, cache_read_tokens, output_tokens, cost_usd, updated_at
       FROM shared_quota_buckets
-      WHERE pool_id = ? AND model_pool <> 'claude' AND bucket_start_ms >= ?
+      WHERE pool_id = ? AND ${modelFilter} AND bucket_start_ms >= ?
     `).all(poolId, minBucketLookbackMs);
 
     const buckets: StoredBucket[] = bucketRows.map((row) => ({
@@ -621,7 +631,7 @@ export function readSharedQuotaPoolsForUser(userId: number, nowMs = Date.now()):
         lastSyncedAt: poolRow.last_synced_at ? String(poolRow.last_synced_at) : null,
         devices: myDevices,
       },
-      modelPools: orderedPools.map((mp) => buildModelPoolView(mp, cycles, members, buckets, nowMs)),
+      modelPools: orderedPools.map((mp) => buildModelPoolView(mp, cycles, members, buckets, nowMs, !summary)),
     };
   });
 }
@@ -648,7 +658,7 @@ export function pruneSharedQuotaHistory(nowMs = Date.now()): { bucketsDeleted: n
 }
 
 export function readHomeSharedQuotas(userId: number, nowMs = Date.now()): HomeSharedQuotaSummary[] {
-  return readSharedQuotaPoolsForUser(userId, nowMs).map((pool) => {
+  return readPools(userId, nowMs, "summary").map((pool) => {
     const primary = pool.modelPools.find((mp) => mp.modelPool === "gemini") ?? pool.modelPools[0];
     const extract = (cycle: CycleAttribution | null) => {
       if (!cycle || cycle.isFallbackWindow || cycle.remainingPercent === null || cycle.usedPercent === null || !cycle.resetAt) {
@@ -677,6 +687,9 @@ export function readHomeSharedQuotas(userId: number, nowMs = Date.now()): HomeSh
       poolId: pool.id,
       poolName: pool.name,
       memberCount: pool.members.length,
+      lastSyncedAt: pool.myToken.lastSyncedAt,
+      tokenActive: pool.myToken.active,
+      myWeeklyRequests: primary?.activeWeekly?.members.find((m) => m.userId === userId)?.requests ?? 0,
       cnyRate: pool.cnyRate,
       modelPool: primary?.modelPool ?? "gemini",
       active5h,

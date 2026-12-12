@@ -300,6 +300,8 @@ describe("Security hardening & encryption guarantees", () => {
     const memberCookie = `aiw_session=${memberLogin.token}`;
     const board = async (cookie: string) => (await (await modelUsage(makeReq("/api/discover/model-usage?period=day", { cookie }))).json()).rows;
     expect((await board(ownerCookie))[0].costs).toEqual({ USD: 500_000_000 });
+    const warmTeam = await (await teamUsage(makeReq("/api/team-usage?period=day", { cookie: ownerCookie }))).json();
+    expect(warmTeam.users.find((u: { userId: number }) => u.userId === memberId).costs[0].knownTotal).toBe(500_000_000);
 
     // Member enables hideTeamSpend -> owner sees spendHidden=true & empty costs, while member still sees own costs & both see requests/tokens.
     const hideRes = await editProfile(makeReq("/api/profile", { method: "PATCH", cookie: memberCookie, body: { hideTeamSpend: true } }));

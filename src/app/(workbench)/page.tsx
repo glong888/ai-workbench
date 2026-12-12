@@ -25,7 +25,7 @@ import type { Account, Subscription } from "@/lib/types";
 import discoverStyles from "@/app/(workbench)/discover/discover.module.css";
 
 interface HomeNewsItem { id: string; sourceName: string; section: string; title: string; titleZh: string; url: string; publishedAt: string; summary: string; }
-interface Overview { today: string; timezone: string; accounts: Account[]; subscriptions: Subscription[]; bill: MonthBill | null; usage: UsageSummary | null; personalCodex: { report: QuotaReport | null } | null; personalWorkbuddy?: { report: WorkbuddyReport | null } | null; personalDsh?: { report: DshReport | null } | null; personalPi?: { report: PiReport | null } | null; sharedQuotas?: HomeSharedQuotaSummary[]; latestNews?: HomeNewsItem[]; }
+interface Overview { today: string; timezone: string; accounts: Account[]; usage: UsageSummary | null; personalCodex: { report: QuotaReport | null } | null; personalWorkbuddy?: { report: WorkbuddyReport | null } | null; personalDsh?: { report: DshReport | null } | null; personalPi?: { report: PiReport | null } | null; sharedQuotas?: HomeSharedQuotaSummary[]; }
 
 function daysUntil(date: string | null, today: string): number | null {
   if (!date) return null;
@@ -37,11 +37,15 @@ function isPlanAccount(account: Account) {
 }
 
 export default function HomePage() {
-  const { data, error, refresh } = useApi<Overview>("/api/overview", { today: "", timezone: "Asia/Shanghai", accounts: [], subscriptions: [], bill: null, usage: null, personalCodex: null, sharedQuotas: [] });
+  const { data, error, refresh } = useApi<Overview>("/api/overview?section=core", { today: "", timezone: "Asia/Shanghai", accounts: [], usage: null, personalCodex: null, sharedQuotas: [] }, 60_000);
+  const ledger = useApi<{ subscriptions: Subscription[]; bill: MonthBill | null }>(data.usage ? "/api/overview?section=billing" : null, { subscriptions: [], bill: null }, 180_000);
+  const news = useApi<{ latestNews: HomeNewsItem[] }>(data.usage ? "/api/overview?section=news" : null, { latestNews: [] }, 900_000);
+  const { subscriptions, bill } = ledger.data;
   const [message, setMessage] = useState("");
-  const { refreshAccount, refreshing } = useAccountRefresh(refresh, setMessage);
+  const reload = async () => { await Promise.all([refresh(), ledger.refresh()]); };
+  const { refreshAccount, refreshing } = useAccountRefresh(reload, setMessage);
   const now = new Date().getTime();
-  const dueSoon = data.subscriptions.filter((item) => { const days = daysUntil(item.renewDate, data.bill?.today ?? data.today); return days !== null && days <= 14 && days >= 0; });
+  const dueSoon = subscriptions.filter((item) => { const days = daysUntil(item.renewDate, bill?.today ?? data.today); return days !== null && days <= 14 && days >= 0; });
   const dateText = useMemo(() => data.today ? new Intl.DateTimeFormat("zh-CN", { dateStyle: "full", timeZone: data.timezone }).format(new Date(`${data.today}T12:00:00Z`)) : "正在读取日期", [data.today, data.timezone]);
 
   const planAccounts = useMemo(() => {
@@ -55,12 +59,16 @@ export default function HomePage() {
   const hasWalletGroup = walletAccounts.length > 0;
   const hasAnyResource = hasPlanGroup || hasWalletGroup;
 
-  const billing = data.bill && <FinanceSummary bill={data.bill} subscriptions={data.subscriptions} home>
+  const billing = <>
+    {ledger.error && <div className="notice page-error" role="alert">账单更新失败 · {ledger.error} <button className="button small" onClick={() => void ledger.refresh()}>重新读取</button></div>}
+    {ledger.loading && <p className="empty" role="status">正在读取账单…</p>}
+    {bill && <FinanceSummary bill={bill} subscriptions={subscriptions} home>
     {dueSoon.length > 0 && <div className="upcoming-renewals">
       <div className="section-heading"><h3>14 天内续费或到期</h3><Link className="text-link" href="/finance#subscriptions">管理订阅 <ArrowUpRight size={14} /></Link></div>
       {dueSoon.map((item) => <div className="renewal-row" key={item.id}><span>{item.name}</span><span className="secondary-text">{item.renewDate} · {item.priceMinor === null || !item.currency ? "价格未知" : formatMoneyDisplay(minorToCost(item.priceMinor), item.currency)}</span></div>)}
     </div>}
-  </FinanceSummary>;
+    </FinanceSummary>}
+  </>;
 
   const resources = <section aria-label="我的额度与余额">
     <div className="section-heading"><h2>我的额度与余额</h2><Link className="text-link" href="/ai">管理账户 <ArrowUpRight size={14} /></Link></div>
@@ -151,7 +159,7 @@ export default function HomePage() {
 
   return <ClientPage>
     <div className="topbar"><div><h1>AI 工作台</h1><p className="topbar-copy">{dateText}</p></div><Link className="text-link" href="/ai/usage">查看用量明细 <ArrowUpRight size={14} /></Link></div>
-    {error && <div className="notice page-error" role="alert">{error}</div>}
+    {error && <div className="notice page-error" role="alert">{data.usage && "刷新失败，已保留上次数据。"}{error} <button className="button small" onClick={() => void reload()}>重新读取</button></div>}
     {data.usage ? <UsageOverview usage={data.usage} billing={billing} resources={resources} /> : !error && <PageSkeleton />}
     <section className={discoverStyles.homeDiscoverBar} aria-label="AI 发现速览" data-ag-spotlight="">
       <div className={discoverStyles.cardHead}>
@@ -167,9 +175,10 @@ export default function HomePage() {
           <Link className="button small" href="/discover/skills">Skill 仓库</Link>
         </div>
       </div>
-      {(data.latestNews?.length ?? 0) > 0 && (
+      {news.error && <p className="notice" role="alert">资讯更新失败 <button className="button small" onClick={() => void news.refresh()}>重新读取</button></p>}
+      {news.data.latestNews.length > 0 && (
         <div className={discoverStyles.homeNewsGrid}>
-          {data.latestNews!.map((item) => (
+          {news.data.latestNews.map((item) => (
             <a key={item.id} href={item.url} target="_blank" rel="noopener noreferrer" className={discoverStyles.homeNewsCard} data-ag-spotlight="">
               <span className="secondary-text">{item.sourceName} · {item.section}</span>
               <strong>{item.titleZh || item.title}</strong>

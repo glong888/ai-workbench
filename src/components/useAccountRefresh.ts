@@ -23,7 +23,7 @@ export function useAccountRefresh(reload: () => Promise<void>, notify: (message:
       const { requestId } = await apiRequest<{ requestId: number }>(`/api/accounts/${account.id}/refresh`, { method: "POST", signal });
       const deadline = Date.now() + 40_000;
       while (!signal.aborted && Date.now() < deadline) {
-        await new Promise((resolve) => window.setTimeout(resolve, 1_000));
+        await new Promise((resolve) => window.setTimeout(resolve, 3_000));
         if (signal.aborted) return;
         const { request } = await apiRequest<{ request: { status: string; result_message?: string | null } }>(`/api/sync-requests/${requestId}`, { cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, deadline - Date.now()))]) });
         if (request.status === "done" || request.status === "error") {

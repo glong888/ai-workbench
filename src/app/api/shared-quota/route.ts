@@ -127,8 +127,8 @@ export const POST = withWorkspace(async (request) => {
       case "record_manual_quota": {
         const resetMs = Date.parse(cmd.resetAt);
         const now = Date.now();
-        if (resetMs <= now - 24 * 60 * 60 * 1000 || resetMs > now + 14 * 24 * 60 * 60 * 1000) {
-          return Response.json({ error: "重置时间超出合理范围（仅接受近 1 天至未来 14 天）" }, { status: 400 });
+        if (resetMs <= now || resetMs > now + 14 * 24 * 60 * 60 * 1000) {
+          return Response.json({ error: "请选择未来 14 天内的重置时间（北京时间）" }, { status: 400 });
         }
         recordManualQuotaSnapshot(user.id, cmd.poolId, {
           modelPool: cmd.modelPool,

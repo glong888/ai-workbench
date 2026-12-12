@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { hasWorkspaceDb } from "@/db/client";
-import { listWorkspaceUsers, sessionUser, getUserProfile } from "@/db/identity";
+import { getDb, hasWorkspaceDb } from "@/db/client";
+import { getIdentityDb, listWorkspaceUsers, sessionUser, getBoardProfile } from "@/db/identity";
+import { createUsageCache } from "@/db/usage-cache";
 import { readTeamCodexUsageByUser } from "@/db/codex-usage";
 import { readTeamWorkbuddyUsageByUser } from "@/db/workbuddy-usage";
 import { readTeamDshUsageByUser } from "@/db/dsh-usage";
@@ -28,6 +29,19 @@ const emptySummary: ReturnType<typeof readTeamUsage> = {
   costs: [],
 };
 
+function readConnectors(start: string, end: string, piEnabled: boolean) {
+  return {
+    geminiByUser: readTeamGeminiUsageByUser(start, end),
+    codexByUser: readTeamCodexUsageByUser(start, end),
+    workbuddyByUser: readTeamWorkbuddyUsageByUser(start, end),
+    dshByUser: readTeamDshUsageByUser(start, end),
+    piByUser: piEnabled ? readTeamPiUsageByUser(start, end) : new Map(),
+  };
+}
+
+const cachedConnectors = createUsageCache<ReturnType<typeof readConnectors>>();
+const cachedWorkspace = createUsageCache<ReturnType<typeof readTeamUsage>>();
+
 export async function GET(request: Request) {
   const user = sessionUser(requestToken(request));
   if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401, headers: { "Cache-Control": "no-store" } });
@@ -44,13 +58,14 @@ export async function GET(request: Request) {
   }
   const { start, end } = usageRange(period as UsagePeriod, date, today);
   const periodDays = usageDates(start, end).length;
-  const geminiByUser = readTeamGeminiUsageByUser(start, end);
-  const codexByUser = readTeamCodexUsageByUser(start, end);
-  const workbuddyByUser = readTeamWorkbuddyUsageByUser(start, end);
-  const dshByUser = readTeamDshUsageByUser(start, end);
-  const piByUser = piConnectorEnabled() ? readTeamPiUsageByUser(start, end) : new Map();
+  const range = `${start}:${end}`;
+  const piEnabled = piConnectorEnabled();
+  const { geminiByUser, codexByUser, workbuddyByUser, dshByUser, piByUser } = cachedConnectors(
+    getIdentityDb(), `${range}:${piEnabled}`, () => readConnectors(start, end, piEnabled),
+  );
   const users = listWorkspaceUsers().map(({ id, teamAlias, hideTeamSpend }) => inWorkspace(id, () => {
-    const { requestDates, tokenDates, ...base } = hasWorkspaceDb() ? readTeamUsage(start, end) : emptySummary;
+    const { requestDates, tokenDates, ...base } = hasWorkspaceDb()
+      ? cachedWorkspace(getDb(), range, () => readTeamUsage(start, end)) : emptySummary;
     const hideSpendForViewer = hideTeamSpend && id !== user.id;
     const geminiUsage = geminiByUser.get(id);
     const rawGem = geminiUsage?.summary;
@@ -86,7 +101,6 @@ export async function GET(request: Request) {
     const mergedTokens = base.tokens === null && !gem && !codexUsage && !wbUsage && !dshUsage && !piUsage
       ? null
       : (base.tokens ?? 0) + (gem?.tokens ?? 0) + (codexUsage?.tokens ?? 0) + (wbUsage?.tokens ?? 0) + (dshUsage?.tokens ?? 0) + (piUsage?.tokens ?? 0);
-    const profile = getUserProfile(id);
     const visibleBase = hideSpendForViewer
       ? {
           ...base,
@@ -98,8 +112,7 @@ export async function GET(request: Request) {
     return {
       label: teamAlias || `成员 ${String(id).padStart(2, "0")}`,
       userId: id,
-      avatarData: profile.avatarData,
-      currentQuote: profile.currentQuote,
+      ...getBoardProfile(id),
       ...visibleBase,
       ...(hideSpendForViewer ? { spendHidden: true } : {}),
       ...(gem ? { apiRequests: base.requests, apiTokens: base.tokens, gemini: gem } : {}),

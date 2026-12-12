@@ -12,6 +12,8 @@ import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import {
   DEFAULT_CNY_RATE,
   modelPoolLabels,
+  quotaSnapshotStale,
+  quotaSyncLabel,
   windowKindLabels,
   type CycleAttribution,
   type ModelPool,
@@ -93,7 +95,8 @@ function CycleCard({
   isSolo: boolean;
   onOpenManual: (windowKind: WindowKind) => void;
 }) {
-  const severity = remainingSeverity(cycle.remainingPercent);
+  const stale = quotaSnapshotStale(cycle.sampledAt, nowMs);
+  const severity = stale ? "warning" : remainingSeverity(cycle.remainingPercent);
   const usedPct = cycle.usedPercent;
   const remainingPct = cycle.remainingPercent;
 
@@ -112,7 +115,8 @@ function CycleCard({
         </div>
         <div className={styles.pillRow}>
           {cycle.isFallbackWindow && <span className="tag warn">{isSolo ? "待推送剩余额度" : "待推送总池额度"}</span>}
-          {!cycle.isFallbackWindow && cycle.estimatedFullCycleUsd !== null && (
+          {stale && <span className="tag warn">快照已过期 · 超过 2 小时未更新</span>}
+          {!stale && !cycle.isFallbackWindow && cycle.estimatedFullCycleUsd !== null && (
             <span className="tag cyan" title={isSolo ? "按本轮已上报等效金额 ÷ 已用百分比反推" : "按当前全员上报等效金额 ÷ 总池已用百分比反推"}>
               估算满额 ≈ {fmtUsd(cycle.estimatedFullCycleUsd)}
             </span>
@@ -133,19 +137,19 @@ function CycleCard({
           <div>
             {remainingPct !== null && usedPct !== null ? (
               <span className={`${styles.quotaPrimary} ${severity ? styles[severity] : ""}`}>
-                剩余 {remainingPct.toFixed(1)}%
+                {stale ? "上次剩余" : "剩余"} {remainingPct.toFixed(1)}%
               </span>
             ) : (
               <span className={styles.quotaPrimary}>总额度未知</span>
             )}
-            {usedPct !== null && <span className={styles.quotaSub}> · 已用 {usedPct.toFixed(1)}%</span>}
+            {!stale && usedPct !== null && <span className={styles.quotaSub}> · 已用 {usedPct.toFixed(1)}%</span>}
           </div>
           <span className={styles.quotaSub}>
             {isSolo ? "本轮等效消耗" : "已上报合计"} {fmtUsd(cycle.totalCostUsd)}（{fmtCny(cycle.totalCostUsd, cnyRate)}）
           </span>
         </div>
 
-        <div className={styles.segmentedBar} role="img" aria-label={isSolo ? "已用额度进度条" : "成员占用比例条"}>
+        {!stale && <div className={styles.segmentedBar} role="img" aria-label={isSolo ? "已用额度进度条" : "成员占用比例条"}>
           {isSolo ? (
             usedPct !== null && usedPct > 0 ? (
               <div className="plan-bar-fill" style={{ width: `${Math.min(100, usedPct)}%` }} />
@@ -179,11 +183,11 @@ function CycleCard({
           ) : usedPct !== null && usedPct > 0 ? (
             <div className="plan-bar-fill" style={{ width: `${Math.min(100, usedPct)}%` }} />
           ) : null}
-        </div>
+        </div>}
 
         <p className={styles.quotaSub}>
           {cycle.sampledAt
-            ? `${isSolo ? "额度采样" : "总池采样"} ${formatQuotaTime(cycle.sampledAt)}（北京时间） · 周期起点 ${formatQuotaTime(cycle.cycleStartAt)}`
+            ? `快照更新 ${formatQuotaTime(cycle.sampledAt)}（北京时间） · 周期起点 ${formatQuotaTime(cycle.cycleStartAt)}`
             : `统计区间自 ${formatQuotaTime(cycle.cycleStartAt)} 起`}
         </p>
       </div>
@@ -248,14 +252,14 @@ function CycleCard({
                   ) : (
                     <>
                       <div className={styles.memberQuota}>
-                        {member.attributedQuotaPercent !== null
+                        {!stale && member.attributedQuotaPercent !== null
                           ? `约占 ${member.attributedQuotaPercent.toFixed(1)}%`
                           : member.sharePercent !== null
                             ? `${member.sharePercent.toFixed(1)}%`
                             : "—"}
                       </div>
                       <div className={styles.memberShare}>
-                        {member.attributedQuotaPercent !== null && member.sharePercent !== null
+                        {!stale && member.attributedQuotaPercent !== null && member.sharePercent !== null
                           ? `占已用 ${member.sharePercent.toFixed(1)}%`
                           : member.sharePercent !== null
                             ? "金额占比"
@@ -305,9 +309,12 @@ function SharedQuotaPageInner() {
     now: "",
     workspaceUsers: [],
     pools: [],
-  });
+  }, 60_000);
 
-  const [selectedPoolId, setSelectedPoolId] = useState<number | null>(null);
+  const selectedPoolId = Number(searchParams.get("pool"));
+  function setSelectedPoolId(poolId: number | null) {
+    window.history.replaceState(null, "", poolId ? `/ai/quota?pool=${poolId}` : "/ai/quota");
+  }
   const [selectedModelPool, setSelectedModelPool] = useState<ModelPool>("gemini");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -345,7 +352,8 @@ function SharedQuotaPageInner() {
   const [addMemberUserId, setAddMemberUserId] = useState("");
 
   const [manualTarget, setManualTarget] = useState<{ poolId: number; modelPool: ModelPool; windowKind: WindowKind } | null>(null);
-  const [manualRemaining, setManualRemaining] = useState("80");
+  const [manualRemaining, setManualRemaining] = useState("");
+  const [manualError, setManualError] = useState("");
   const [manualResetLocal, setManualResetLocal] = useState("");
 
   const browserOrigin = useSyncExternalStore(subscribeToOrigin, () => window.location.origin, () => "");
@@ -435,16 +443,11 @@ function SharedQuotaPageInner() {
 
   function openManualModal(windowKind: WindowKind) {
     if (!activePool || !activeModelView) return;
+    setMessage("");
     const currentCycle = windowKind === "5h" ? activeModelView.active5h : activeModelView.activeWeekly;
-    setManualRemaining(currentCycle?.remainingPercent != null ? String(currentCycle.remainingPercent) : "80");
-    const defaultMs = currentCycle?.resetAt
-      ? Date.parse(currentCycle.resetAt)
-      : (nowMs || Date.now()) + (windowKind === "5h" ? 5 * 3600_000 : 7 * 86400_000);
-    const localDate = new Date(defaultMs);
-    const pad = (n: number) => String(n).padStart(2, "0");
-    setManualResetLocal(
-      `${localDate.getFullYear()}-${pad(localDate.getMonth() + 1)}-${pad(localDate.getDate())}T${pad(localDate.getHours())}:${pad(localDate.getMinutes())}`,
-    );
+    setManualError("");
+    setManualRemaining(currentCycle?.remainingPercent != null && !quotaSnapshotStale(currentCycle.sampledAt, nowMs) ? String(currentCycle.remainingPercent) : "");
+    setManualResetLocal(currentCycle?.resetAt ? new Date(Date.parse(currentCycle.resetAt) + 8 * 3600_000).toISOString().slice(0, 16) : "");
     setManualTarget({ poolId: activePool.id, modelPool: activeModelView.modelPool, windowKind });
   }
 
@@ -452,11 +455,16 @@ function SharedQuotaPageInner() {
     event.preventDefault();
     if (!manualTarget) return;
     const remaining = Number(manualRemaining);
-    const parsedReset = Date.parse(manualResetLocal);
-    if (!Number.isFinite(remaining) || remaining < 0 || remaining > 100 || !Number.isFinite(parsedReset)) {
-      setMessage("请输入 0–100 的剩余百分比和有效的重置时间。");
+    const parsedReset = Date.parse(`${manualResetLocal}+08:00`);
+    if (!manualRemaining.trim() || !Number.isFinite(remaining) || remaining < 0 || remaining > 100 || !Number.isFinite(parsedReset)) {
+      setManualError("请输入 0–100 的剩余百分比和有效的重置时间。");
       return;
     }
+    if (parsedReset <= nowMs || parsedReset > nowMs + 14 * 86_400_000) {
+      setManualError("请选择未来 14 天内的重置时间（北京时间）。");
+      return;
+    }
+    setManualError("");
     const ok = await runAction(
       {
         action: "record_manual_quota",
@@ -584,6 +592,14 @@ function SharedQuotaPageInner() {
             ))}
           </div>
 
+          <div className={styles.syncSummary}>
+            <strong>{quotaSyncLabel(activePool.myToken.lastSyncedAt, activePool.myToken.active, nowMs)}</strong>
+            {activePool.myToken.lastSyncedAt && <span>我的设备最近上报 · {formatQuotaTime(activePool.myToken.lastSyncedAt)}（北京时间）</span>}
+            {!activePool.myToken.active ? <span>在下方生成上传密钥，再到电脑上配对。</span>
+              : activeModelView.active5h?.isFallbackWindow || activeModelView.activeWeekly?.isFallbackWindow
+                ? <span>用量和剩余额度分别同步。缺少快照时，可检查 Powertools 或 CLI 状态栏，也可在下方校准。</span>
+                : null}
+          </div>
           <div className={styles.windowGrid}>
             {activeModelView.active5h && (
               <CycleCard
@@ -1023,7 +1039,7 @@ function SharedQuotaPageInner() {
                 />
               </div>
               <div className="field">
-                <label htmlFor="manual-reset">下次重置时间（本地时间）</label>
+                <label htmlFor="manual-reset">下次重置时间（北京时间）</label>
                 <input
                   id="manual-reset"
                   type="datetime-local"
@@ -1033,6 +1049,7 @@ function SharedQuotaPageInner() {
                 />
               </div>
             </div>
+            {(manualError || message) && <p role="alert" className="notice">{manualError || message}</p>}
             <div className="form-actions">
               <button type="button" className="button" onClick={() => setManualTarget(null)}>取消</button>
               <button type="submit" className="button primary" disabled={busy}>保存并重算</button>

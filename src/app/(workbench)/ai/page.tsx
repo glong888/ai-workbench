@@ -36,7 +36,7 @@ function capabilityLabel(key: string, adapter: Account["adapter"]): string {
 
 function AiPageInner() {
   const searchParams = useSearchParams();
-  const accounts = useApi<AccountResponse>("/api/accounts", { accounts: [], sharedQuotas: [], personalCodex: null });
+  const accounts = useApi<AccountResponse>("/api/accounts", { accounts: [], sharedQuotas: [], personalCodex: null }, 60_000);
   const now = new Date().getTime();
   const [accountForm, setAccountForm] = useState(initialAccount);
   const [guideOpen, setGuideOpen] = useState(searchParams.get("guide") === "1");

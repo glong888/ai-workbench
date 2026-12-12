@@ -30,7 +30,7 @@ interface SpendReviewData {
 }
 
 function SpendReviewSection() {
-  const aiStatus = useApi<{ enabled: boolean; remainingToday: number }>("/api/site-ai/config", { enabled: false, remainingToday: 0 });
+  const aiStatus = useApi<{ enabled: boolean; remainingToday: number }>("/api/site-ai/config", { enabled: false, remainingToday: 0 }, 180_000);
   const [data, setData] = useState<SpendReviewData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -73,7 +73,8 @@ function SpendReviewSection() {
         </div>
       </div>
 
-      {!aiStatus.data.enabled && (
+      {aiStatus.error && <p className="notice" role="alert">读取体检设置失败 <button className="button small" onClick={() => void aiStatus.refresh()}>重新读取</button></p>}
+      {!aiStatus.loading && !aiStatus.error && !aiStatus.data.enabled && (
         <p className="secondary-text">站长尚未启用站点 AI 引擎，启用后可一键诊断冗余订阅与模型开销。</p>
       )}
       {error && <p className="notice" role="alert">{error}</p>}

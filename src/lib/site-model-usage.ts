@@ -57,7 +57,7 @@ export interface SiteModelRanges {
 export interface SiteModelBoardUser {
   id: number;
   label: string;
-  avatarData?: string;
+  avatarUrl?: string;
   currentQuote?: string;
 }
 

@@ -632,7 +632,7 @@ function MemberList({
         return (
           <div className={styles.memberRow} key={member.userId}>
             <span className={styles.memberRank}>{index + 1}</span>
-            <AvatarDisplay userId={member.userId} avatarData={profile?.avatarData} size="small" />
+            <AvatarDisplay userId={member.userId} avatarUrl={profile?.avatarUrl} size="small" />
             <span className={styles.memberName}>{profile?.label ?? `成员 ${member.userId}`}</span>
             <span className={styles.memberBar} aria-hidden="true">
               <span style={{ width: `${barPct}%` }} />

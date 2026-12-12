@@ -20,30 +20,10 @@ import { ANALYTICS_TIMEZONE } from "@/lib/usage-analytics";
 import { previousCalendarMonth } from "@/lib/usage-coverage";
 import { summarizeUsage } from "@/lib/usage-overview";
 
-export const GET = withWorkspace(() => {
-  const today = todayInTimezone();
-  const accounts = listAccounts();
-  const analyticsToday = todayInTimezone(ANALYTICS_TIMEZONE);
-  const start = previousCalendarMonth(analyticsToday).start;
-  const usageAccounts = listOverviewUsageAccounts(start, analyticsToday);
-  const glmAccounts = listOverviewGlmAccounts(start, analyticsToday);
-  const geminiDays = readUserGeminiAnalyticsDays(workspaceId(), start, analyticsToday);
-  const codexDays = readUserCodexAnalyticsDays(workspaceId(), start, analyticsToday);
-  const workbuddyDays = readUserWorkbuddyAnalyticsDays(workspaceId(), start, analyticsToday);
-  const dshDays = readUserDshAnalyticsDays(workspaceId(), start, analyticsToday);
-  const piDays = piConnectorEnabled() ? readUserPiAnalyticsDays(workspaceId(), start, analyticsToday) : [];
-  const usage = summarizeUsage(analyticsToday, usageAccounts.map(({ id, name, adapter, createdAt, archivedAt, firstDate }) => ({
-    id,
-    name,
-    createdDate: dateInTimezone(new Date(createdAt), ANALYTICS_TIMEZONE),
-    archivedDate: archivedAt ? dateInTimezone(new Date(archivedAt), ANALYTICS_TIMEZONE) : null,
-    active: adapter === "sub2api",
-    firstDate,
-    days: readAnalyticsDays(id, start, analyticsToday),
-  })), geminiDays, codexDays, glmAccounts, workbuddyDays, dshDays, piDays);
+function readNewsHighlights() {
   const newsItems = listNewsItems({ limit: 4 });
   const topDigest = newsItems.find((item) => item.digest && item.digest.entries.length > 0);
-  const latestNews = topDigest?.digest
+  return topDigest?.digest
     ? topDigest.digest.entries.slice(0, 3).map((entry, idx) => ({
         id: `${topDigest.id}-${idx}`,
         sourceName: topDigest.digest?.issueTitle || topDigest.titleZh || topDigest.title,
@@ -64,7 +44,36 @@ export const GET = withWorkspace(() => {
         publishedAt,
         summary: aiSummary || rawExcerpt.slice(0, 110),
       }));
+}
 
+export const GET = withWorkspace((request) => {
+  const section = new URL(request.url).searchParams.get("section");
+  if (section === "news") return NextResponse.json({ latestNews: readNewsHighlights() });
+  const analyticsToday = todayInTimezone(ANALYTICS_TIMEZONE);
+  const billing = () => ({ subscriptions: listSubscriptions(), bill: readMonthBill(analyticsToday.slice(0, 7), analyticsToday) });
+  if (section === "billing") return NextResponse.json(billing());
+  const today = todayInTimezone();
+  const accounts = listAccounts();
+  const start = previousCalendarMonth(analyticsToday).start;
+  const usageAccounts = listOverviewUsageAccounts(start, analyticsToday);
+  const glmAccounts = listOverviewGlmAccounts(start, analyticsToday);
+  const geminiDays = readUserGeminiAnalyticsDays(workspaceId(), start, analyticsToday);
+  const codexDays = readUserCodexAnalyticsDays(workspaceId(), start, analyticsToday);
+  const workbuddyDays = readUserWorkbuddyAnalyticsDays(workspaceId(), start, analyticsToday);
+  const dshDays = readUserDshAnalyticsDays(workspaceId(), start, analyticsToday);
+  const piDays = piConnectorEnabled() ? readUserPiAnalyticsDays(workspaceId(), start, analyticsToday) : [];
+  const usage = summarizeUsage(analyticsToday, usageAccounts.map(({ id, name, adapter, createdAt, archivedAt, firstDate }) => ({
+    id,
+    name,
+    createdDate: dateInTimezone(new Date(createdAt), ANALYTICS_TIMEZONE),
+    archivedDate: archivedAt ? dateInTimezone(new Date(archivedAt), ANALYTICS_TIMEZONE) : null,
+    active: adapter === "sub2api",
+    firstDate,
+    days: readAnalyticsDays(id, start, analyticsToday),
+  })), geminiDays, codexDays, glmAccounts, workbuddyDays, dshDays, piDays);
+
+  const codex = codexConnectorEnabled() ? readCodexConnectors(workspaceId()).find(({ mode }) => mode === "local") : null;
+  const waitingForCodex = codex?.expiresAt && Date.parse(codex.expiresAt) > Date.now();
   const workbuddyReport = workbuddyConnectorEnabled()
     ? readWorkbuddyConnectors(workspaceId()).find(({ mode }) => mode === "local")?.report ?? null
     : null;
@@ -75,12 +84,12 @@ export const GET = withWorkspace(() => {
     ? readPiConnectors(workspaceId()).find(({ mode }) => mode === "local")?.report ?? null
     : null;
 
-  return NextResponse.json({ today, timezone: process.env.AIW_TIMEZONE || "Asia/Shanghai", accounts, subscriptions: listSubscriptions(),
-    personalCodex: codexConnectorEnabled() ? { report: readCodexConnectors(workspaceId()).find(({ mode }) => mode === "local")?.report ?? null } : null,
+  return NextResponse.json({ today, timezone: process.env.AIW_TIMEZONE || "Asia/Shanghai", accounts,
+    personalCodex: codex && (section !== "core" || codex.report || waitingForCodex) ? { report: codex.report } : null,
     personalWorkbuddy: workbuddyReport ? { report: workbuddyReport } : null,
     personalDsh: dshReport ? { report: dshReport } : null,
     personalPi: piReport ? { report: piReport } : null,
     sharedQuotas: readHomeSharedQuotas(workspaceId()),
-    latestNews,
-    usage, bill: readMonthBill(analyticsToday.slice(0, 7), analyticsToday) });
+    usage,
+    ...(section === "core" ? {} : { ...billing(), latestNews: readNewsHighlights() }) });
 });

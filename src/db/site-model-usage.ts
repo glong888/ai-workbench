@@ -1,6 +1,6 @@
 import { getDb, hasWorkspaceDb } from "@/db/client";
 import { geminiBuckets } from "@/db/gemini-buckets";
-import { getIdentityDb, getUserProfile, listWorkspaceUsers } from "@/db/identity";
+import { getIdentityDb, getBoardProfile, listWorkspaceUsers } from "@/db/identity";
 import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
 import { piConnectorEnabled } from "@/lib/pi-connector";
 import {
@@ -232,12 +232,10 @@ export function readSiteModelUsage(period: UsagePeriod, date: string, today: str
   const referenced = new Set<number>();
   for (const row of rows) for (const member of row.members) referenced.add(member.userId);
   const users = [...referenced].sort((a, b) => a - b).map((id): SiteModelBoardUser => {
-    const profile = getUserProfile(id);
     return {
       id,
       label: aliases.get(id)?.trim() || `成员 ${String(id).padStart(2, "0")}`,
-      avatarData: profile.avatarData,
-      currentQuote: profile.currentQuote,
+      ...getBoardProfile(id),
     };
   });
 

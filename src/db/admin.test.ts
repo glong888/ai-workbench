@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   closeIdentity,
   createInviteToken,
@@ -35,6 +35,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   closeIdentity();
   for (const [k, v] of Object.entries(prevEnv)) {
     if (v === undefined) delete process.env[k];
@@ -90,6 +91,7 @@ describe("admin user management", () => {
 describe("invite link lifecycle", () => {
   it("redeems valid invite atomically, auto-creates session, and rejects exhausted/expired/revoked tokens", async () => {
     const now = Date.parse("2026-12-04T02:00:00Z");
+    vi.setSystemTime(now + 1000);
     const { token, invite } = createInviteToken(1, { note: "给前端同学", maxUses: 1, ttlHours: 24 }, now);
     expect(invite.status).toBe("active");
     expect(inspectInviteToken(token, now)).toMatchObject({ valid: true, remainingUses: 1, note: "给前端同学" });
