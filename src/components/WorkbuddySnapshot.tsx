@@ -1,6 +1,7 @@
 "use client";
 
 import { workbuddyReportIsStale, type WorkbuddyReport } from "@/lib/workbuddy-connector";
+import { useAmountsHidden } from "@/components/HomePrivacy";
 
 function formatTokens(value: number) {
   if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)}B`;
@@ -16,6 +17,7 @@ export function formatWorkbuddyTime(value: string) {
 
 export function WorkbuddySnapshot({ report, now, compact = false }: { report: WorkbuddyReport; now: number; compact?: boolean }) {
   const rows = report.usage ?? [];
+  const hidden = useAmountsHidden();
   const totals = rows.reduce((acc, row) => ({
     requests: acc.requests + row.requests,
     tokens: acc.tokens + row.totalTokens,
@@ -41,7 +43,7 @@ export function WorkbuddySnapshot({ report, now, compact = false }: { report: Wo
             <dt>近 {report.quota.windowDays} 天用量</dt>
             <dd>{formatTokens(totals.tokens)} Tokens · {totals.requests} 次</dd>
           </div>
-          {report.quota.creditsWindow != null && (
+          {!hidden && report.quota.creditsWindow != null && (
             <div>
               <dt>窗口积分</dt>
               <dd>{report.quota.creditsWindow}{report.quota.creditsToday != null ? `（今日 ${report.quota.creditsToday}）` : ""}</dd>

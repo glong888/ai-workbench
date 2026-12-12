@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { useState, type CSSProperties, type ReactNode } from "react";
-import { ArrowUpRight, ChartColumnIncreasing, Layers3, WalletCards } from "lucide-react";
+import { ArrowUpRight, Bell, ChartColumnIncreasing, ChevronDown, ChevronRight, CircleAlert, Info, Layers3, WalletCards } from "lucide-react";
+import { amountMask, useAmountsHidden } from "@/components/HomePrivacy";
+import type { DashboardAlert } from "@/lib/dashboard-alerts";
 import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
 import { usagePeriods, type UsageMetric, type UsagePeriod } from "@/lib/usage-analytics";
 import { formatUsageCost, formatUsageCount } from "@/lib/usage-format";
@@ -104,11 +106,15 @@ function Trend({ report, hasSub2Api }: { report: PeriodOverview; hasSub2Api: boo
                 {amount !== null && <span className={amount === peak && peak > 0 ? styles.peak : undefined}
                   style={{ bottom: `${100 * (Math.min(0, amount) - low) / scale}%`, height: `${100 * Math.abs(amount) / scale}%` }} />}
               </span>
-              <time dateTime={date}>{(values.length <= 8 || i === 0 || i === values.length - 1 || (i % 7 === 0 && i < values.length - 2)) && shortDate(date)}</time>
+              <time dateTime={date}>{(values.length <= 7 || i === 0 || i === values.length - 1 || (i % 7 === 0 && i < values.length - 3)) && shortDate(date)}</time>
             </button>;
           })}
         </div>
       </div>
+      {values.length > 7 && <select className={styles.dayPicker} aria-label="查看单日用量" value={inspected ?? ""} onChange={(event) => setInspected(event.target.value || null)}>
+        <option value="">查看峰值</option>
+        {report.trend.map(({ date }, index) => <option key={date} value={date}>{shortDate(date)} · {pointLabel(index)}</option>)}
+      </select>}
     </>}
   </section>;
 }
@@ -218,7 +224,7 @@ function ModelRanking({ report, hasSub2Api }: { report: PeriodOverview; hasSub2A
     ? report.models.find((group) => group.currency === currency)?.rows
     : report.modelUsage[activeMetric]) ?? [];
   const title = `${usagePeriods[report.period]}模型排行`;
-  const hasSyncGap = hasSub2Api && (report.coverage.priced < report.coverage.tracked || report.coverage.verified < report.coverage.tracked);
+  const hasSyncGap = report.coverage.priced < report.coverage.tracked || report.coverage.verified < report.coverage.tracked;
 
   return <section className={styles.rankPanel} aria-label={title} data-ag-spotlight="">
     <div className={styles.sectionHead}>
@@ -282,72 +288,96 @@ function UsageLeaders({ report }: { report: PeriodOverview }) {
   </dl>;
 }
 
-export function UsageOverview({ usage, billing, resources }: { usage: UsageSummary; billing: ReactNode; resources: ReactNode }) {
+function Attention({ alerts }: { alerts: DashboardAlert[] }) {
+  const [expanded, setExpanded] = useState(false);
+  if (!alerts.length) return null;
+  const visible = expanded ? alerts : alerts.slice(0, 3);
+  return <section className={styles.attention} aria-label="待关注">
+    <div className={styles.alertHeading}>
+      <h2><Bell size={17} aria-hidden="true" />待关注 <span>{alerts.length}</span></h2>
+      {alerts.length > 3 && <button type="button" aria-expanded={expanded} aria-controls="attention-list" onClick={() => setExpanded(!expanded)}>
+        {expanded ? "收起" : "查看全部"}<ChevronDown size={15} aria-hidden="true" />
+      </button>}
+    </div>
+    <ul id="attention-list" className={styles.alerts}>
+      {visible.map(({ id, title, detail, severity, href }) => {
+        const Icon = severity === "info" ? Info : CircleAlert;
+        const content = <>
+          <Icon size={17} aria-hidden="true" />
+          <div><strong>{title}</strong><p>{detail}</p></div>
+          <ChevronRight size={16} aria-hidden="true" />
+        </>;
+        return <li key={id} data-severity={severity}>
+          {href.startsWith("#") ? <a href={href}>{content}</a> : <Link prefetch={false} href={href}>{content}</Link>}
+        </li>;
+      })}
+    </ul>
+  </section>;
+}
+
+export function UsageOverview({ usage, billing, resources, alerts }: { usage: UsageSummary; billing: ReactNode; resources: ReactNode; alerts: DashboardAlert[] }) {
+  const hidden = useAmountsHidden();
   const [period, setPeriod] = useState<UsagePeriod>("month");
   const report = usage.periods.find((item) => item.period === period)!;
   const hasSub2Api = usage.accountCount > 0;
   const hasAnyUsage = hasSub2Api || usage.hasGemini || usage.hasCodex || usage.hasWorkbuddy || usage.hasDsh || usage.hasPi || usage.hasGlm;
-  const apiCostSummary = [...report.costs.map(([unit, amount]) => `${unit} ${formatUsageCost(amount)}`), overviewCostStatus(report.coverage)].filter(Boolean).join(" · ");
+  const costStatus = overviewCostStatus(report.coverage);
+  const showCosts = hasSub2Api && !hidden;
 
   return <div className={styles.dashboard}>
-    <div className={styles.primary}>
-      {hasAnyUsage ? (
-        <div className={styles.activity}>
-          <section className={styles.hero} aria-label="用量总览" data-ag-spotlight="">
-            <div className={styles.sectionHead}>
-              <h2>{usagePeriods[period]}用量总览</h2>
-              <div className={styles.periods} role="group" aria-label="总览周期">
-                {usage.periods.map((item) => (
-                  <button type="button" key={item.period} aria-pressed={period === item.period} onClick={() => setPeriod(item.period)}>
-                    {usagePeriods[item.period]}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className={styles.amounts}>
-              <strong title={report.tokens === null ? undefined : `${count.format(report.tokens)} Tokens`}>
-                {report.tokens === null ? "暂无数据" : formatUsageCount(report.tokens)}
-                {report.tokens !== null && <small> Tokens</small>}
-              </strong>
-            </div>
-            <dl className={styles.metrics}>
-              <div>
-                <dt>总请求数</dt>
-                <dd title={report.requests?.toLocaleString("zh-CN")}>
-                  {report.requests === null ? "暂无数据" : `${formatUsageCount(report.requests)} 次`}
-                </dd>
-              </div>
-              {hasSub2Api && (
-                <div>
-                  <dt>API 实扣</dt>
-                  <dd>{apiCostSummary}</dd>
-                </div>
-              )}
-            </dl>
-            <UsageLeaders report={report} />
-            {report.costs.some(([unit]) => unit === "USD") && <p className={styles.caption}>中转站按原始单位显示，账单每 1 USD 记作 ¥1。</p>}
-            <p className={styles.caption}>
-              {shortDate(report.start)}{report.end !== report.start && ` – ${shortDate(report.end)}`} · 北京时间
-              {report.activeSources.length > 0 && ` · 已汇总 ${report.activeSources.join(" / ")}`}
-            </p>
-          </section>
-          <Trend key={period} report={report} hasSub2Api={hasSub2Api} />
+    {hasAnyUsage && <>
+      <section className={styles.hero} aria-label="用量总览">
+        <div className={styles.sectionHead}>
+          <h2>{usagePeriods[period]}用量总览</h2>
+          <div className={styles.periods} role="group" aria-label="总览周期">
+            {usage.periods.map((item) => (
+              <button type="button" key={item.period} aria-pressed={period === item.period} onClick={() => setPeriod(item.period)}>
+                {usagePeriods[item.period]}
+              </button>
+            ))}
+          </div>
         </div>
-      ) : (
-        <section className={styles.panel}>
-          <h2>个人用量总览</h2>
-          <p className="caption">接入中转站、GLM 套餐或同步 Gemini / Codex 后，可在此统一查看个人 Tokens、请求数与模型排行。</p>
-          <Link className="text-link" href="/ai">管理账户与额度 <ArrowUpRight size={14} /></Link>
-        </section>
-      )}
-    </div>
-    <aside className={styles.resources}>{resources}</aside>
+        <dl className={styles.metrics}>
+          <div>
+            <dt>Tokens</dt>
+            <dd title={report.tokens === null ? undefined : `${count.format(report.tokens)} Tokens`}>
+              {report.tokens === null ? "暂无数据" : formatUsageCount(report.tokens)}
+            </dd>
+          </div>
+          <div>
+            <dt>总请求数</dt>
+            <dd title={report.requests?.toLocaleString("zh-CN")}>
+              {report.requests === null ? "暂无数据" : `${formatUsageCount(report.requests)} 次`}
+            </dd>
+          </div>
+          {hasSub2Api ? (
+            <div>
+              <dt>API 实扣{report.costs.length > 0 && costStatus && <small>{costStatus}</small>}</dt>
+              <dd>{!report.costs.length ? costStatus : hidden ? amountMask : report.costs.map(([unit, amount]) => (
+                <span key={unit}>{unit} {formatUsageCost(amount)}</span>
+              ))}</dd>
+            </div>
+          ) : (
+            <div><dt>活跃来源</dt><dd>{report.activeSources.length}</dd></div>
+          )}
+        </dl>
+        <UsageLeaders report={report} />
+        {showCosts && report.costs.some(([unit]) => unit === "USD") && <p className={styles.caption}>中转站按原始单位显示，账单每 1 USD 记作 ¥1。</p>}
+        <p className={styles.caption}>
+          {shortDate(report.start)}{report.end !== report.start && ` – ${shortDate(report.end)}`} · 北京时间
+          {report.activeSources.length > 0 && ` · ${report.activeSources.join(" / ")}`}
+        </p>
+      </section>
+      <Trend key={period} report={report} hasSub2Api={showCosts} />
+    </>}
+    <Attention alerts={alerts} />
+    <div className={styles.resources}>{resources}</div>
+    <div id="monthly-bill" className={styles.billingBand}>{billing}</div>
     {hasAnyUsage && (
       <div className={styles.rankings}>
-        <AccountRanking report={report} hasSub2Api={hasSub2Api} />
-        <ModelRanking report={report} hasSub2Api={hasSub2Api} />
+        <AccountRanking report={report} hasSub2Api={showCosts} />
+        <ModelRanking report={report} hasSub2Api={showCosts} />
       </div>
     )}
-    {billing && <div className={styles.billingBand}>{billing}</div>}
   </div>;
 }

@@ -2,10 +2,14 @@ import { NextResponse } from "next/server";
 import { isCurrentSession, withWorkspace } from "@/lib/auth";
 import { readAuthBody } from "@/lib/auth-body";
 import { getSettings, updateSettings } from "@/db/repositories";
+import { resourceOrderSchema } from "@/lib/resource-order";
 import { assertSameOrigin, formatClientError, SameOriginError } from "@/lib/validation";
 import { z } from "zod";
 
-const settingsSchema = z.object({ syncIntervalMinutes: z.coerce.number().int().min(1).max(1440) });
+const settingsSchema = z.union([
+  z.strictObject({ syncIntervalMinutes: z.coerce.number().int().min(1).max(1440) }),
+  z.strictObject({ resourceOrder: resourceOrderSchema }),
+]);
 
 export const GET = withWorkspace(() => {
   return NextResponse.json({ settings: { timezone: process.env.AIW_TIMEZONE || "Asia/Shanghai", syncIntervalMinutes: process.env.AIW_SYNC_INTERVAL_MINUTES || "10", ...getSettings() } });
@@ -14,12 +18,14 @@ export const GET = withWorkspace(() => {
 export const PATCH = withWorkspace(async (request) => {
   try {
     assertSameOrigin(request);
-    const body = settingsSchema.parse(await readAuthBody(request, 4096));
+    const body = settingsSchema.parse(await readAuthBody(request, 16_384));
     if (!isCurrentSession(request)) return NextResponse.json({ error: "请先登录" }, { status: 401 });
-    const settings = updateSettings({ syncIntervalMinutes: String(body.syncIntervalMinutes) });
+    const settings = "resourceOrder" in body
+      ? updateSettings({ resourceOrder: JSON.stringify(body.resourceOrder) })
+      : updateSettings({ syncIntervalMinutes: String(body.syncIntervalMinutes) });
     return NextResponse.json({ settings: { timezone: process.env.AIW_TIMEZONE || "Asia/Shanghai", ...settings } });
   } catch (error) {
     if (error instanceof SameOriginError) return NextResponse.json({ error: "请求来源无效" }, { status: 403 });
-    return NextResponse.json({ error: formatClientError(error, "同步间隔须为 1–1440 分钟的整数") }, { status: 400 });
+    return NextResponse.json({ error: formatClientError(error, "请检查账户排序或同步间隔（1–1440 分钟）") }, { status: 400 });
   }
 });

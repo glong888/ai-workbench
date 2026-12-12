@@ -109,6 +109,7 @@ code {
   border: 1px solid var(--accent-line);
 }
 .nav { display: flex; justify-self: center; gap: 3px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.mobile-nav { display: none; }
 .nav-link { display: flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; color: var(--muted); padding: 8px 14px; border-radius: 8px; font-size: 15px; font-weight: 500; white-space: nowrap; transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease; }
 .nav-link:hover { color: var(--text); background: var(--panel-strong); }
 .nav-link[aria-current] { color: var(--forest); background: var(--panel); box-shadow: 0 1px 4px rgb(18 46 39 / 12%); font-weight: 600; }
@@ -158,6 +159,7 @@ code {
 .shell-footer-repo:hover { border-color: var(--cyan); color: var(--cyan); background: var(--accent-soft); }
 
 .workspace-header { margin-bottom: 22px; }
+.subscription-ledger { scroll-margin-top: 140px; }
 .workspace-title, .workspace-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .workspace-title { justify-content: space-between; gap: 12px; }
 .workspace-views { display: flex; flex-wrap: wrap; column-gap: clamp(16px, 2.4vw, 30px); border-bottom: 1px solid var(--line); margin-top: 14px; }
@@ -561,6 +563,11 @@ select.analytics-input { max-width: min(100%, 280px); }
 @media (max-width: 960px) {
   .analytics-day-select { display: block; }
 }
+@media (min-width: 1181px) and (max-width: 1360px) {
+  .nav-link { padding-inline: 8px; }
+  .shell-github-btn span, .shell-feedback-btn span, .shell-admin-btn span, .shell-switch span { display: none; }
+  .shell-session .button { width: 40px; padding: 0; }
+}
 @media (max-width: 1180px) {
   .content-grid { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .shell-inner { grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; }
@@ -582,9 +589,6 @@ select.analytics-input { max-width: min(100%, 280px); }
   .shell-switch span { display: none; }
   .shell-admin-btn, .shell-feedback-btn, .shell-github-btn { width: 38px; height: 38px; min-height: 38px; padding: 0; }
   .shell-admin-btn span, .shell-feedback-btn span, .shell-github-btn span { display: none; }
-  .nav { grid-template-columns: minmax(0, 0.7fr) repeat(2, minmax(0, 1.22fr)) minmax(0, 0.96fr) minmax(0, 1fr); }
-  .nav-link { min-height: 41px; padding-inline: 3px; gap: 3px; font-size: 13px; }
-  .nav-link svg { flex-shrink: 0; }
   .main { padding-block: 20px 38px; }
   .topbar { margin-bottom: 18px; }
   .form-row { grid-template-columns: minmax(0, 1fr); }
@@ -606,7 +610,6 @@ select.analytics-input { max-width: min(100%, 280px); }
   .workspace-stats dd { font-size: 22px; }
 }
 @media (max-width: 460px) {
-  .nav-link svg { display: none; }
   .brand { font-size: 15px; gap: 7px; }
   .shell-profile { width: 38px; height: 38px; min-height: 38px; padding: 0; justify-content: center; border: 1px solid var(--line); background: var(--panel); }
   .shell-github-btn { display: none; }
@@ -1075,6 +1078,36 @@ select:focus {
   }
 }
 
+/* Keep fixed navigation outside the sticky, backdrop-filtered header. */
+@media screen and (max-width: 760px) {
+  .subscription-ledger { scroll-margin-top: 80px; }
+  .workspace-title:has(+ .workspace-views-ai) .workspace-actions { gap: 6px; }
+  .workspace-title:has(+ .workspace-views-ai) .workspace-actions .button { padding-inline: 10px; }
+  html:has(.mobile-nav) {
+    --mobile-nav-height: calc(62px + env(safe-area-inset-bottom, 0px));
+    scroll-padding-bottom: calc(var(--mobile-nav-height) + 12px);
+  }
+  .nav { display: none; }
+  .app-shell { padding-bottom: var(--mobile-nav-height); }
+  .mobile-nav {
+    position: fixed; z-index: 20; inset: auto 0 0;
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+    height: var(--mobile-nav-height); padding: 5px max(8px, env(safe-area-inset-right)) calc(5px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    background: var(--panel); border-top: 1px solid var(--line); box-shadow: 0 -4px 18px rgb(18 46 39 / 6%);
+  }
+  .mobile-nav-link {
+    display: flex; align-items: center; justify-content: center; gap: 3px; flex-direction: column;
+    font-size: 12px; font-weight: 500; color: var(--muted); line-height: 1.2; border-radius: var(--radius-md);
+  }
+  .mobile-nav-link[aria-current] { background: var(--accent-soft); color: var(--cyan); font-weight: 700; }
+  .toast, .deploy-update-banner, .toast-container.toast-bottom-center, .toast-container.toast-bottom-right {
+    bottom: calc(var(--mobile-nav-height, 0px) + 12px);
+  }
+}
+@media (min-width: 641px) and (max-width: 760px) {
+  .shell-github-btn span, .shell-feedback-btn span, .shell-admin-btn span { display: none; }
+}
+
 /* 移动端优化增强 */
 @media (max-width: 640px) {
   /* 确保所有可触摸元素至少44x44px */
@@ -1084,16 +1117,6 @@ select:focus {
   input[type="radio"] {
     min-height: 44px;
     min-width: 44px;
-  }
-
-  /* 底部安全区域（iOS） */
-  .shell-footer {
-    padding-bottom: calc(15px + env(safe-area-inset-bottom));
-  }
-
-  /* 触摸友好的间距 */
-  .nav-link {
-    padding: 12px 10px;
   }
 
   /* 防止文本溢出 */

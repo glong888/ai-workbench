@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { formatQuotaTime } from "@/components/CodexQuota";
 import { WeeklyQuotaReset } from "@/components/WeeklyQuotaReset";
+import { useAmountsHidden } from "@/components/HomePrivacy";
 import { modelPoolLabels, quotaSnapshotStale, quotaSyncLabel, type HomeSharedQuotaSummary } from "@/lib/shared-quota";
 
 function fmtUsd(value: number) {
@@ -29,17 +30,18 @@ function QuotaWindowBar({
   now: number;
   weekly?: boolean;
 }) {
+  const hidden = useAmountsHidden();
   if (!window || Date.parse(window.resetAt) <= now) return <div className="plan-row-head">
     <span className="plan-label">{label}</span><span className="resource-status stale">暂无快照</span>
   </div>;
   const stale = quotaSnapshotStale(window.sampledAt, now);
   const tone = window.remainingPercent <= 15 ? " critical" : window.remainingPercent <= 35 ? " warning" : "";
-  const costPair = `${fmtUsd(window.myCostUsd)} (${fmtCny(window.myCostUsd, cnyRate)})`;
+  const costPair = !hidden && window.myCostUsd > 0 ? `${fmtUsd(window.myCostUsd)} (${fmtCny(window.myCostUsd, cnyRate)})` : "";
   const footText = isSolo
-    ? window.myCostUsd > 0
+    ? costPair
       ? `本轮等效消耗 ${costPair}`
       : `本轮已用 ${window.usedPercent.toFixed(1)}%`
-    : `${window.myAttributedQuotaPercent !== null ? `你约占 ${window.myAttributedQuotaPercent.toFixed(1)}%` : "你约占 未知"}${window.myCostUsd > 0 ? ` · ${costPair}` : ""}`;
+    : `${window.myAttributedQuotaPercent !== null ? `你约占 ${window.myAttributedQuotaPercent.toFixed(1)}%` : "你约占 未知"}${costPair ? ` · ${costPair}` : ""}`;
   return (
     <div className="plan-row">
       <div className="plan-row-head">

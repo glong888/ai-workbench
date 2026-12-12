@@ -11,38 +11,11 @@ import {
   SameOriginError,
   sub2apiBaseUrl,
 } from "@/lib/validation";
-import { createAccount, listAccounts, queueSyncRequest } from "@/db/repositories";
-import { readCodexConnectors, readDshConnectors, readPiConnectors, readWorkbuddyConnectors } from "@/db/identity";
-import { readHomeSharedQuotas } from "@/db/shared-quota";
-import { codexConnectorEnabled } from "@/lib/codex-connector";
-import { dshConnectorEnabled } from "@/lib/dsh-connector";
-import { piConnectorEnabled } from "@/lib/pi-connector";
-import { workbuddyConnectorEnabled } from "@/lib/workbuddy-connector";
+import { createAccount, queueSyncRequest } from "@/db/repositories";
+import { readDashboardResources } from "@/db/dashboard-resources";
 import { isSub2ApiKey } from "@/lib/sub2api";
-import { workspaceId } from "@/lib/workspace";
 
-export const GET = withWorkspace(() => {
-  const userId = workspaceId();
-  const workbuddyReport = workbuddyConnectorEnabled()
-    ? readWorkbuddyConnectors(userId).find(({ mode }) => mode === "local")?.report ?? null
-    : null;
-  const dshReport = dshConnectorEnabled()
-    ? readDshConnectors(userId).find(({ mode }) => mode === "local")?.report ?? null
-    : null;
-  const piReport = piConnectorEnabled()
-    ? readPiConnectors(userId).find(({ mode }) => mode === "local")?.report ?? null
-    : null;
-  return NextResponse.json({
-    accounts: listAccounts(),
-    sharedQuotas: readHomeSharedQuotas(userId),
-    personalCodex: codexConnectorEnabled()
-      ? { report: readCodexConnectors(userId).find(({ mode }) => mode === "local")?.report ?? null }
-      : null,
-    personalDsh: dshReport ? { report: dshReport } : null,
-    personalWorkbuddy: workbuddyReport ? { report: workbuddyReport } : null,
-    personalPi: piReport ? { report: piReport } : null,
-  });
-});
+export const GET = withWorkspace(() => NextResponse.json(readDashboardResources()));
 
 export const POST = withWorkspace(async (request) => {
   try {

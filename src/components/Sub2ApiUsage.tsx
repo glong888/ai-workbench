@@ -1,5 +1,6 @@
 import type { Sub2ApiUsage as Usage } from "@/lib/types";
 import { formatUsageCost, formatUsageCount } from "@/lib/usage-format";
+import { amountMask, useAmountsHidden } from "@/components/HomePrivacy";
 
 function money(value: number | null | undefined, currency: string | null | undefined): string {
   if (value == null || !currency) return "未知";
@@ -12,9 +13,11 @@ function count(value: number | null | undefined): string {
 
 export function Sub2ApiUsage({ usage, balanceOnly = false }: { usage: Usage | null; balanceOnly?: boolean }) {
   const snapshot = usage?.snapshot;
+  const hidden = useAmountsHidden();
+  const display = (value?: number | null) => hidden && value != null ? amountMask : money(value, snapshot?.currency);
   return <dl className="resource-metrics">
-    <div><dt>钱包余额</dt><dd>{money(snapshot?.walletBalance, snapshot?.currency)}</dd></div>
-    {!balanceOnly && <div><dt>{usage?.status === "error" ? "上次同步时的当日实扣" : "今日实扣（站点）"}</dt><dd>{money(snapshot?.today?.actualCost, snapshot?.currency)}</dd></div>}
+    <div><dt>钱包余额</dt><dd>{display(snapshot?.walletBalance)}</dd></div>
+    {!balanceOnly && <div><dt>{usage?.status === "error" ? "上次同步时的当日实扣" : "今日实扣（站点）"}</dt><dd>{display(snapshot?.today?.actualCost)}</dd></div>}
   </dl>;
 }
 

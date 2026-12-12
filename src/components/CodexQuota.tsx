@@ -1,5 +1,6 @@
 import { quotaIsStale, type QuotaReport } from "@/lib/codex-connector";
 import { WeeklyQuotaReset } from "@/components/WeeklyQuotaReset";
+import { useAmountsHidden } from "@/components/HomePrivacy";
 
 const beijingTime = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", dateStyle: "medium", timeStyle: "short" });
 const shortResetTime = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -24,6 +25,7 @@ export function CodexQuota({
   barStyle?: boolean;
 }) {
   const { quota, sampledAt } = report;
+  const hidden = useAmountsHidden();
   const stale = quotaIsStale(sampledAt, now);
   const credits = quota.credits?.unlimited ? "无限额" : quota.credits?.balance ?? "未知";
 
@@ -79,7 +81,7 @@ export function CodexQuota({
           {stale ? "快照已过期 · " : "采样于 "}
           <time dateTime={sampledAt}>{formatQuotaTime(sampledAt)}</time>
         </span>
-        <span>{quota.plan === "plus" ? "Plus" : "Codex"}{!stale && creditsLabel ? ` · ${creditsLabel}` : ""}</span>
+        <span>{quota.plan === "plus" ? "Plus" : "Codex"}{!hidden && !stale && creditsLabel ? ` · ${creditsLabel}` : ""}</span>
       </div>
     </>;
   }
