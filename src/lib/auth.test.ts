@@ -9,6 +9,8 @@ import { POST as signIn } from "@/app/api/auth/login/route";
 import { POST as signOut } from "@/app/api/auth/logout/route";
 import { POST as editCredentials } from "@/app/api/auth/credentials/route";
 import { GET as overview } from "@/app/api/overview/route";
+import { GET as readAccounts } from "@/app/api/accounts/route";
+import { PATCH as saveSettings } from "@/app/api/settings/route";
 import { POST as backup } from "@/app/api/backup/route";
 import { GET as configTemplate } from "@/app/api/settings/template/route";
 import { GET as finance, POST as editFinance } from "@/app/api/finance/route";
@@ -67,6 +69,28 @@ async function cookieFor(username: string, loginPassword = password) {
   expect(header).toContain("SameSite=lax");
   return header.split(";")[0];
 }
+
+it("persists one resource order for home and accounts without changing sync frequency or another user's cards", async () => {
+  const user = await setLogin("sort-owner", password);
+  await setLogin("sort-guest", password);
+  const cookie = await cookieFor("sort-owner");
+  const guest = await cookieFor("sort-guest");
+  inWorkspace(user, () => {
+    createAccount({ name: "First", kind: "relay", adapter: "manual" });
+    createAccount({ name: "Second", kind: "relay", adapter: "manual" });
+  });
+  const save = (body: object) => saveSettings(request("/api/settings", { cookie, body, method: "PATCH" }));
+  const read = async (cookie: string) => (await (await overview(request("/api/overview?section=core", { cookie }))).json()).resourceOrder;
+  const order = ["account:2", "account:1"];
+  expect((await save({ syncIntervalMinutes: 25 })).status).toBe(200);
+  expect((await (await save({ resourceOrder: order })).json()).settings.syncIntervalMinutes).toBe("25");
+  expect((await save({ resourceOrder: ["account:1", "account:1"] })).status).toBe(400);
+  expect(await read(cookie)).toEqual(order);
+  expect((await (await readAccounts(request("/api/accounts", { cookie }))).json()).resourceOrder).toEqual(order);
+  expect(await read(guest)).toEqual([]);
+  await save({ resourceOrder: [] });
+  expect(await read(cookie)).toEqual([]);
+});
 
 it("keeps existing data for the first login and isolates same-numbered records in separate workspaces", async () => {
   vi.setSystemTime(new Date("2026-11-20T05:00:00Z"));
@@ -128,7 +152,8 @@ it("keeps existing data for the first login and isolates same-numbered records i
   expect(core.usage).toEqual(ownerReport.usage);
   expect(core).not.toHaveProperty("bill");
   expect(core).not.toHaveProperty("latestNews");
-  expect(await readSection("billing")).toEqual({ bill: ownerReport.bill, subscriptions: ownerReport.subscriptions });
+  expect(core.workspaceId).toBe(1);
+  expect(await readSection("billing")).toEqual({ workspaceId: core.workspaceId, bill: ownerReport.bill, subscriptions: ownerReport.subscriptions });
   expect(await readSection("news")).toEqual({ latestNews: ownerReport.latestNews });
   expect(guestReport.accounts.map((account: { name: string }) => account.name)).toEqual(["Guest relay", "Guest USD relay", "Guest CNY relay"]);
   expect(ownerReport).not.toHaveProperty("tasks");

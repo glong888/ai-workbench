@@ -3,30 +3,19 @@
 import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowUpRight, ChevronDown, Compass, LoaderCircle, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { ChevronDown, Compass, LoaderCircle, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { ClientPage, apiRequest, useApi } from "@/components/ClientPage";
-import { CodexQuota } from "@/components/CodexQuota";
 import { ConnectGuideModal } from "@/components/ConnectGuideModal";
-import { DshSnapshot } from "@/components/DshSnapshot";
-import { PiSnapshot } from "@/components/PiSnapshot";
-import { WorkbuddySnapshot } from "@/components/WorkbuddySnapshot";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { Modal } from "@/components/Modal";
-import { ResourceCard } from "@/components/ResourceCard";
-import { SharedQuotaCard } from "@/components/SharedQuotaCard";
+import { ResourceBoard } from "@/components/ResourceBoard";
 import { Sub2ApiDetails } from "@/components/Sub2ApiUsage";
 import { UsageTrend } from "@/components/UsageTrend";
 import { useAccountRefresh } from "@/components/useAccountRefresh";
 import { ADAPTER_CONNECT_GUIDES, capabilityDisplayLabel } from "@/lib/connect-guides";
-import type { QuotaReport } from "@/lib/codex-connector";
-import type { DshReport } from "@/lib/dsh-connector";
-import type { PiReport } from "@/lib/pi-connector";
-import type { WorkbuddyReport } from "@/lib/workbuddy-connector";
-import type { HomeSharedQuotaSummary } from "@/lib/shared-quota";
+import { emptyResources } from "@/lib/resources";
 import type { Account } from "@/lib/types";
 import discoverStyles from "@/app/(workbench)/discover/discover.module.css";
-
-interface AccountResponse { accounts: Account[]; sharedQuotas?: HomeSharedQuotaSummary[]; personalCodex?: { report: QuotaReport | null } | null; personalWorkbuddy?: { report: WorkbuddyReport } | null; personalDsh?: { report: DshReport | null } | null; personalPi?: { report: PiReport | null } | null; }
 
 const initialAccount = { name: "", kind: "relay" as Account["kind"], adapter: "newapi" as Account["adapter"], baseUrl: "", currency: "USD", siteTimezone: "Asia/Shanghai", credential: "", credentialKind: "account_token" as "account_token" | "model_key" };
 
@@ -36,7 +25,7 @@ function capabilityLabel(key: string, adapter: Account["adapter"]): string {
 
 function AiPageInner() {
   const searchParams = useSearchParams();
-  const accounts = useApi<AccountResponse>("/api/accounts", { accounts: [], sharedQuotas: [], personalCodex: null }, 60_000);
+  const accounts = useApi("/api/accounts", emptyResources, 60_000);
   const now = new Date().getTime();
   const [accountForm, setAccountForm] = useState(initialAccount);
   const [guideOpen, setGuideOpen] = useState(searchParams.get("guide") === "1");
@@ -162,55 +151,8 @@ function AiPageInner() {
       <button className="button primary" onClick={() => setGuideOpen(true)}><Compass size={15} />接入指引</button>
     </WorkspaceHeader>
     {accounts.error && <div className="notice page-error" role="alert">{accounts.error} <button className="button small" onClick={() => void accounts.refresh()}>重新读取</button></div>}
-    <div className="page-grid"><section aria-label="中转站与套餐账户">
-      {accounts.data.accounts.length || accounts.data.sharedQuotas?.length || accounts.data.personalCodex?.report || accounts.data.personalWorkbuddy?.report || accounts.data.personalDsh?.report || accounts.data.personalPi?.report ? <div className="resource-grid">
-        {accounts.data.personalCodex?.report && (
-          <article className="resource-card" aria-label="个人 Codex 额度">
-            <div className="resource-top">
-              <div>
-                <h3 className="resource-name">个人 Codex 额度</h3>
-                <div className="resource-sub">ChatGPT · 本机定时同步</div>
-              </div>
-              <Link className="text-link" href="/ai/codex-connector">同步设置 <ArrowUpRight size={14} /></Link>
-            </div>
-            <CodexQuota report={accounts.data.personalCodex.report} now={now} showWeeklyReset barStyle />
-          </article>
-        )}
-        {accounts.data.personalWorkbuddy?.report && (
-          <article className="resource-card" aria-label="个人 WorkBuddy 用量">
-            <div className="resource-top">
-              <h3 className="resource-name">个人 WorkBuddy 用量</h3>
-              <Link className="text-link" href="/ai/workbuddy-connector">同步设置 <ArrowUpRight size={14} /></Link>
-            </div>
-            <WorkbuddySnapshot report={accounts.data.personalWorkbuddy.report} now={now} compact />
-          </article>
-        )}
-        {accounts.data.personalDsh?.report && (
-          <article className="resource-card" aria-label="个人 DeepSeek Harness 用量">
-            <div className="resource-top">
-              <div>
-                <h3 className="resource-name">个人 DeepSeek Harness 用量</h3>
-                <div className="resource-sub">DeepSeek 官方 · 本机定时同步</div>
-              </div>
-              <Link className="text-link" href="/ai/dsh-connector">同步设置 <ArrowUpRight size={14} /></Link>
-            </div>
-            <DshSnapshot report={accounts.data.personalDsh.report} now={now} compact />
-          </article>
-        )}
-        {accounts.data.personalPi?.report && (
-          <article className="resource-card" aria-label="个人 Pi Agent 用量">
-            <div className="resource-top">
-              <div>
-                <h3 className="resource-name">个人 Pi Agent 用量</h3>
-                <div className="resource-sub">pi / PI-Desktop · 本机定时同步</div>
-              </div>
-              <Link className="text-link" href="/ai/pi-connector">同步设置 <ArrowUpRight size={14} /></Link>
-            </div>
-            <PiSnapshot report={accounts.data.personalPi.report} now={now} compact />
-          </article>
-        )}
-        {(accounts.data.sharedQuotas ?? []).map((pool) => <SharedQuotaCard key={`shared-${pool.poolId}`} pool={pool} weeklyResetNow={now} />)}
-        {accounts.data.accounts.map((account) => <ResourceCard key={account.id} account={account} onRefresh={refreshAccount} refreshing={refreshing.has(account.id)} weeklyResetNow={now}>
+    <div className="page-grid">
+      <ResourceBoard data={accounts.data} refresh={accounts.refresh} onRefresh={refreshAccount} refreshing={refreshing} now={now} details={(account) => <>
         {account.adapter === "sub2api" ? <Sub2ApiDetails usage={account.sub2apiUsage} /> : account.adapter !== "glmcoding" && account.adapter !== "codex" && <div className="trend-wrap"><div className="trend-heading">最近 7 日消耗</div><UsageTrend accountId={account.id} quotaPerUnit={account.quotaPerUnit} currency={account.currency} updatedAt={account.usage?.updatedAt} /></div>}
         {account.adapter === "codex" && <>
           <p className="secondary">在运行工作台的服务器上完成设备授权。将命令里的 <code>用户名</code> 换成你的工作台登录名。</p>
@@ -232,7 +174,8 @@ function AiPageInner() {
             {account.adapter !== "sub2api" && account.adapter !== "glmcoding" && account.adapter !== "codex" && <button className="button small" onClick={() => { setFormError(""); setManualAccount(account); setManualForm({ consumedQuota: account.usage?.consumedQuota?.toString() || "", balanceQuota: account.usage?.balanceQuota?.toString() || "", remainingQuota: account.usage?.planRemainingQuota?.toString() || "" }); }} title="手动修正额度">手动额度</button>}
             <button className="button small" onClick={() => editAccount(account)}><Pencil size={13} />编辑</button><button className="button small danger" onClick={() => void removeAccount(account)}><Trash2 size={13} />归档</button>
           </div>
-      </ResourceCard>)}</div> : accounts.loading ? <div className="empty empty-line" role="status">正在读取账户…</div> : !accounts.error && (
+      </>}>
+      {accounts.loading ? <div className="empty empty-line" role="status">正在读取账户…</div> : !accounts.error && (
         <div className={discoverStyles.leadBar} style={{ padding: "22px 24px" }}>
           <div className={discoverStyles.leadCopy}>
             <h2>还没有接入任何 AI 中转站或套餐账户</h2>
@@ -247,7 +190,8 @@ function AiPageInner() {
           </div>
         </div>
       )}
-    </section></div>
+      </ResourceBoard>
+    </div>
     {manualAccount && <Modal title={`手动更新额度 · ${manualAccount.name}`} onClose={() => { if (!saving) setManualAccount(null); }}><form className="form" onSubmit={saveManualUsage}>
       <div className="notice">按站点的原始 quota 单位填写。留空的字段显示为未知。</div>
       <label className="field">今日消耗 quota<input type="number" min="0" step="1" value={manualForm.consumedQuota} onChange={(event) => setManualForm({ ...manualForm, consumedQuota: event.target.value })} /></label>

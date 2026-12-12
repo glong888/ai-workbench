@@ -1,5 +1,6 @@
 "use client";
 
+import { amountMask, useAmountsHidden } from "@/components/HomePrivacy";
 import { dshReportIsStale, type DshReport } from "@/lib/dsh-connector";
 
 function formatTokens(value: number) {
@@ -23,6 +24,7 @@ export function formatDshTime(value: string) {
 }
 
 export function DshSnapshot({ report, now, compact = false }: { report: DshReport; now: number; compact?: boolean }) {
+  const hidden = useAmountsHidden();
   const rows = report.usage ?? [];
   const totals = rows.reduce(
     (acc, row) => ({
@@ -65,7 +67,7 @@ export function DshSnapshot({ report, now, compact = false }: { report: DshRepor
           </div>
           <div>
             <dt>官方估算花费</dt>
-            <dd>{formatCny(windowCost)}{report.summary.estimatedCostTodayCny != null ? `（今日 ${formatCny(report.summary.estimatedCostTodayCny)}）` : ""}</dd>
+            <dd>{hidden ? amountMask : <>{formatCny(windowCost)}{report.summary.estimatedCostTodayCny != null ? `（今日 ${formatCny(report.summary.estimatedCostTodayCny)}）` : ""}</>}</dd>
           </div>
         </dl>
         <div className="resource-footer">

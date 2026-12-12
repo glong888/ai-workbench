@@ -1,5 +1,6 @@
 "use client";
 
+import { amountMask, useAmountsHidden } from "@/components/HomePrivacy";
 import { piReportIsStale, type PiReport } from "@/lib/pi-connector";
 import { dateInTimezone } from "@/lib/time";
 import { ANALYTICS_TIMEZONE } from "@/lib/usage-analytics";
@@ -24,6 +25,7 @@ export function formatPiTime(value: string) {
 }
 
 export function PiSnapshot({ report, now, compact = false }: { report: PiReport; now: number; compact?: boolean }) {
+  const hidden = useAmountsHidden();
   const rows = report.usage ?? [];
   const totals = rows.reduce(
     (acc, row) => ({
@@ -78,7 +80,7 @@ export function PiSnapshot({ report, now, compact = false }: { report: PiReport;
           </div>
           <div>
             <dt>本地定价估算花费</dt>
-            <dd>{formatUsd(windowCost)}{todayCost != null ? `（今日 ${formatUsd(todayCost)}）` : ""}</dd>
+            <dd>{hidden ? amountMask : <>{formatUsd(windowCost)}{todayCost != null ? `（今日 ${formatUsd(todayCost)}）` : ""}</>}</dd>
           </div>
         </dl>
         <div className="resource-footer">

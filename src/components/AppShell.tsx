@@ -13,6 +13,21 @@ import { activeWorkspace, primaryWorkspaces, PROJECT_GITHUB_ISSUES_URL, PROJECT_
 import { Bot, Compass, ExternalLink, LayoutDashboard, LogOut, MessageSquarePlus, Settings2, Shield, UsersRound, Wallet } from "lucide-react";
 
 const icons = { home: LayoutDashboard, ai: Bot, finance: Wallet, discover: Compass, team: UsersRound };
+const mobileLabels = { home: "总览", ai: "账户", finance: "账单", discover: "发现", team: "团队" };
+
+function MainNavigation({ pathname, mobile = false }: { pathname: string; mobile?: boolean }) {
+  const active = activeWorkspace(pathname);
+  return <nav className={mobile ? "mobile-nav" : "nav"} aria-label="主导航">
+    {primaryWorkspaces.map((key) => {
+      const { href, label } = workspaces[key];
+      const Icon = icons[key];
+      return <Link key={key} href={href} className={mobile ? "mobile-nav-link" : "nav-link"}
+        aria-current={active === key ? (href === pathname ? "page" : "location") : undefined}>
+        <Icon size={mobile ? 20 : 17} aria-hidden="true" /><span>{mobile ? mobileLabels[key] : label}</span>
+      </Link>;
+    })}
+  </nav>;
+}
 
 function GitHubMark({ size = 15 }: { size?: number }) {
   return (
@@ -53,13 +68,7 @@ export function AppShell({ children, username, teamAlias, isAdmin = false }: { c
           <header className="shell-header">
             <div className="shell-inner">
               <Link className="brand-link" href="/" data-ag-magnetic="0.16"><WorkbenchBrand /></Link>
-              <nav className="nav" aria-label="主导航">{primaryWorkspaces.map((key) => {
-                const { href, label } = workspaces[key];
-                const Icon = icons[key];
-                return <Link key={key} href={href} className="nav-link" aria-current={active === key ? (href === pathname ? "page" : "location") : undefined}>
-                  <Icon size={17} aria-hidden="true" /><span>{label}</span>
-                </Link>;
-              })}</nav>
+              <MainNavigation pathname={pathname} />
               <div className="shell-session">
                 <a
                   href={PROJECT_GITHUB_URL}
@@ -103,6 +112,7 @@ export function AppShell({ children, username, teamAlias, isAdmin = false }: { c
               </div>
             </div>
           </header>
+          <MainNavigation pathname={pathname} mobile />
           <main className="main" id="workspace-content" tabIndex={-1}>{children}</main>
           <footer className="shell-footer">
             <div className="shell-footer-inner">

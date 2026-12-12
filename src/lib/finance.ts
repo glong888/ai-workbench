@@ -121,6 +121,48 @@ export function resolveBudgetFor(bill: MonthBill, currency: string) {
   return { limitMinor: inherited?.limitMinor ?? null, inheritedFrom: inherited?.fromMonth ?? null };
 }
 
+// The dashboard indicators and the default bill view must agree on exchange rates and inherited budgets.
+export function buildUnifiedCnySummary(bill: MonthBill, usdRate = DEFAULT_USD_TO_CNY) {
+  let api: number | null = null;
+  let subscriptions: number | null = null;
+  let cash: number | null = null;
+  let partial = bill.rows.some((row) => !row.untracked && row.gap !== "");
+
+  for (const row of bill.currencies) {
+    const rate = toCnyRate(row.currency, usdRate);
+    if (rate === null) {
+      partial = true;
+      continue;
+    }
+    if (row.api !== null) api = (api ?? 0) + Math.round(row.api * rate);
+    if (row.subscriptions !== null) subscriptions = (subscriptions ?? 0) + Math.round(row.subscriptions * rate);
+    if (row.cash !== null) cash = (cash ?? 0) + Math.round(row.cash * rate);
+    if (row.partial) partial = true;
+  }
+
+  const cost = api === null && subscriptions === null ? null : (api ?? 0) + (subscriptions ?? 0);
+  const directBudget = resolveBudgetFor(bill, "CNY");
+  let budgetMinor = directBudget.limitMinor;
+  let inheritedFrom = directBudget.inheritedFrom;
+  let budgetConvertedFrom: string | null = null;
+
+  if (budgetMinor === null) {
+    const explicitForeign = bill.currencies.find((r) => r.currency !== "CNY" && r.budgetMinor !== null);
+    const inheritedForeign = bill.inheritedBudgets?.find((b) => b.currency !== "CNY");
+    const foreignCode = explicitForeign?.currency ?? inheritedForeign?.currency;
+    const foreignMinor = explicitForeign?.budgetMinor ?? inheritedForeign?.limitMinor;
+    if (foreignCode && foreignMinor != null) {
+      const rate = toCnyRate(foreignCode, usdRate);
+      if (rate !== null) {
+        budgetMinor = Math.round(foreignMinor * rate);
+        budgetConvertedFrom = foreignCode;
+        inheritedFrom = explicitForeign ? null : (inheritedForeign?.fromMonth ?? null);
+      }
+    }
+  }
+  return { api, subscriptions, cost, cash, budgetMinor, inheritedFrom, budgetConvertedFrom, partial };
+}
+
 export function effectiveBillCurrencies(bill: MonthBill) {
   const currencies = new Set([...bill.currencies.map((c) => c.currency), ...(bill.inheritedBudgets ?? []).map((b) => b.currency)]);
   return summarizeBill(bill.rows, bill.cash, [...currencies].flatMap((currency) => {

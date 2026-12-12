@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { SlidersHorizontal } from "lucide-react";
+import { amountMask, useAmountsHidden } from "@/components/HomePrivacy";
 import {
   DEFAULT_USD_TO_CNY,
   budgetMetrics,
@@ -10,7 +11,7 @@ import {
   formatMoneyDisplay,
   minorToCost,
   resolveBudgetFor,
-  toCnyRate,
+  buildUnifiedCnySummary,
   type MonthBill,
 } from "@/lib/finance";
 import type { Subscription } from "@/lib/types";
@@ -18,62 +19,6 @@ import type { Subscription } from "@/lib/types";
 const budgetStatus = { unset: "未设预算", unknown: "待同步", ok: "预算内", near: "接近预算", limit: "已达预算", over: "已超预算" };
 const percentage = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 1 });
 const CNY_TOTAL_VIEW = "__CNY_TOTAL__";
-
-function buildUnifiedCnySummary(bill: MonthBill, usdRate: number) {
-  let api: number | null = null;
-  let subscriptions: number | null = null;
-  let cash: number | null = null;
-  let partial = bill.rows.some((row) => !row.untracked && row.gap !== "");
-  let hasConvertedForeign = false;
-
-  for (const row of bill.currencies) {
-    const rate = toCnyRate(row.currency, usdRate);
-    if (rate === null) {
-      partial = true;
-      continue;
-    }
-    if (row.currency !== "CNY") hasConvertedForeign = true;
-    if (row.api !== null) api = (api ?? 0) + Math.round(row.api * rate);
-    if (row.subscriptions !== null) subscriptions = (subscriptions ?? 0) + Math.round(row.subscriptions * rate);
-    if (row.cash !== null) cash = (cash ?? 0) + Math.round(row.cash * rate);
-    if (row.partial) partial = true;
-  }
-
-  const cost = api === null && subscriptions === null ? null : (api ?? 0) + (subscriptions ?? 0);
-  const directBudget = resolveBudgetFor(bill, "CNY");
-  let budgetMinor = directBudget.limitMinor;
-  let inheritedFrom = directBudget.inheritedFrom;
-  let budgetConvertedFrom: string | null = null;
-
-  if (budgetMinor === null) {
-    // If only a foreign currency budget exists, fold it into CNY view so progress still displays.
-    const explicitForeign = bill.currencies.find((r) => r.currency !== "CNY" && r.budgetMinor !== null);
-    const inheritedForeign = bill.inheritedBudgets?.find((b) => b.currency !== "CNY");
-    const foreignCode = explicitForeign?.currency ?? inheritedForeign?.currency ?? null;
-    const foreignMinor = explicitForeign?.budgetMinor ?? inheritedForeign?.limitMinor ?? null;
-    if (foreignCode && foreignMinor !== null) {
-      const rate = toCnyRate(foreignCode, usdRate);
-      if (rate !== null) {
-        budgetMinor = Math.round(foreignMinor * rate);
-        budgetConvertedFrom = foreignCode;
-        inheritedFrom = explicitForeign ? null : (inheritedForeign?.fromMonth ?? null);
-      }
-    }
-  }
-
-  return {
-    currency: "CNY",
-    api,
-    subscriptions,
-    cost,
-    cash,
-    budgetMinor,
-    inheritedFrom,
-    budgetConvertedFrom,
-    partial,
-    hasConvertedForeign,
-  };
-}
 
 export function FinanceSummary({ bill, subscriptions, home = false, onBudget, children }: {
   bill: MonthBill;
@@ -83,6 +28,7 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
   children?: ReactNode;
 }) {
   const [view, setView] = useState("");
+  const hidden = useAmountsHidden();
   const [usdRate, setUsdRate] = useState(DEFAULT_USD_TO_CNY);
   const [editingRate, setEditingRate] = useState(false);
 
@@ -114,7 +60,8 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
   const isPartial = isUnifiedCny ? unified.partial : (rawRow?.partial ?? bill.rows.some((row) => !row.untracked && row.currency === null && row.gap !== ""));
 
   const { ratio, remaining, state } = budgetMetrics(displayCost, displayBudgetMinor, isPartial);
-  const budgetText = displayBudgetMinor !== null ? formatMoneyDisplay(minorToCost(displayBudgetMinor), displayCurrency) : "未设置";
+  const displayMoney = (value: number | null) => hidden && value !== null ? amountMask : formatMoneyDisplay(value, displayCurrency);
+  const budgetText = displayBudgetMinor !== null ? displayMoney(minorToCost(displayBudgetMinor)) : "未设置";
   const editTargetCurrency = isUnifiedCny ? unified.budgetConvertedFrom ?? "CNY" : activeView;
 
   const monthlySubSummary = subscriptions && subscriptions.length > 0
@@ -158,7 +105,7 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
               ))}
             </div>
           ) : (
-            <h3>{home && hasForeign ? `折合人民币（参考汇率 1 USD ≈ ¥${usdRate}）` : "人民币（CNY ¥）"}</h3>
+            <h3>{hidden ? "人民币口径" : home && hasForeign ? `折合人民币（参考汇率 1 USD ≈ ¥${usdRate}）` : "人民币（CNY ¥）"}</h3>
           )}
           {!home && hasForeign && isUnifiedCny && (
             editingRate ? (
@@ -207,7 +154,7 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
           <dl className="finance-amounts">
             <div>
               <dt>{isPartial ? "已记录花费" : "本月花费"}</dt>
-              <dd>{formatMoneyDisplay(displayCost, displayCurrency)}</dd>
+              <dd>{displayMoney(displayCost)}</dd>
             </div>
             {!home && (
               <div>
@@ -233,7 +180,7 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
             <div>
               <dt>{remaining !== null && remaining < 0 ? "已超出预算" : "预计剩余"}</dt>
               <dd style={remaining !== null && remaining < 0 ? { color: "var(--red)" } : undefined}>
-                {remaining === null ? "—" : formatMoneyDisplay(Math.abs(remaining), displayCurrency)}
+                {remaining === null ? "—" : displayMoney(Math.abs(remaining))}
               </dd>
             </div>
           </dl>
@@ -242,9 +189,9 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
             <div className="budget-usage">
               <div className="finance-card-head">
                 <span>预算使用率 {percentage.format(ratio)}{isPartial ? "（基于已记录花费）" : ""}</span>
-                <span className="secondary-text">
-                  {formatMoneyDisplay(displayCost, displayCurrency)} / {budgetText}
-                </span>
+                {!hidden && <span className="secondary-text">
+                  {displayMoney(displayCost)} / {budgetText}
+                </span>}
               </div>
               <div className="plan-bar" aria-hidden="true">
                 <div
@@ -271,7 +218,7 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
         </>
       ) : (
         <p className="empty" style={{ paddingBlock: 18 }}>
-          本月还没有订阅或花费记录。先点右上角「设置月预算」定一个人民币月度目标，或在下方登记常用 AI 订阅即可自动追踪。
+          {home ? "本月还没有花费记录，可在月账单中设置预算或登记订阅。" : "本月还没有订阅或花费记录。先点右上角「设置月预算」定一个人民币月度目标，或在下方登记常用 AI 订阅即可自动追踪。"}
         </p>
       )}
     </div>
