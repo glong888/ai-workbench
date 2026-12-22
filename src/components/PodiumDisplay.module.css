@@ -164,7 +164,8 @@
 }
 
 @media screen and (prefers-color-scheme: dark) {
-  .podiumItem {
+  /* 液态玻璃是浅色主题：系统深色块不适用于它（选择器守卫）。 */
+  :global(:root:not([data-theme="liquid-glass"])) .podiumItem{
     --podium-text: #edf4ff;
     --podium-muted: #c1d1e6;
     --podium-accent: #a4ccff;
@@ -172,7 +173,7 @@
     --podium-bg-end: #192942;
   }
 
-  .first {
+  :global(:root:not([data-theme="liquid-glass"])) .first{
     --podium-text: #fff6db;
     --podium-muted: #e4cca0;
     --podium-accent: #ffd17b;
@@ -180,13 +181,13 @@
     --podium-bg-end: #36250c;
   }
 
-  .commentTrigger {
+  :global(:root:not([data-theme="liquid-glass"])) .commentTrigger{
     border-color: rgb(255 209 123 / 24%);
     background: rgb(255 209 123 / 10%);
     color: var(--podium-accent);
   }
 
-  .commentTrigger:hover {
+  :global(:root:not([data-theme="liquid-glass"])) .commentTrigger:hover{
     background: rgb(255 209 123 / 20%);
     border-color: rgb(255 209 123 / 44%);
   }

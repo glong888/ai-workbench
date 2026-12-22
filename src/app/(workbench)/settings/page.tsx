@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { ClientPage, apiRequest, useApi } from "@/components/ClientPage";
 import { AntigravityCursorSettingsSection } from "@/components/AntigravityCursor";
 import { ThemeSettingsSection } from "@/components/ThemeSettingsSection";
+import { WallpaperSettingsSection } from "@/components/WallpaperSettingsSection";
 import { AvatarDisplay } from "@/components/AvatarDisplay";
 import { PasswordField } from "@/components/PasswordField";
 import { PasswordStrengthIndicator } from "@/components/PasswordStrengthIndicator";
@@ -339,6 +340,7 @@ export default function SettingsPage() {
         </dl>
       </section>
       <ThemeSettingsSection />
+      <WallpaperSettingsSection />
       <AntigravityCursorSettingsSection />
       <section className="panel" aria-labelledby="security-heading">
         <div className="panel-header"><h2 id="security-heading">登录与安全</h2><LockKeyhole size={21} aria-hidden="true" /></div>

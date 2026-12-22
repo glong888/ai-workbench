@@ -19,8 +19,6 @@ interface ThemeOption {
   name: string;
   description: string;
   previewClass: string;
-  /** #41 仅经典与黑色橙红可选；液态玻璃在 #42 接入。 */
-  selectable: boolean;
 }
 
 const THEME_OPTIONS: ThemeOption[] = [
@@ -29,21 +27,18 @@ const THEME_OPTIONS: ThemeOption[] = [
     name: "经典",
     description: "现有界面，跟随系统明暗。",
     previewClass: styles.previewClassic,
-    selectable: true,
   },
   {
     id: "black-orange",
     name: "黑色橙红",
     description: "纯黑底色配橙红强调，夜间更沉浸。",
     previewClass: styles.previewBlackOrange,
-    selectable: true,
   },
   {
     id: "liquid-glass",
     name: "蓝天液态玻璃",
-    description: "蓝天背景与高透明液态玻璃面板。",
+    description: "蓝天背景与高透明液态玻璃面板，可换本地壁纸。",
     previewClass: styles.previewLiquidGlass,
-    selectable: false,
   },
 ];
 
@@ -111,19 +106,16 @@ export function ThemeSettingsSection() {
       <div className={styles.body}>
         <div className={styles.grid} role="radiogroup" aria-labelledby="appearance-heading">
           {THEME_OPTIONS.map((option) => {
-            const selected = option.selectable && theme === option.id;
+            const selected = theme === option.id;
             return (
               <button
                 key={option.id}
                 type="button"
                 role="radio"
                 aria-checked={selected}
-                aria-disabled={!option.selectable || undefined}
-                disabled={!option.selectable || saving}
-                className={`${styles.card} ${selected ? styles.cardSelected : ""} ${option.selectable ? "" : styles.cardDisabled}`}
-                onClick={() => {
-                  if (option.selectable) void selectTheme(option.id as AppliedThemeId, option.name);
-                }}
+                disabled={saving}
+                className={`${styles.card} ${selected ? styles.cardSelected : ""}`}
+                onClick={() => void selectTheme(option.id, option.name)}
               >
                 <ThemePreview previewClass={option.previewClass} />
                 <span className={styles.cardMeta}>
@@ -135,7 +127,6 @@ export function ThemeSettingsSection() {
                         当前使用
                       </span>
                     )}
-                    {!option.selectable && <span className={styles.badgeMuted}>将在 #42 接入</span>}
                   </span>
                   <span className={styles.cardDescription}>{option.description}</span>
                 </span>

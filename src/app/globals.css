@@ -1474,6 +1474,284 @@ select:focus {
   }
 }
 
+/*
+ * 蓝天液态玻璃主题（可选）：仅当根元素带 data-theme="liquid-glass" 时生效。
+ * 高透明玻璃：背景原样透过，只留一圈细淡白边；不要色差、不要折射弯曲、
+ * 不要过量白色高光。壁纸层由 WallpaperProvider 渲染在内容之下，
+ * body 的蓝天渐变是无壁纸层页面（登录等）与首帧的兜底。
+ * 深色壁纸时 data-glass-tone="dark" 切换为白字深玻璃保证可读性。
+ */
+:root[data-theme="liquid-glass"] {
+  color-scheme: only light;
+  --bg: #a8d8fb;
+  --chart-blue: #3b4fd8;
+  --chart-teal: #067a6e;
+  --chart-orange: #c2610f;
+  --chart-purple: #7c3aed;
+  --chart-sky: #0369a1;
+  --panel: rgb(255 255 255 / 22%);
+  --panel-soft: rgb(255 255 255 / 14%);
+  --panel-strong: rgb(255 255 255 / 38%);
+  --line: rgb(255 255 255 / 45%);
+  --line-strong: rgb(255 255 255 / 68%);
+  --control-line: rgb(23 43 77 / 38%);
+  --text: #10233f;
+  --muted: #2f4d6e;
+  --cyan: #1d4ed8;
+  --accent-hover: #1e40af;
+  --accent-soft: rgb(255 255 255 / 38%);
+  --accent-line: rgb(29 78 216 / 38%);
+  --accent-bar: #2563eb;
+  --amber: #7c4a03;
+  --amber-soft: rgb(255 245 232 / 55%);
+  --amber-line: rgb(180 120 40 / 45%);
+  --red: #9f1d2e;
+  --red-soft: rgb(255 241 240 / 55%);
+  --red-line: rgb(190 60 70 / 45%);
+  --green: #05603f;
+  --on-accent: #ffffff;
+  --forest: #10233f;
+  --mint: rgb(255 255 255 / 45%);
+  --card-shadow: 0 8px 28px -12px rgb(23 68 120 / 28%);
+  --card-shadow-hover: 0 12px 34px -12px rgb(23 68 120 / 36%);
+  --shadow: 0 24px 64px -24px rgb(23 68 120 / 42%);
+}
+
+:root[data-theme="liquid-glass"][data-glass-tone="dark"] {
+  color-scheme: dark;
+  --bg: #0a1a2e;
+  --chart-blue: #93a5ff;
+  --chart-teal: #2dd4bf;
+  --chart-orange: #ffb020;
+  --chart-purple: #c4b5fd;
+  --chart-sky: #7dd3fc;
+  --panel: rgb(13 24 42 / 42%);
+  --panel-soft: rgb(13 24 42 / 30%);
+  --panel-strong: rgb(13 24 42 / 55%);
+  --line: rgb(255 255 255 / 30%);
+  --line-strong: rgb(255 255 255 / 50%);
+  --control-line: rgb(255 255 255 / 45%);
+  --text: #f4f8ff;
+  --muted: #c7d6ea;
+  --cyan: #7dd3fc;
+  --accent-hover: #bae6fd;
+  --accent-soft: rgb(125 211 252 / 20%);
+  --accent-line: rgb(125 211 252 / 45%);
+  --accent-bar: #38bdf8;
+  --amber: #fbbf24;
+  --amber-soft: rgb(251 191 36 / 16%);
+  --amber-line: rgb(251 191 36 / 40%);
+  --red: #fda4af;
+  --red-soft: rgb(253 164 175 / 16%);
+  --red-line: rgb(253 164 175 / 42%);
+  --green: #6ee7b7;
+  --on-accent: #082f49;
+  --forest: #ffffff;
+  --mint: rgb(125 211 252 / 30%);
+  --card-shadow: 0 8px 28px -12px rgb(0 0 0 / 45%);
+  --card-shadow-hover: 0 12px 34px -12px rgb(0 0 0 / 55%);
+  --shadow: 0 24px 64px -24px rgb(0 0 0 / 65%);
+}
+
+:root[data-theme="liquid-glass"] body {
+  background:
+    radial-gradient(ellipse 90% 42% at 18% 0%, rgb(255 255 255 / 55%), transparent 62%),
+    radial-gradient(ellipse 70% 38% at 86% 8%, rgb(255 255 255 / 42%), transparent 60%),
+    linear-gradient(180deg, #7ec3f7 0%, #a8d8fb 34%, #cfeaff 58%, #eef8ff 82%, #ffffff 100%);
+  background-attachment: fixed;
+}
+
+:root[data-theme="liquid-glass"] .app-shell {
+  position: relative;
+  z-index: 1;
+}
+
+/* 玻璃表面：半透明变量 + 轻模糊，背景透过但文字可读。 */
+:root[data-theme="liquid-glass"] :is(
+  .shell-header, .shell-footer, .mobile-nav, .panel, .resource-card, .finance-card,
+  .modal, .toast, .toast-item, .button, .filter, .analytics-input, .notice,
+  .ledger-panel, .analytics-section, .analytics-summary, .login-card,
+  .team-library, .library-reader, .deploy-update-banner, .shell-more-menu
+) {
+  backdrop-filter: blur(12px) saturate(1.35);
+  -webkit-backdrop-filter: blur(12px) saturate(1.35);
+}
+
+:root[data-theme="liquid-glass"] .shell-header {
+  background: rgb(255 255 255 / 26%);
+  border-bottom-color: var(--line);
+  box-shadow: 0 8px 28px -18px rgb(23 68 120 / 35%);
+}
+
+:root[data-theme="liquid-glass"] .shell-more-menu {
+  background: rgb(255 255 255 / 78%);
+}
+
+:root[data-theme="liquid-glass"][data-glass-tone="dark"] .shell-more-menu {
+  background: rgb(13 24 42 / 78%);
+}
+
+:root[data-theme="liquid-glass"] .shell-footer {
+  background: rgb(255 255 255 / 20%);
+}
+
+:root[data-theme="liquid-glass"][data-glass-tone="dark"] .shell-header {
+  background: rgb(10 22 40 / 42%);
+}
+
+:root[data-theme="liquid-glass"][data-glass-tone="dark"] .shell-footer {
+  background: rgb(10 22 40 / 32%);
+}
+
+:root[data-theme="liquid-glass"] .panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--card-shadow);
+}
+
+:root[data-theme="liquid-glass"] .mobile-nav {
+  background: rgb(255 255 255 / 30%);
+  border-top-color: var(--line);
+}
+
+:root[data-theme="liquid-glass"][data-glass-tone="dark"] .mobile-nav {
+  background: rgb(10 22 40 / 48%);
+}
+
+:root[data-theme="liquid-glass"] .nav-link[aria-current],
+:root[data-theme="liquid-glass"] .mobile-nav-link[aria-current],
+:root[data-theme="liquid-glass"] .selection-marker {
+  color: var(--text);
+  background: rgb(255 255 255 / 42%);
+}
+
+:root[data-theme="liquid-glass"][data-glass-tone="dark"] .nav-link[aria-current],
+:root[data-theme="liquid-glass"][data-glass-tone="dark"] .mobile-nav-link[aria-current],
+:root[data-theme="liquid-glass"][data-glass-tone="dark"] .selection-marker {
+  background: rgb(255 255 255 / 18%);
+}
+
+:root[data-theme="liquid-glass"] .button.primary {
+  background: linear-gradient(135deg, #38bdf8 0%, #2563eb 100%);
+  color: #ffffff;
+  box-shadow: 0 4px 16px -4px rgb(37 99 235 / 55%);
+}
+
+:root[data-theme="liquid-glass"] .button.primary:hover {
+  background: linear-gradient(135deg, #0ea5e9 0%, #1d4ed8 100%);
+}
+
+:root[data-theme="liquid-glass"] .skip-link {
+  background: rgb(255 255 255 / 72%);
+  color: #10233f;
+  border: 1px solid var(--line-strong);
+}
+
+:root[data-theme="liquid-glass"] .toast {
+  background: rgb(255 255 255 / 55%);
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+
+:root[data-theme="liquid-glass"][data-glass-tone="dark"] .toast {
+  background: rgb(13 24 42 / 68%);
+}
+
+:root[data-theme="liquid-glass"] .modal::backdrop {
+  background: rgb(23 68 120 / 28%);
+  backdrop-filter: blur(4px);
+}
+
+:root[data-theme="liquid-glass"] .login-identity {
+  background:
+    radial-gradient(ellipse 80% 45% at 20% 8%, rgb(255 255 255 / 60%), transparent 62%),
+    linear-gradient(160deg, #7ec3f7, #a8d8fb 55%, #e8f6ff);
+}
+
+:root[data-theme="liquid-glass"] .login-identity::before {
+  background:
+    radial-gradient(ellipse 55% 18% at 72% 70%, rgb(255 255 255 / 75%) 0%, transparent 80%),
+    radial-gradient(ellipse 45% 15% at 24% 82%, rgb(255 255 255 / 65%) 0%, transparent 80%);
+}
+
+:root[data-theme="liquid-glass"] .workspace-views a[aria-current] {
+  color: var(--text);
+  border-bottom-color: var(--cyan);
+}
+
+/* 减少透明度偏好：玻璃回退为近不透明表面。 */
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-theme="liquid-glass"] {
+    --panel: rgb(255 255 255 / 94%);
+    --panel-soft: rgb(248 250 253 / 94%);
+    --panel-strong: #eef2f8;
+    --line: #c6d4e6;
+    --line-strong: #a9bed8;
+  }
+
+  :root[data-theme="liquid-glass"][data-glass-tone="dark"] {
+    --panel: rgb(13 24 42 / 94%);
+    --panel-soft: rgb(16 30 52 / 94%);
+    --panel-strong: #1b2c47;
+    --line: rgb(255 255 255 / 38%);
+    --line-strong: rgb(255 255 255 / 55%);
+  }
+
+  :root[data-theme="liquid-glass"] :is(
+    .shell-header, .shell-footer, .mobile-nav, .panel, .resource-card, .finance-card,
+    .modal, .toast, .toast-item, .button, .filter, .analytics-input, .notice
+  ) {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+/* 液态玻璃打印修正：回到白底黑字，背景层不打印。 */
+@media print {
+  :root[data-theme="liquid-glass"],
+  :root[data-theme="liquid-glass"][data-glass-tone="dark"] {
+    color-scheme: light;
+    --bg: #ffffff;
+    --panel: #ffffff;
+    --panel-soft: #ffffff;
+    --panel-strong: #f0f0f0;
+    --line: #cccccc;
+    --line-strong: #999999;
+    --control-line: #666666;
+    --text: #000000;
+    --muted: #555555;
+    --cyan: #1d4ed8;
+    --accent-soft: #eef4ff;
+    --accent-line: #b9cdf5;
+    --forest: #000000;
+    --card-shadow: none;
+    --card-shadow-hover: none;
+    --shadow: none;
+  }
+
+  :root[data-theme="liquid-glass"] body {
+    background: #ffffff;
+  }
+}
+
+/* 液态玻璃高对比度修正。 */
+@media (prefers-contrast: high) {
+  :root[data-theme="liquid-glass"] {
+    --panel: rgb(255 255 255 / 72%);
+    --line: rgb(23 43 77 / 55%);
+    --line-strong: rgb(23 43 77 / 75%);
+    --muted: #1d3a5c;
+  }
+
+  :root[data-theme="liquid-glass"][data-glass-tone="dark"] {
+    --panel: rgb(10 20 38 / 82%);
+    --line: rgb(255 255 255 / 70%);
+    --line-strong: rgb(255 255 255 / 88%);
+    --muted: #e2ecfa;
+  }
+}
+
 /* 打印样式 */
 @media print {
   .shell-header,

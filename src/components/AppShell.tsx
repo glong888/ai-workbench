@@ -10,6 +10,7 @@ import { AntigravityCursorMount } from "@/components/AntigravityCursor";
 import { FeedbackModal } from "@/components/FeedbackModal";
 import { ReleaseNotice } from "@/components/ReleaseNotice";
 import { ToastProvider } from "@/components/ToastProvider";
+import { WallpaperProvider } from "@/components/WallpaperProvider";
 import { SelectionMarker } from "@/components/WorkbenchMotion";
 import { WorkbenchBrand } from "@/components/WorkbenchBrand";
 import { activeWorkspace, primaryWorkspaces, PROJECT_GITHUB_ISSUES_URL, PROJECT_GITHUB_PULLS_URL, PROJECT_GITHUB_REPO, PROJECT_GITHUB_URL, workspaces } from "@/lib/navigation";
@@ -154,6 +155,7 @@ export function AppShell({ children, username, teamAlias, userId, isAdmin = fals
     <ToastProvider position="top-right">
       <AdminProvider isAdmin={isAdmin}>
        <AmountsPrivacyProvider workspaceId={userId}>
+       <WallpaperProvider userId={userId}>
         <AntigravityCursorMount />
         <div className="app-shell">
           <a className="skip-link" href="#workspace-content">跳到主要内容</a>
@@ -329,6 +331,7 @@ export function AppShell({ children, username, teamAlias, userId, isAdmin = fals
           {feedbackOpen && <FeedbackModal pathname={pathname} onClose={() => setFeedbackOpen(false)} />}
           <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
         </div>
+       </WallpaperProvider>
        </AmountsPrivacyProvider>
       </AdminProvider>
     </ToastProvider>

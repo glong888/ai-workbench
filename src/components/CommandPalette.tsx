@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type
 import { useRouter } from "next/navigation";
 import {
   Blocks, Bot, ChartNoAxesCombined, Compass, Eye, EyeOff, LayoutDashboard, MoonStar,
-  Palette, Search, Settings2, Sun, Trophy, UsersRound, Wallet, type LucideIcon,
+  CloudSun, Palette, Search, Settings2, Sun, Trophy, UsersRound, Wallet, type LucideIcon,
 } from "lucide-react";
 import { useAmountsHiddenControl } from "@/components/HomePrivacy";
 import { useToast } from "@/components/ToastProvider";
@@ -107,6 +107,14 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         hint: currentTheme === "black-orange" ? "当前使用" : "动作",
         Icon: MoonStar,
         run: switchTheme("black-orange", "黑色橙红主题"),
+      },
+      {
+        id: "theme-liquid-glass",
+        label: "切换到蓝天液态玻璃主题",
+        keywords: "theme 主题 蓝天 液态玻璃 liquid glass 壁纸 wallpaper",
+        hint: currentTheme === "liquid-glass" ? "当前使用" : "动作",
+        Icon: CloudSun,
+        run: switchTheme("liquid-glass", "蓝天液态玻璃主题"),
       },
     ];
   }, [currentTheme, hidden, onClose, router, toast, toggle]);

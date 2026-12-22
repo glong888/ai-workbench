@@ -90,13 +90,13 @@ export function followSpotlight(event: PointerEvent<HTMLElement>) {
 // Mount only for a short accent. No permanent compositor loop on idle dashboards.
 export function RevealBeam() {
   const [playing, setPlaying] = useState(false);
-  // 黑色橙红主题按深色渲染光束（并换暖色），经典主题保持 auto/ocean 原样。
-  const [blackOrange, setBlackOrange] = useState(false);
+  // 黑色橙红主题按深色渲染光束（并换暖色），液态玻璃按浅色，经典保持 auto/ocean。
+  const [theme, setTheme] = useState<string | undefined>(undefined);
   useEffect(() => {
     const preference = matchMedia(reducedMotion);
     if (preference.matches || document.hidden) return;
     const start = requestAnimationFrame(() => {
-      setBlackOrange(document.documentElement.dataset.theme === "black-orange");
+      setTheme(document.documentElement.dataset.theme);
       setPlaying(true);
     });
     function end() {
@@ -114,7 +114,7 @@ export function RevealBeam() {
     };
   }, []);
   return playing ? <div className="reveal-beam" aria-hidden="true">
-    <BorderBeam colorVariant={blackOrange ? "sunset" : "ocean"} theme={blackOrange ? "dark" : "auto"} borderRadius={12} duration={1.5} glowSize={0.55}
+    <BorderBeam colorVariant={theme === "black-orange" ? "sunset" : "ocean"} theme={theme === "black-orange" ? "dark" : theme === "liquid-glass" ? "light" : "auto"} borderRadius={12} duration={1.5} glowSize={0.55}
       staticColors style={{ width: "100%", height: "100%" }}>
       <div />
     </BorderBeam>

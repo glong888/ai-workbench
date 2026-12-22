@@ -9,9 +9,9 @@ import {
 } from "@/lib/theme";
 
 describe("theme ids", () => {
-  it("lists all known themes and only classic/black-orange as selectable in #41", () => {
+  it("lists all known themes, all selectable since #42", () => {
     expect(THEME_IDS).toEqual(["classic", "black-orange", "liquid-glass"]);
-    expect(SELECTABLE_THEME_IDS).toEqual(["classic", "black-orange"]);
+    expect(SELECTABLE_THEME_IDS).toEqual(["classic", "black-orange", "liquid-glass"]);
   });
 
   it("recognizes known theme ids and rejects anything else", () => {
@@ -25,10 +25,10 @@ describe("theme ids", () => {
     expect(isThemeId(42)).toBe(false);
   });
 
-  it("treats liquid-glass as not selectable until #42", () => {
+  it("treats liquid-glass as selectable since #42", () => {
     expect(isSelectableThemeId("classic")).toBe(true);
     expect(isSelectableThemeId("black-orange")).toBe(true);
-    expect(isSelectableThemeId("liquid-glass")).toBe(false);
+    expect(isSelectableThemeId("liquid-glass")).toBe(true);
     expect(isSelectableThemeId("unknown")).toBe(false);
     expect(isSelectableThemeId(undefined)).toBe(false);
   });
@@ -53,13 +53,10 @@ describe("normalizeTheme", () => {
 });
 
 describe("resolveAppliedTheme", () => {
-  it("applies classic and black-orange directly", () => {
+  it("applies all three themes directly", () => {
     expect(resolveAppliedTheme("classic")).toBe("classic");
     expect(resolveAppliedTheme("black-orange")).toBe("black-orange");
-  });
-
-  it("falls back to classic for liquid-glass until #42 wires it up", () => {
-    expect(resolveAppliedTheme("liquid-glass")).toBe("classic");
+    expect(resolveAppliedTheme("liquid-glass")).toBe("liquid-glass");
   });
 
   it("falls back to classic for empty or invalid values", () => {

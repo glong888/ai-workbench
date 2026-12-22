@@ -82,8 +82,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("ThemeSettingsSection & CommandPalette theme sync (#41)", () => {
-  it("keeps settings cards and command palette synchronized across alternating switches without refresh", async () => {
+describe("ThemeSettingsSection & CommandPalette theme sync (#41/#42)", () => {
+  it("keeps settings cards and command palette synchronized across alternating switches for all three themes without refresh", async () => {
     const savedThemes: string[] = [];
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const payload = JSON.parse(String(init?.body ?? "{}")) as { theme: string };
@@ -99,6 +99,7 @@ describe("ThemeSettingsSection & CommandPalette theme sync (#41)", () => {
     expect(themeCard("经典").getAttribute("aria-checked")).toBe("true");
     expect(themeCard("经典").textContent).toContain("当前使用");
     expect(themeCard("黑色橙红").getAttribute("aria-checked")).toBe("false");
+    expect(themeCard("蓝天液态玻璃").getAttribute("aria-checked")).toBe("false");
 
     // 1. 设置页切到黑色橙红并保存成功
     await act(async () => themeCard("黑色橙红").click());
@@ -111,6 +112,7 @@ describe("ThemeSettingsSection & CommandPalette theme sync (#41)", () => {
     openPalette();
     expect(paletteOption("切换到黑色橙红主题").textContent).toContain("当前使用");
     expect(paletteOption("切换到经典主题").textContent).toContain("动作");
+    expect(paletteOption("切换到蓝天液态玻璃主题").textContent).toContain("动作");
     await act(async () => paletteOption("切换到经典主题").click());
 
     expect(document.documentElement.dataset.theme).toBeUndefined();
@@ -119,23 +121,45 @@ describe("ThemeSettingsSection & CommandPalette theme sync (#41)", () => {
     expect(themeCard("黑色橙红").getAttribute("aria-checked")).toBe("false");
     expect(themeCard("黑色橙红").textContent).not.toContain("当前使用");
 
-    // 3. 同一页不刷新，再次点击设置页黑色橙红卡片不应被提前返回
-    await act(async () => themeCard("黑色橙红").click());
+    // 3. 同一页不刷新，切到蓝天液态玻璃主题
+    await act(async () => themeCard("蓝天液态玻璃").click());
+    expect(document.documentElement.dataset.theme).toBe("liquid-glass");
+    expect(themeCard("蓝天液态玻璃").getAttribute("aria-checked")).toBe("true");
+    expect(themeCard("蓝天液态玻璃").textContent).toContain("当前使用");
+
+    // 4. 通过指令面板从液态玻璃切到黑色橙红
+    openPalette();
+    expect(paletteOption("切换到蓝天液态玻璃主题").textContent).toContain("当前使用");
+    await act(async () => paletteOption("切换到黑色橙红主题").click());
     expect(document.documentElement.dataset.theme).toBe("black-orange");
     expect(themeCard("黑色橙红").getAttribute("aria-checked")).toBe("true");
-    expect(themeCard("经典").getAttribute("aria-checked")).toBe("false");
+    expect(themeCard("蓝天液态玻璃").getAttribute("aria-checked")).toBe("false");
 
-    // 4. 设置页切回经典，再由指令面板切到黑色橙红
-    await act(async () => themeCard("经典").click());
+    // 5. 不刷新再从设置页点回蓝天液态玻璃（不能被提前返回）
+    await act(async () => themeCard("蓝天液态玻璃").click());
+    expect(document.documentElement.dataset.theme).toBe("liquid-glass");
+    expect(themeCard("蓝天液态玻璃").getAttribute("aria-checked")).toBe("true");
+
+    // 6. 指令面板切回经典，再切回液态玻璃
+    openPalette();
+    await act(async () => paletteOption("切换到经典主题").click());
     expect(document.documentElement.dataset.theme).toBeUndefined();
     expect(themeCard("经典").getAttribute("aria-checked")).toBe("true");
 
     openPalette();
-    await act(async () => paletteOption("切换到黑色橙红主题").click());
-    expect(document.documentElement.dataset.theme).toBe("black-orange");
-    expect(themeCard("黑色橙红").getAttribute("aria-checked")).toBe("true");
+    await act(async () => paletteOption("切换到蓝天液态玻璃主题").click());
+    expect(document.documentElement.dataset.theme).toBe("liquid-glass");
+    expect(themeCard("蓝天液态玻璃").getAttribute("aria-checked")).toBe("true");
 
-    expect(savedThemes).toEqual(["black-orange", "classic", "black-orange", "classic", "black-orange"]);
+    expect(savedThemes).toEqual([
+      "black-orange",
+      "classic",
+      "liquid-glass",
+      "black-orange",
+      "liquid-glass",
+      "classic",
+      "liquid-glass",
+    ]);
   });
 
   it("rolls back both DOM and settings card when a command palette theme save fails", async () => {

@@ -94,7 +94,8 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  .pill {
+  /* 液态玻璃是浅色主题：系统深色块不适用于它（选择器守卫）。 */
+  :global(:root:not([data-theme="liquid-glass"])) .pill{
     background: rgb(20 34 38 / 80%);
     border-color: rgb(183 230 204 / 22%);
     box-shadow:
@@ -103,12 +104,12 @@
     color: #edf4f2;
   }
 
-  .emojiOnlyPill {
+  :global(:root:not([data-theme="liquid-glass"])) .emojiOnlyPill{
     background: rgb(54 37 12 / 72%);
     border-color: rgb(255 209 123 / 30%);
   }
 
-  .author {
+  :global(:root:not([data-theme="liquid-glass"])) .author{
     color: #9bb1ae;
   }
 }

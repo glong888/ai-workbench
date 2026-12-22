@@ -139,3 +139,13 @@
     padding-top: 64px;
   }
 }
+
+/* 液态玻璃：指令面板本身也是玻璃表面。 */
+:global(:root[data-theme="liquid-glass"]) .dialog {
+  backdrop-filter: blur(16px) saturate(1.35);
+  -webkit-backdrop-filter: blur(16px) saturate(1.35);
+}
+
+:global(:root[data-theme="liquid-glass"]) .overlay {
+  background: rgb(23 68 120 / 24%);
+}

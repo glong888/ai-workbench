@@ -322,6 +322,8 @@ function detectPageIsLight(): boolean {
     const body = document.body;
     // 黑色橙红主题视为深色，优先于系统偏好；经典主题无 data-theme，走原逻辑。
     if (html.dataset.theme === "black-orange") return false;
+    // 液态玻璃按壁纸色调判断（深色壁纸时 data-glass-tone="dark"）。
+    if (html.dataset.theme === "liquid-glass") return html.dataset.glassTone !== "dark";
     if (html.classList.contains("dark") || body?.classList.contains("dark")) return false;
     if (html.classList.contains("light") || body?.classList.contains("light")) return true;
     const bg = getComputedStyle(body || html).backgroundColor;

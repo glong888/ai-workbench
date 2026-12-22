@@ -9,8 +9,8 @@ import { z } from "zod";
 const settingsSchema = z.union([
   z.strictObject({ syncIntervalMinutes: z.coerce.number().int().min(1).max(1440) }),
   z.strictObject({ resourceOrder: resourceOrderSchema }),
-  // #41 只允许保存经典/黑色橙红；蓝天液态玻璃在 #42 接入后再放开。
-  z.strictObject({ theme: z.enum(["classic", "black-orange"]) }),
+  // 三种主题都可保存；未知值由 zod 拒绝，读取侧再归一化回退经典。
+  z.strictObject({ theme: z.enum(["classic", "black-orange", "liquid-glass"]) }),
 ]);
 
 export const GET = withWorkspace(() => {

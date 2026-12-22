@@ -791,11 +791,12 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  .dialog::backdrop {
+  /* 液态玻璃是浅色主题：系统深色块不适用于它（选择器守卫）。 */
+  :global(:root:not([data-theme="liquid-glass"])) .dialog::backdrop{
     background: rgb(4 10 12 / 60%);
   }
 
-  .glassCard {
+  :global(:root:not([data-theme="liquid-glass"])) .glassCard{
     color: #edf4f2;
     background: linear-gradient(
       155deg,
@@ -808,210 +809,210 @@
       inset 0 1px 0 rgb(255 255 255 / 12%);
   }
 
-  .header {
+  :global(:root:not([data-theme="liquid-glass"])) .header{
     border-bottom-color: rgb(255 255 255 / 10%);
     background: rgb(255 255 255 / 4%);
   }
 
-  .crownChip {
+  :global(:root:not([data-theme="liquid-glass"])) .crownChip{
     color: #ffd17b;
     background: rgb(80 55 17 / 78%);
     border-color: rgb(255 209 123 / 35%);
   }
 
-  .scopeLabel,
-  .emptyList,
-  .selectedHint,
-  .trayCounter,
-  .meterRow {
+  :global(:root:not([data-theme="liquid-glass"])) .scopeLabel,
+  :global(:root:not([data-theme="liquid-glass"])) .emptyList,
+  :global(:root:not([data-theme="liquid-glass"])) .selectedHint,
+  :global(:root:not([data-theme="liquid-glass"])) .trayCounter,
+  :global(:root:not([data-theme="liquid-glass"])) .meterRow{
     color: #9bb1ae;
   }
 
-  .ghostAction {
+  :global(:root:not([data-theme="liquid-glass"])) .ghostAction{
     border-color: rgb(255 255 255 / 14%);
     background: rgb(255 255 255 / 8%);
     color: #cde0dd;
   }
 
-  .ghostAction:hover:not(:disabled) {
+  :global(:root:not([data-theme="liquid-glass"])) .ghostAction:hover:not(:disabled){
     background: rgb(255 255 255 / 16%);
     border-color: rgb(111 215 191 / 42%);
     color: #8fe8d3;
   }
 
-  .ghostActionActive {
+  :global(:root:not([data-theme="liquid-glass"])) .ghostActionActive{
     background: rgb(22 104 93 / 42%);
     border-color: rgb(111 215 191 / 42%);
     color: #b7e6cc;
   }
 
-  .closeButton {
+  :global(:root:not([data-theme="liquid-glass"])) .closeButton{
     background: rgb(255 255 255 / 8%);
     color: #9bb1ae;
   }
 
-  .closeButton:hover:not(:disabled) {
+  :global(:root:not([data-theme="liquid-glass"])) .closeButton:hover:not(:disabled){
     background: rgb(255 255 255 / 16%);
     color: #edf4f2;
   }
 
-  .commentItem {
+  :global(:root:not([data-theme="liquid-glass"])) .commentItem{
     background: rgb(255 255 255 / 6%);
     border-color: rgb(255 255 255 / 9%);
   }
 
-  .commentAuthor,
-  .commentText {
+  :global(:root:not([data-theme="liquid-glass"])) .commentAuthor,
+  :global(:root:not([data-theme="liquid-glass"])) .commentText{
     color: #edf4f2;
   }
 
-  .commentTime {
+  :global(:root:not([data-theme="liquid-glass"])) .commentTime{
     color: #849a98;
   }
 
-  .composer {
+  :global(:root:not([data-theme="liquid-glass"])) .composer{
     border-top-color: rgb(255 255 255 / 10%);
     background: rgb(0 0 0 / 14%);
   }
 
-  .selectedTray,
-  .pickerBox {
+  :global(:root:not([data-theme="liquid-glass"])) .selectedTray,
+  :global(:root:not([data-theme="liquid-glass"])) .pickerBox{
     background: rgb(255 255 255 / 5%);
     border-color: rgb(255 255 255 / 10%);
   }
 
-  .selectedChip {
+  :global(:root:not([data-theme="liquid-glass"])) .selectedChip{
     background: rgb(22 104 93 / 38%);
     border-color: rgb(183 230 204 / 28%);
     color: #c8f0da;
   }
 
-  .input {
+  :global(:root:not([data-theme="liquid-glass"])) .input{
     background: rgb(14 22 25 / 72%);
     border-color: rgb(255 255 255 / 16%);
     color: #edf4f2;
   }
 
-  .input:focus {
+  :global(:root:not([data-theme="liquid-glass"])) .input:focus{
     border-color: #5bc7b4;
     box-shadow: 0 0 0 3px rgb(91 199 180 / 20%);
   }
 
-  .meterBarTrack {
+  :global(:root:not([data-theme="liquid-glass"])) .meterBarTrack{
     background: rgb(255 255 255 / 12%);
   }
 
-  .meterBarFill {
+  :global(:root:not([data-theme="liquid-glass"])) .meterBarFill{
     background: #5bc7b4;
   }
 
-  .meterTextWarn {
+  :global(:root:not([data-theme="liquid-glass"])) .meterTextWarn{
     color: #fbbf24;
   }
 
-  .meterTextOver {
+  :global(:root:not([data-theme="liquid-glass"])) .meterTextOver{
     color: #f87171;
   }
 
-  .categoryTab {
+  :global(:root:not([data-theme="liquid-glass"])) .categoryTab{
     color: #9bb1ae;
   }
 
-  .categoryTab:hover {
+  :global(:root:not([data-theme="liquid-glass"])) .categoryTab:hover{
     background: rgb(255 255 255 / 8%);
     color: #edf4f2;
   }
 
-  .categoryTabActive {
+  :global(:root:not([data-theme="liquid-glass"])) .categoryTabActive{
     background: rgb(255 255 255 / 16%);
     border-color: rgb(255 255 255 / 16%);
     color: #b7e6cc;
   }
 
-  .emojiCell {
+  :global(:root:not([data-theme="liquid-glass"])) .emojiCell{
     background: rgb(255 255 255 / 6%);
   }
 
-  .emojiCell:hover:not(:disabled) {
+  :global(:root:not([data-theme="liquid-glass"])) .emojiCell:hover:not(:disabled){
     background: rgb(255 255 255 / 16%);
     border-color: rgb(183 230 204 / 32%);
   }
 
-  .emojiCellSelected {
+  :global(:root:not([data-theme="liquid-glass"])) .emojiCellSelected{
     background: rgb(22 104 93 / 44%);
     border-color: rgb(183 230 204 / 42%);
   }
 
-  .quotaPill {
+  :global(:root:not([data-theme="liquid-glass"])) .quotaPill{
     color: #b7ccc9;
     background: rgb(255 255 255 / 8%);
     border-color: rgb(255 255 255 / 12%);
   }
 
-  .dropzone {
+  :global(:root:not([data-theme="liquid-glass"])) .dropzone{
     border-color: rgb(111 215 191 / 36%);
     background: rgb(255 255 255 / 5%);
     color: #edf4f2;
   }
 
-  .dropzone:hover,
-  .dropzoneActive {
+  :global(:root:not([data-theme="liquid-glass"])) .dropzone:hover,
+  :global(:root:not([data-theme="liquid-glass"])) .dropzoneActive{
     border-color: #5bc7b4;
     background: rgb(22 104 93 / 26%);
   }
 
-  .dropzoneTitle {
+  :global(:root:not([data-theme="liquid-glass"])) .dropzoneTitle{
     color: #8fe8d3;
   }
 
-  .dropzoneHint,
-  .customSectionTitle,
-  .customItemSub {
+  :global(:root:not([data-theme="liquid-glass"])) .dropzoneHint,
+  :global(:root:not([data-theme="liquid-glass"])) .customSectionTitle,
+  :global(:root:not([data-theme="liquid-glass"])) .customItemSub{
     color: #9bb1ae;
   }
 
-  .stagedCard {
+  :global(:root:not([data-theme="liquid-glass"])) .stagedCard{
     background: rgb(20 34 38 / 86%);
     border-color: rgb(111 215 191 / 34%);
   }
 
-  .stagedNameInput {
+  :global(:root:not([data-theme="liquid-glass"])) .stagedNameInput{
     background: rgb(14 22 25 / 80%);
     border-color: rgb(255 255 255 / 16%);
     color: #edf4f2;
   }
 
-  .stagedBtnSecondary {
+  :global(:root:not([data-theme="liquid-glass"])) .stagedBtnSecondary{
     background: rgb(255 255 255 / 10%);
     border-color: rgb(255 255 255 / 16%);
     color: #edf4f2;
   }
 
-  .customItem {
+  :global(:root:not([data-theme="liquid-glass"])) .customItem{
     background: rgb(255 255 255 / 6%);
     border-color: rgb(255 255 255 / 10%);
   }
 
-  .customItem:hover {
+  :global(:root:not([data-theme="liquid-glass"])) .customItem:hover{
     background: rgb(255 255 255 / 14%);
     border-color: rgb(183 230 204 / 32%);
   }
 
-  .customItemSelected {
+  :global(:root:not([data-theme="liquid-glass"])) .customItemSelected{
     background: rgb(22 104 93 / 42%);
     border-color: rgb(183 230 204 / 42%);
   }
 
-  .customItemLabel {
+  :global(:root:not([data-theme="liquid-glass"])) .customItemLabel{
     color: #dcebe8;
   }
 
-  .miniIconBtn {
+  :global(:root:not([data-theme="liquid-glass"])) .miniIconBtn{
     background: rgb(16 25 29 / 90%);
     color: #b7ccc9;
   }
 
-  .errorBanner {
+  :global(:root:not([data-theme="liquid-glass"])) .errorBanner{
     color: #fecaca;
     background: rgb(127 29 29 / 45%);
     border-color: rgb(248 113 113 / 38%);

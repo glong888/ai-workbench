@@ -1,10 +1,11 @@
 /**
- * 主题偏好（#41 主题核心）。
+ * 主题偏好（#41 主题核心，#42 放开蓝天液态玻璃）。
  *
  * 经典是默认主题：<html> 不输出 data-theme 属性，globals.css 的 :root 变量
- * 原样生效。黑色橙红通过 html[data-theme="black-orange"] 覆盖变量。
- * 蓝天液态玻璃将在 #42 接入，在此之前 resolveAppliedTheme 一律回退经典，
- * 服务端也拒绝保存 liquid-glass，避免出现无法渲染的已保存偏好。
+ * 原样生效。黑色橙红与蓝天液态玻璃分别通过
+ * html[data-theme="black-orange"] / html[data-theme="liquid-glass"] 覆盖变量。
+ * 三种主题都可选择并按账号保存（服务端 settings）；未知或为空的值一律
+ * 安全回退经典。壁纸只存本机（见 lib/wallpaper），不同步到服务端。
  *
  * 本模块会被服务端 layout 引用，所有 document 访问都必须留在函数内并做
  * typeof document 守卫，模块顶层不得触碰浏览器全局对象。
@@ -12,20 +13,23 @@
 
 export type ThemeId = "classic" | "black-orange" | "liquid-glass";
 
-/** 当前可实际应用（并可保存）的主题。 */
-export type AppliedThemeId = "classic" | "black-orange";
+/** 当前可实际应用（并可保存）的主题；#42 起与 ThemeId 相同，保留别名兼容调用方。 */
+export type AppliedThemeId = ThemeId;
 
 export const THEME_IDS: readonly ThemeId[] = ["classic", "black-orange", "liquid-glass"];
 
-/** #41 允许用户选择并保存的主题；液态玻璃在 #42 接入后加入。 */
-export const SELECTABLE_THEME_IDS: readonly AppliedThemeId[] = ["classic", "black-orange"];
+/** 允许用户选择并保存的主题。 */
+export const SELECTABLE_THEME_IDS: readonly AppliedThemeId[] = THEME_IDS;
+
+/** 主题切换广播事件名；壁纸层等需要感知当前主题的组件监听它。 */
+export const THEME_CHANGED_EVENT = "aiw-theme-changed";
 
 export function isThemeId(value: unknown): value is ThemeId {
   return typeof value === "string" && (THEME_IDS as readonly string[]).includes(value);
 }
 
 export function isSelectableThemeId(value: unknown): value is AppliedThemeId {
-  return typeof value === "string" && (SELECTABLE_THEME_IDS as readonly string[]).includes(value);
+  return isThemeId(value);
 }
 
 /** 把任意来源（settings 表、旧数据、外部输入）的值归一化；非法或为空时回退经典。 */
@@ -33,12 +37,9 @@ export function normalizeTheme(value: unknown): ThemeId {
   return isThemeId(value) ? value : "classic";
 }
 
-/**
- * 把已保存的偏好解析为当前真正要应用的主题。
- * liquid-glass 在 #41 尚未接入，回退经典（偏好本身不被改写，#42 上线后自动生效）。
- */
+/** 把已保存的偏好解析为当前真正要应用的主题；未知值回退经典。 */
 export function resolveAppliedTheme(value: unknown): AppliedThemeId {
-  return normalizeTheme(value) === "black-orange" ? "black-orange" : "classic";
+  return normalizeTheme(value);
 }
 
 export interface ThemeState {
@@ -130,7 +131,7 @@ export function subscribeTheme(listener: () => void): () => void {
 
 /**
  * 把主题应用到 <html> 并通知所有订阅者。经典移除 data-theme 属性以保持原样；
- * liquid-glass 在 #41 不应用（等同经典）。
+ * 其余主题写入 data-theme 并广播 THEME_CHANGED_EVENT。
  */
 export function applyThemeToDocument(theme: ThemeId): void {
   if (typeof document === "undefined") return;
@@ -141,12 +142,15 @@ export function applyThemeToDocument(theme: ThemeId): void {
     document.documentElement.setAttribute("data-theme", applied);
   }
   emitThemeChange();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(THEME_CHANGED_EVENT, { detail: applied }));
+  }
 }
 
 /** 读取当前文档实际应用的主题；服务端渲染或无属性时为经典。 */
 export function currentDocumentTheme(): AppliedThemeId {
   if (typeof document === "undefined") return "classic";
-  return document.documentElement.dataset.theme === "black-orange" ? "black-orange" : "classic";
+  return normalizeTheme(document.documentElement.dataset.theme);
 }
 
 /**

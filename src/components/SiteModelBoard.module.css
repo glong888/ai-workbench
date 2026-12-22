@@ -22,7 +22,8 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  .board {
+  /* 液态玻璃是浅色主题：系统深色块不适用于它（选择器守卫）。 */
+  :global(:root:not([data-theme="liquid-glass"])) .board{
     --mc-1: #3dd6b5;
     --mc-2: #60a5fa;
     --mc-3: #fbbf24;

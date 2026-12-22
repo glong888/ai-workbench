@@ -293,3 +293,22 @@
     linear-gradient(120deg, #17181d, #241611) border-box;
   box-shadow: 0 7px 18px -8px rgb(245 61 8 / 40%);
 }
+
+/* 液态玻璃主题：首页 hero 首卡改为高透明玻璃，蓝天透过、深蓝字。 */
+:global(:root[data-theme="liquid-glass"]) .metrics > div:first-child {
+  --series: var(--cyan);
+  color: var(--text);
+  border-color: var(--line);
+  background: radial-gradient(ellipse at 100% 100%, rgb(56 189 248 / 38%), transparent 61%),
+    radial-gradient(ellipse at 94% 0%, rgb(255 255 255 / 50%), transparent 48%),
+    linear-gradient(120deg, rgb(255 255 255 / 30%), rgb(186 230 253 / 22%)) border-box;
+  backdrop-filter: blur(12px) saturate(1.35);
+  -webkit-backdrop-filter: blur(12px) saturate(1.35);
+  box-shadow: var(--card-shadow);
+}
+
+:global(:root[data-theme="liquid-glass"][data-glass-tone="dark"]) .metrics > div:first-child {
+  background: radial-gradient(ellipse at 100% 100%, rgb(56 189 248 / 30%), transparent 61%),
+    radial-gradient(ellipse at 94% 0%, rgb(125 211 252 / 22%), transparent 48%),
+    linear-gradient(120deg, rgb(13 24 42 / 46%), rgb(23 52 92 / 34%)) border-box;
+}

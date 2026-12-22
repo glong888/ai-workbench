@@ -1,0 +1,202 @@
+/* 液态玻璃壁纸层：固定在内容之下，不拦截交互。 */
+.layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.layerMedia {
+  position: absolute;
+  inset: 0;
+}
+
+.layerFill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border: 0;
+}
+
+.layerDarken {
+  position: absolute;
+  inset: 0;
+  background: #04101f;
+}
+
+/* 设置页壁纸面板 */
+.body {
+  display: grid;
+  gap: 18px;
+  padding: 18px;
+}
+
+.groupLabel {
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--muted);
+}
+
+.presetGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 118px), 1fr));
+  gap: 10px;
+}
+
+.presetCard {
+  display: grid;
+  gap: 7px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel-soft);
+  color: var(--text);
+  text-align: left;
+}
+
+.presetCard[aria-checked="true"] {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 1px var(--cyan);
+}
+
+.presetSwatch {
+  display: block;
+  height: 52px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgb(255 255 255 / 45%);
+}
+
+.presetName {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.dropZone {
+  display: grid;
+  place-items: center;
+  gap: 6px;
+  padding: 20px 14px;
+  border: 1.5px dashed var(--control-line);
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  text-align: center;
+  cursor: pointer;
+}
+
+.dropZone:hover,
+.dropZone:focus-visible {
+  border-color: var(--cyan);
+  color: var(--text);
+}
+
+.dropZone input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sliders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 14px 28px;
+}
+
+.sliderRow {
+  display: grid;
+  gap: 6px;
+}
+
+.sliderRow label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.sliderRow output {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.hint code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.status {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.weGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+  gap: 12px;
+  max-height: 420px;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.weCard {
+  display: grid;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel-soft);
+  color: var(--text);
+  text-align: left;
+}
+
+.weCard[aria-pressed="true"] {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 1px var(--cyan);
+}
+
+.weThumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: var(--panel-strong);
+}
+
+.weMeta {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px 10px;
+}
+
+.weTitle {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.weBadge {
+  font-size: 11.5px;
+  color: var(--muted);
+}

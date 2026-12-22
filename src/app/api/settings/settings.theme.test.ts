@@ -68,12 +68,13 @@ describe("settings theme preference (#41)", () => {
     expect((await read.json()).settings.theme).toBeUndefined();
   });
 
-  it("rejects liquid-glass and unknown themes until #42", async () => {
-    expect((await saveSettings(req("PATCH", { theme: "liquid-glass" }))).status).toBe(400);
+  it("accepts liquid-glass since #42 and still rejects unknown themes", async () => {
+    expect((await saveSettings(req("PATCH", { theme: "liquid-glass" }))).status).toBe(200);
+    expect((await (await readSettings(req("GET"))).json()).settings.theme).toBe("liquid-glass");
     expect((await saveSettings(req("PATCH", { theme: "neon" }))).status).toBe(400);
-    expect((await saveSettings(req("PATCH", { theme: "black-orange", extra: true }))).status).toBe(400);
-    // 拒绝后不应留下任何已保存主题。
-    expect((await (await readSettings(req("GET"))).json()).settings.theme).toBeUndefined();
+    expect((await saveSettings(req("PATCH", { theme: "liquid-glass", extra: true }))).status).toBe(400);
+    // 拒绝的写入不应覆盖已保存主题。
+    expect((await (await readSettings(req("GET"))).json()).settings.theme).toBe("liquid-glass");
   });
 
   it("keeps same-origin and login checks for theme writes", async () => {
