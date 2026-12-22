@@ -8,6 +8,17 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 40,
+    version: "0.1.40",
+    publishedAt: "2026-12-22T20:43:55+08:00",
+    title: "工作台新增黑色橙红和蓝天液态玻璃主题",
+    changes: [
+      { title: "自己选择工作台外观", description: "默认保留经典界面。在「设置 → 外观与主题」可切换到黑色橙红或蓝天液态玻璃，也可以按 Ctrl + K 搜索「主题」。选择按账号保存，在其他设备上刷新页面即可生效。" },
+      { title: "给液态玻璃换壁纸", description: "在「壁纸（液态玻璃）」中选择预设背景或拖入本地图片，拖动滑杆调整模糊和暗化程度。壁纸和相关设置只保存在当前浏览器，换设备后可单独设置。" },
+      { title: "从 Wallpaper Engine 选择壁纸", description: "在安装了 Wallpaper Engine 的 Windows 电脑上，用 Chrome 或 Edge 连接创意工坊壁纸文件夹。视频壁纸静音循环，网页壁纸离线运行，场景壁纸显示预览图。文件不会上传。" },
+    ],
+  },
+  {
     id: 39,
     version: "0.1.39",
     publishedAt: "2026-12-22T17:44:48+08:00",
