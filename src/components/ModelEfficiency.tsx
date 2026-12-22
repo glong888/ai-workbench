@@ -3,6 +3,7 @@ import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
 import type { AnalyticsDay, UsageMetric } from "@/lib/usage-analytics";
 import { summarizeModelEfficiency, tokenFields } from "@/lib/usage-efficiency";
 import { formatUsageCost, formatUsageCount } from "@/lib/usage-format";
+import { amountMask, useAmountsHidden } from "@/components/HomePrivacy";
 import styles from "./ModelEfficiency.module.css";
 
 const counts = new Intl.NumberFormat("zh-CN");
@@ -26,6 +27,7 @@ function sampleLabel(sample: Model["perRequest"], verifiedDays: number, zeroReas
 }
 
 function ModelRow({ model, verifiedDays, showBreakdown, costMetricLabel }: { model: Model; verifiedDays: number; showBreakdown: boolean; costMetricLabel: string }) {
+  const hidden = useAmountsHidden();
   const { perRequest, perMillion, unpairedCurrencyDays } = model;
   return <li className={styles.row}>
     <div className={styles.modelHeading}>
@@ -35,7 +37,7 @@ function ModelRow({ model, verifiedDays, showBreakdown, costMetricLabel }: { mod
       <div><dt>请求数</dt><dd title={model.requests === null ? undefined : counts.format(model.requests)}>{model.requests === null ? "无完整数据" : formatUsageCount(model.requests)}</dd></div>
       <div><dt>总 Tokens</dt><dd title={model.tokens === null ? undefined : counts.format(model.tokens)}>{model.tokens === null ? "无完整数据" : formatUsageCount(model.tokens)}</dd></div>
       <div><dt>模型{costMetricLabel}</dt><dd>{model.costs.length ? model.costs.map(([currency, amount]) =>
-        <span key={currency} title={`${currency} ${preciseCost.format(amount / SUB2API_MONEY_SCALE)}`}>{currency} {formatUsageCost(amount)}</span>) : "无数据"}</dd></div>
+        <span key={currency} title={hidden ? undefined : `${currency} ${preciseCost.format(amount / SUB2API_MONEY_SCALE)}`}>{hidden ? amountMask : `${currency} ${formatUsageCost(amount)}`}</span>) : "无数据"}</dd></div>
       <div className={styles.ratio}>
         <dt>每请求 Tokens</dt>
         <dd>{perRequest.value === null ? "无有效配对" : ratioLabel(perRequest.value)}
@@ -46,9 +48,9 @@ function ModelRow({ model, verifiedDays, showBreakdown, costMetricLabel }: { mod
         <dt>每百万 Tokens 观测{costMetricLabel}</dt>
         <dd>{perMillion.length ? perMillion.map((sample) =>
           <div className={styles.costSample} key={sample.currency}>
-            <span>{sample.currency} {sample.value === null
+            <span>{hidden && sample.value !== null ? amountMask : <>{sample.currency} {sample.value === null
               ? (sample.pairedDays ? `净${costMetricLabel}不大于零` : "无有效配对")
-              : ratioLabel(sample.value)}</span>
+              : ratioLabel(sample.value)}</>}</span>
             <small>{sampleLabel(sample, verifiedDays, "零 Tokens 排除")} · {sample.currency} 记录 {sample.reportedDays} 天
               {sample.negativeDays > 0 && ` · 含负${costMetricLabel} ${sample.negativeDays} 天`}</small>
           </div>) : "无有效币种"}

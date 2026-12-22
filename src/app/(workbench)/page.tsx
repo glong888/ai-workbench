@@ -5,7 +5,7 @@ import { ArrowUpRight, CalendarDays, Compass, Eye, EyeOff, ReceiptText, PanelsTo
 import Link from "next/link";
 import { useApi } from "@/components/ClientPage";
 import { FinanceSummary } from "@/components/FinanceSummary";
-import { amountMask, HomePrivacy, useHomePrivacy } from "@/components/HomePrivacy";
+import { amountMask, useAmountsHiddenControl } from "@/components/HomePrivacy";
 import { ResourceBoard } from "@/components/ResourceBoard";
 import { PageSkeleton } from "@/components/Skeleton";
 import { useAccountRefresh } from "@/components/useAccountRefresh";
@@ -29,7 +29,9 @@ export default function HomePage() {
   const news = useApi<{ latestNews: HomeNewsItem[] }>(data.usage ? "/api/overview?section=news" : null, { latestNews: [] }, 900_000);
   const mismatched = ledger.data.bill !== null && ledger.data.workspaceId !== data.workspaceId;
   const { subscriptions, bill } = mismatched ? emptyLedger : ledger.data;
-  const { hidden, toggle } = useHomePrivacy(data.workspaceId);
+  // Amount privacy is provided by AppShell keyed by the signed-in account,
+  // so this eye stays in sync with the top bar, palette and settings switch.
+  const { hidden, toggle } = useAmountsHiddenControl();
   const [message, setMessage] = useState("");
   const reload = async () => { await Promise.all([refresh(), ledger.refresh()]); };
   const { refreshAccount, refreshing } = useAccountRefresh(reload, setMessage);
@@ -62,14 +64,16 @@ export default function HomePage() {
     </section>
   </ResourceBoard>;
 
-  return <HomePrivacy value={hidden}>
+  return <>
     <header className={styles.header}>
       <div><h1>工作台总览</h1><p><CalendarDays size={15} aria-hidden="true" />{dateText}</p></div>
       <div className={styles.actions}>
         {data.usage && <>
-          <button type="button" className="button" aria-pressed={hidden} onClick={toggle} title="仅影响本浏览器中当前账号的首页金额">
+          <button type="button" className="button" aria-pressed={hidden} onClick={toggle}
+            aria-label={hidden ? "显示金额" : "隐藏金额"}
+            title={hidden ? "显示金额（与顶部按钮、指令面板、设置开关同步）" : "隐藏金额（与顶部按钮、指令面板、设置开关同步）"}>
             {hidden ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
-            <span className="sr-only">{hidden ? "显示首页金额" : "隐藏首页金额"}</span>
+            <span className="sr-only">{hidden ? "显示金额" : "隐藏金额"}</span>
           </button>
           <a className="button" href="#monthly-bill"><ReceiptText size={16} aria-hidden="true" />本月账单</a>
         </>}
@@ -104,5 +108,5 @@ export default function HomePage() {
       )}
     </section>
     {message && <button className="toast" onClick={() => setMessage("")}>{message}</button>}
-  </HomePrivacy>;
+  </>;
 }

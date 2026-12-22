@@ -285,3 +285,11 @@
 @keyframes numberIn { from { opacity: .45; translate: 0 5px; } }
 @keyframes growSeries { from { scale: 0 1; } }
 @keyframes growBar { from { scale: 1 0; } }
+
+/* 黑色橙红主题：首页 hero 首卡的靛紫渐变改为深灰底 + 橙红辉光。 */
+:global(:root[data-theme="black-orange"]) .metrics > div:first-child {
+  background: radial-gradient(ellipse at 100% 100%, rgb(255 74 23 / 55%), transparent 61%),
+    radial-gradient(ellipse at 94% 0%, rgb(255 46 46 / 35%), transparent 48%),
+    linear-gradient(120deg, #17181d, #241611) border-box;
+  box-shadow: 0 7px 18px -8px rgb(245 61 8 / 40%);
+}

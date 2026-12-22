@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Compass, CalendarRange, Plus, RotateCcw } from "lucide-react";
 import { apiRequest } from "@/components/ClientPage";
 import { ConnectGuideModal } from "@/components/ConnectGuideModal";
+import { amountMask, useAmountsHidden } from "@/components/HomePrivacy";
 import { Modal } from "@/components/Modal";
 import { CURRENCY_OPTIONS, SUBSCRIPTION_PRESETS, type SubscriptionPreset } from "@/lib/connect-guides";
 import {
@@ -36,10 +37,11 @@ function approxCnyText(priceMinor: number, currency: string): string | null {
 function PaymentRows({ entries, onEdit, onDelete, disabled }: {
   entries: CashEntry[]; onEdit: (entry: CashEntry) => void; onDelete: (entry: CashEntry) => void; disabled: boolean;
 }) {
+  const hidden = useAmountsHidden();
   return <ul className="payment-rows">{entries.map((entry) => <li className="subscription-line" key={entry.id}>
     <div><time dateTime={entry.paidOn}>{entry.paidOn}</time> · {cashKinds[entry.kind]} · {entry.title}</div>
     <div className="sub-card-actions">
-      <strong>{formatMoneyDisplay(minorToCost(entry.amountMinor) * (entry.kind === "refund" ? -1 : 1), entry.currency)}</strong>
+      <strong>{hidden ? amountMask : formatMoneyDisplay(minorToCost(entry.amountMinor) * (entry.kind === "refund" ? -1 : 1), entry.currency)}</strong>
       <button className="button small" type="button" disabled={disabled} onClick={() => onEdit(entry)}>编辑付款</button>
       <button className="button small danger" type="button" disabled={disabled} onClick={() => onDelete(entry)}>删除付款</button>
     </div>
@@ -47,8 +49,9 @@ function PaymentRows({ entries, onEdit, onDelete, disabled }: {
 }
 
 function CostRows({ rows }: { rows: CostRow[] }) {
+  const hidden = useAmountsHidden();
   return <ul className="payment-rows">{rows.map((row) => <li key={row.key}>
-    <div className="subscription-line"><span>{row.kind === "api" ? `中转实扣 · ${row.title}` : `订阅分摊 · ${row.title}`}</span><strong>{formatMoneyDisplay(row.amount, row.currency ?? "")}</strong></div>
+    <div className="subscription-line"><span>{row.kind === "api" ? `中转实扣 · ${row.title}` : `订阅分摊 · ${row.title}`}</span><strong>{hidden && row.amount !== null ? amountMask : formatMoneyDisplay(row.amount, row.currency ?? "")}</strong></div>
     {row.gap && <details className="cost-gaps"><summary>{row.gap} · {row.dates.length} 天</summary><div className="finance-dates">{row.dates.join("、")}</div></details>}
   </li>)}</ul>;
 }
@@ -68,6 +71,7 @@ export function SubscriptionsPanel({ catalog, today, month, bill, loading, onCha
   const [presetFormKey, setPresetFormKey] = useState(0);
   const [scope, setScope] = useState("all");
   const [saving, setSaving] = useState(false);
+  const hidden = useAmountsHidden();
   const [error, setError] = useState("");
   const editing = editor === "new" ? null : editor;
   const { subscriptions = [], accounts = [] } = catalog ?? {};
@@ -161,8 +165,7 @@ export function SubscriptionsPanel({ catalog, today, month, bill, loading, onCha
         {monthlyEstimate && monthlyEstimate.counted > 0 && <span>
           折合固定月支出{" "}
           <strong>
-            {monthlyEstimate.hasForeign ? "≈ " : ""}
-            {formatMoneyDisplay(minorToCost(monthlyEstimate.totalCnyMinor), "CNY")} / 月
+            {hidden ? `${amountMask} / 月` : `${monthlyEstimate.hasForeign ? "≈ " : ""}${formatMoneyDisplay(minorToCost(monthlyEstimate.totalCnyMinor), "CNY")} / 月`}
           </strong>
         </span>}
         {unarchived.length > activeCount && <span>{unarchived.length - activeCount} 项已到期</span>}
@@ -194,9 +197,9 @@ export function SubscriptionsPanel({ catalog, today, month, bill, loading, onCha
         paidByCurrency.set(entry.currency, (paidByCurrency.get(entry.currency) ?? 0) + paid);
       }
       const detailSummary = <>
-        {costs.length ? `当月分摊 ${costs.map((row) => `${formatMoneyDisplay(row.amount, row.currency ?? "")}${row.amount !== null && row.gap ? "（部分）" : ""}`).join(" · ")}` : "当月无分摊"}
+        {costs.length ? `当月分摊 ${hidden ? amountMask : costs.map((row) => `${formatMoneyDisplay(row.amount, row.currency ?? "")}${row.amount !== null && row.gap ? "（部分）" : ""}`).join(" · ")}` : "当月无分摊"}
         {" · "}
-        {payments.length ? `已登记实付 ${[...paidByCurrency].map(([currency, amount]) => formatMoneyDisplay(minorToCost(amount), currency)).join(" · ")}` : "未登记付款"}
+        {payments.length ? `已登记实付 ${hidden ? amountMask : [...paidByCurrency].map(([currency, amount]) => formatMoneyDisplay(minorToCost(amount), currency)).join(" · ")}` : "未登记付款"}
       </>;
       return <article className="subscription-row" key={item.id} aria-label={item.name} data-ag-spotlight="">
         <div className="subscription-line">
@@ -204,8 +207,10 @@ export function SubscriptionsPanel({ catalog, today, month, bill, loading, onCha
           <strong>
             {item.priceMinor === null || !item.currency
               ? "价格未填"
-              : `${formatMoneyDisplay(minorToCost(item.priceMinor), item.currency)} / ${cycleText}`}
-            {approx && <span className="secondary-text" style={{ fontWeight: 400, fontSize: 13, marginLeft: 6 }}>{approx}</span>}
+              : hidden
+                ? `${amountMask} / ${cycleText}`
+                : `${formatMoneyDisplay(minorToCost(item.priceMinor), item.currency)} / ${cycleText}`}
+            {!hidden && approx && <span className="secondary-text" style={{ fontWeight: 400, fontSize: 13, marginLeft: 6 }}>{approx}</span>}
           </strong>
         </div>
         <div className="subscription-line">
@@ -290,6 +295,9 @@ export function SubscriptionsPanel({ catalog, today, month, bill, loading, onCha
       {!editing && (
         <div style={{ display: "grid", gap: 8, padding: "18px 22px 0" }}>
           <span className="secondary-text" style={{ fontSize: 13 }}>常见 AI 订阅一键预填（均默认按人民币记账，可自由改价或切外币）：</span>
+          {/* Preset list prices stay visible even when amounts are hidden:
+              they are public catalogue prices, not the user's own amounts,
+              and the editor input below shows the chosen price anyway. */}
           <div className={discoverStyles.chipRow} role="group" aria-label="常见订阅模板">
             {SUBSCRIPTION_PRESETS.map((preset) => (
               <button

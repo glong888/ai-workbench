@@ -320,6 +320,8 @@ function detectPageIsLight(): boolean {
   try {
     const html = document.documentElement;
     const body = document.body;
+    // 黑色橙红主题视为深色，优先于系统偏好；经典主题无 data-theme，走原逻辑。
+    if (html.dataset.theme === "black-orange") return false;
     if (html.classList.contains("dark") || body?.classList.contains("dark")) return false;
     if (html.classList.contains("light") || body?.classList.contains("light")) return true;
     const bg = getComputedStyle(body || html).backgroundColor;
@@ -554,6 +556,7 @@ export class AntigravityCursorController {
   private coreEl!: HTMLDivElement;
   private badgeEl!: HTMLDivElement;
   private mql: MediaQueryList | null = null;
+  private themeObserver: MutationObserver | null = null;
 
   constructor(options?: AntigravityCursorOptions) {
     this.options = { ...DEFAULT_OPTIONS, ...(options ?? {}) };
@@ -1118,6 +1121,14 @@ export class AntigravityCursorController {
       this.mql = window.matchMedia("(prefers-color-scheme: dark)");
       this.mql.addEventListener?.("change", this.onColorSchemeChange);
     }
+    // 主题切换只改 data-theme 属性、不触发系统配色事件，单独监听以即时重判明暗。
+    if (typeof MutationObserver !== "undefined") {
+      this.themeObserver = new MutationObserver(this.onColorSchemeChange);
+      this.themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["data-theme"],
+      });
+    }
   }
 
   private detachEvents(): void {
@@ -1142,6 +1153,8 @@ export class AntigravityCursorController {
       this.scrollRehitTimer = null;
     }
     this.mql?.removeEventListener?.("change", this.onColorSchemeChange);
+    this.themeObserver?.disconnect();
+    this.themeObserver = null;
   }
 
   private emitTelemetry(awake: boolean): void {

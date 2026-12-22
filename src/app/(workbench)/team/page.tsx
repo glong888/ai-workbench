@@ -11,6 +11,7 @@ import { PodiumCommentModal } from "@/components/PodiumCommentModal";
 import { buildRainDrops, PodiumCommentRain, type PodiumRainDrop } from "@/components/PodiumCommentRain";
 import { AvatarDisplay } from "@/components/AvatarDisplay";
 import { DailyChampionCard } from "@/components/DailyChampionCard";
+import { amountMask, useAmountsHidden } from "@/components/HomePrivacy";
 import { ChampionQuoteDialog } from "@/components/ChampionQuoteDialog";
 import type { ChampionStatus } from "@/lib/champion";
 import { DEFAULT_USD_TO_CNY, formatMoneyDisplay, toCnyRate } from "@/lib/finance";
@@ -274,6 +275,10 @@ function memberUnifiedCny(member: TeamMember) {
 }
 
 function CostRanking({ users, currency, periodDays }: { users: TeamMember[]; currency: string; periodDays: number }) {
+  const hidden = useAmountsHidden();
+  const amount = (value: number | null | undefined, unit: string) =>
+    hidden && value != null ? amountMask : formatCurrencyAmount(value, unit);
+  const cnyFromUsd = (usd: number) => hidden ? amountMask : formatCnyFromUsd(usd);
   const isUnified = currency === CNY_UNIFIED;
   const displayCurrency = isUnified ? "CNY" : currency;
   const ranked = users.map((member) => ({
@@ -303,12 +308,12 @@ function CostRanking({ users, currency, periodDays }: { users: TeamMember[]; cur
             <div className={styles.memberName}><AvatarDisplay userId={member.userId} avatarUrl={member.avatarUrl} size="small" /><span className={styles.name}>{member.label}</span></div>
           {(cost?.apiCost != null || cost?.subscriptionCost != null) && (
             <span className={styles.nameMeta}>
-              {cost?.apiCost != null && <span>中转实扣 {formatCurrencyAmount(cost.apiCost, displayCurrency)}</span>}
-              {cost?.subscriptionCost != null && <span>订阅分摊 {formatCurrencyAmount(cost.subscriptionCost, displayCurrency)}</span>}
+              {cost?.apiCost != null && <span>中转实扣 {amount(cost.apiCost, displayCurrency)}</span>}
+              {cost?.subscriptionCost != null && <span>订阅分摊 {amount(cost.subscriptionCost, displayCurrency)}</span>}
             </span>
           )}
         </div>
-        <span className={styles.rankingValue}>{member.spendHidden ? "已隐藏" : formatCurrencyAmount(cost?.knownTotal, displayCurrency)}
+        <span className={styles.rankingValue}>{member.spendHidden ? "已隐藏" : amount(cost?.knownTotal, displayCurrency)}
           {cost?.knownTotal != null && cost.isPartial && <small>部分金额</small>}
         </span>
       </>;
@@ -316,17 +321,17 @@ function CostRanking({ users, currency, periodDays }: { users: TeamMember[]; cur
         {canExpand ? <details className={styles.costDetails}>
           <summary className={styles.row}>{row}<ChevronDown size={16} aria-hidden="true" /><span className={styles.srOnly}>费用明细</span></summary>
           <dl className={styles.breakdown}>
-            <div><dt>中转实扣</dt><dd>{formatCurrencyAmount(cost?.apiCost, displayCurrency)}{cost && cost.apiDays > 0 && <small>{cost.apiDays}/{periodDays} 天有实扣记录</small>}
+            <div><dt>中转实扣</dt><dd>{amount(cost?.apiCost, displayCurrency)}{cost && cost.apiDays > 0 && <small>{cost.apiDays}/{periodDays} 天有实扣记录</small>}
               {!!cost?.apiMissingRows && <small>{cost.apiMissingRows} 条记录缺少金额</small>}
               {member.unpricedApiRows > 0 && <small>{member.unpricedApiRows} 条记录缺少币种</small>}</dd></div>
-            {periodDays > 1 && <div><dt>统计期末订阅日分摊</dt><dd>{formatCurrencyAmount(cost?.subscriptionDailyAverage, displayCurrency)}</dd></div>}
-            <div><dt>订阅分摊</dt><dd>{formatCurrencyAmount(cost?.subscriptionCost, displayCurrency)}{!!cost?.unpricedSubscriptions && <small>{cost.unpricedSubscriptions} 项有未知费用</small>}{!!member.unknownPlanCurrency && <small>{member.unknownPlanCurrency} 项缺少币种或历史价格</small>}</dd></div>
+            {periodDays > 1 && <div><dt>统计期末订阅日分摊</dt><dd>{amount(cost?.subscriptionDailyAverage, displayCurrency)}</dd></div>}
+            <div><dt>订阅分摊</dt><dd>{amount(cost?.subscriptionCost, displayCurrency)}{!!cost?.unpricedSubscriptions && <small>{cost.unpricedSubscriptions} 项有未知费用</small>}{!!member.unknownPlanCurrency && <small>{member.unknownPlanCurrency} 项缺少币种或历史价格</small>}</dd></div>
             {gem && (
               <div>
                 <dt>Gemini 等效消耗</dt>
                 <dd>
-                  {formatCnyFromUsd(gem.costUsd)}
-                  <small>${gem.costUsd.toFixed(2)} · {formatUsageCount(gem.tokens)} Tokens（套餐内用量）</small>
+                  {cnyFromUsd(gem.costUsd)}
+                  <small>{hidden ? "" : `$${gem.costUsd.toFixed(2)} · `}{formatUsageCount(gem.tokens)} Tokens（套餐内用量）</small>
                 </dd>
               </div>
             )}
@@ -334,7 +339,7 @@ function CostRanking({ users, currency, periodDays }: { users: TeamMember[]; cur
               <div>
                 <dt>DeepSeek 官方估算</dt>
                 <dd>
-                  ¥{dsh.costCny.toFixed(2)}
+                  {hidden ? amountMask : `¥${dsh.costCny.toFixed(2)}`}
                   <small>{formatUsageCount(dsh.tokens)} Tokens · {formatUsageCount(dsh.requests)} 次（按官方峰谷价估算）</small>
                 </dd>
               </div>
@@ -343,9 +348,9 @@ function CostRanking({ users, currency, periodDays }: { users: TeamMember[]; cur
               <div>
                 <dt>Pi Agent 本地估算</dt>
                 <dd>
-                  {member.spendHidden ? "已隐藏" : pi.costUsd > 0 ? formatCnyFromUsd(pi.costUsd) : "未知"}
+                  {member.spendHidden ? "已隐藏" : pi.costUsd > 0 ? cnyFromUsd(pi.costUsd) : "未知"}
                   <small>
-                    {!member.spendHidden && pi.costUsd > 0 ? `$${pi.costUsd.toFixed(2)} · ` : ""}
+                    {!member.spendHidden && !hidden && pi.costUsd > 0 ? `$${pi.costUsd.toFixed(2)} · ` : ""}
                     {formatUsageCount(pi.tokens)} Tokens · {formatUsageCount(pi.requests)} 次
                     {member.spendHidden ? "" : pi.costUsd > 0 ? "（pi 本地定价，按 1 USD ≈ ¥6.7 折算）" : "（缺少本地定价）"}
                   </small>

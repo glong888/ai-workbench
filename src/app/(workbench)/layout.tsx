@@ -7,7 +7,7 @@ export default async function WorkbenchLayout({ children }: { children: React.Re
   const user = await currentUser();
   if (!user) redirect("/login");
   return (
-    <AppShell username={user.username} teamAlias={user.teamAlias} isAdmin={isSiteAdmin(user.id)}>
+    <AppShell username={user.username} teamAlias={user.teamAlias} userId={user.id} isAdmin={isSiteAdmin(user.id)}>
       {children}
     </AppShell>
   );

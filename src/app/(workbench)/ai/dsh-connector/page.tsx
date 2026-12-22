@@ -226,7 +226,7 @@ export default function DshConnectorPage() {
                 <div className="field">
                   <label htmlFor={`dsh-extra-providers-${mode}`}>额外放行的 provider（默认仅 deepseek-official，最多额外 19 个；已在工作台绑过的中转站请勿填入）</label>
                   <input id={`dsh-extra-providers-${mode}`} value={extraProviders} onChange={(event) => { setExtraProviders(event.target.value); setCopied(null); }} placeholder="留空仅统计官号，例如：my-untracked-provider" autoComplete="off" spellCheck={false} />
-                  {parsedProviders.exceeded && <p className="secondary-text" style={{ margin: "4px 0 0", color: "var(--danger)" }}>已超过上限（含官方渠道最多 20 个），超出部分已自动截断。</p>}
+                  {parsedProviders.exceeded && <p className="secondary-text" style={{ margin: "4px 0 0", color: "var(--red)" }}>已超过上限（含官方渠道最多 20 个），超出部分已自动截断。</p>}
                 </div>
                 <div className="field">
                   <label htmlFor={`dsh-workbench-url-${mode}`}>Windows 可访问的爱之家站点地址（默认当前站点）</label>

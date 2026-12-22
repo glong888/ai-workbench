@@ -9,6 +9,8 @@ import { z } from "zod";
 const settingsSchema = z.union([
   z.strictObject({ syncIntervalMinutes: z.coerce.number().int().min(1).max(1440) }),
   z.strictObject({ resourceOrder: resourceOrderSchema }),
+  // #41 只允许保存经典/黑色橙红；蓝天液态玻璃在 #42 接入后再放开。
+  z.strictObject({ theme: z.enum(["classic", "black-orange"]) }),
 ]);
 
 export const GET = withWorkspace(() => {
@@ -22,10 +24,12 @@ export const PATCH = withWorkspace(async (request) => {
     if (!isCurrentSession(request)) return NextResponse.json({ error: "请先登录" }, { status: 401 });
     const settings = "resourceOrder" in body
       ? updateSettings({ resourceOrder: JSON.stringify(body.resourceOrder) })
-      : updateSettings({ syncIntervalMinutes: String(body.syncIntervalMinutes) });
+      : "theme" in body
+        ? updateSettings({ theme: body.theme })
+        : updateSettings({ syncIntervalMinutes: String(body.syncIntervalMinutes) });
     return NextResponse.json({ settings: { timezone: process.env.AIW_TIMEZONE || "Asia/Shanghai", ...settings } });
   } catch (error) {
     if (error instanceof SameOriginError) return NextResponse.json({ error: "请求来源无效" }, { status: 403 });
-    return NextResponse.json({ error: formatClientError(error, "请检查账户排序或同步间隔（1–1440 分钟）") }, { status: 400 });
+    return NextResponse.json({ error: formatClientError(error, "请检查主题、账户排序或同步间隔（1–1440 分钟）") }, { status: 400 });
   }
 });

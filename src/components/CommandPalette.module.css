@@ -1,0 +1,141 @@
+/* Command palette + the two shell-session buttons that open it / toggle
+   amount privacy. Colours come from the theme variables so the palette
+   follows classic / black-orange (and later themes) automatically. */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  /* Above the shell header (z-index 20) and mobile nav; toasts (9999) stay
+     on top so theme-switch failures are visible after the palette closes. */
+  z-index: 90;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(14vh, 120px) 16px 16px;
+  background: rgb(10 12 28 / 45%);
+  backdrop-filter: blur(3px);
+}
+
+.dialog {
+  width: min(560px, 100%);
+  max-height: min(70vh, 560px);
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.searchRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  outline: none;
+}
+
+.input::placeholder {
+  color: var(--muted);
+}
+
+.list {
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.itemActive {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.itemLabel {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 550;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.itemHint {
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.empty {
+  margin: 0;
+  padding: 26px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14.5px;
+}
+
+.footer {
+  display: flex;
+  gap: 16px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--panel-soft);
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.footer span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  background: var(--panel-soft);
+  color: var(--muted);
+  font: 600 11.5px/1.5 ui-monospace, monospace;
+}
+
+/* Shell-session buttons (指令 / 金额眼睛). Desktop rail shows the label;
+   globals.css hides button labels in the narrow rail and on mobile, and folds
+   secondary actions into the header "more" menu at <=640px so every visible
+   control keeps a full 44px touch target without horizontal overflow. */
+.sessionBtn kbd {
+  margin-left: 6px;
+}
+
+@media (max-width: 760px) {
+  .overlay {
+    padding-top: 64px;
+  }
+}

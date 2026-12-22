@@ -18,7 +18,7 @@ export default async function SharedEntryPage({ params }: { params: Promise<{ id
   const entry = inWorkspace(user.id, () => readSharedEntry(id));
   if (!entry) notFound();
   const information = Object.hasOwn(informationKinds, entry.kind);
-  return <AppShell username={user.username} teamAlias={user.teamAlias}>
+  return <AppShell username={user.username} teamAlias={user.teamAlias} userId={user.id}>
     <article className="library-reader">
       <Link className="text-link" href={information ? "/resources?kind=updates" : "/resources"}>← 返回团队空间</Link>
       <EntryByline entry={entry} /><h1>{entry.title}</h1>

@@ -1,0 +1,252 @@
+/* 设置页「外观与主题」面板。面板本身沿用 globals.css 的 .panel/.panel-header
+   与主题变量；下方预览卡的配色有意硬编码——预览要展示目标主题长什么样，
+   不能随当前主题变量一起变。 */
+
+.body {
+  display: grid;
+  gap: 14px;
+  padding: 18px 22px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 12px;
+}
+
+.card {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel-soft);
+  color: var(--text);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.card:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  background: var(--panel);
+}
+
+.card:disabled {
+  cursor: default;
+}
+
+.cardSelected {
+  border-color: var(--cyan);
+  background: var(--panel);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.cardDisabled {
+  opacity: 0.65;
+}
+
+.cardMeta {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.cardNameRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cardName {
+  font-size: 15px;
+}
+
+.cardDescription {
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.badge,
+.badgeMuted {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.badge {
+  border: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--cyan);
+}
+
+.badgeMuted {
+  border: 1px solid var(--line);
+  background: var(--panel-strong);
+  color: var(--muted);
+}
+
+.status {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13.5px;
+}
+
+/* ---- 迷你界面预览（硬编码三套目标主题配色） ---- */
+
+.preview {
+  display: flex;
+  gap: 8px;
+  height: 92px;
+  padding: 10px;
+  border: 1px solid var(--pv-line);
+  border-radius: var(--radius-sm);
+  background: var(--pv-bg);
+  overflow: hidden;
+}
+
+.previewSidebar {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  width: 26%;
+  padding: 8px 7px;
+  border: 1px solid var(--pv-line);
+  border-radius: 7px;
+  background: var(--pv-sidebar);
+}
+
+.previewNav,
+.previewNavActive {
+  display: block;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--pv-nav);
+}
+
+.previewNavActive {
+  background: var(--pv-accent);
+}
+
+.previewMain {
+  display: grid;
+  align-content: start;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+}
+
+.previewTitle {
+  display: block;
+  width: 55%;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--pv-title);
+}
+
+.previewBlock {
+  display: block;
+  height: 34px;
+  border: 1px solid var(--pv-line);
+  border-radius: 7px;
+  background: var(--pv-panel);
+}
+
+.previewRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.previewChip {
+  display: block;
+  width: 42%;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--pv-accent);
+}
+
+.previewDot {
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--pv-dot);
+}
+
+/* 经典：与 globals.css :root 当前浅色一致 */
+.previewClassic {
+  --pv-bg: #f5f7fc;
+  --pv-sidebar: #ffffff;
+  --pv-panel: #ffffff;
+  --pv-line: #e1e6f0;
+  --pv-nav: #d8deee;
+  --pv-title: #39415e;
+  --pv-accent: #4746ce;
+  --pv-dot: #0b9e92;
+}
+
+/* 黑色橙红：纯黑底 + 橙红强调（取自 ui-redesign 原型） */
+.previewBlackOrange {
+  --pv-bg: #08090b;
+  --pv-sidebar: #101114;
+  --pv-panel: #1b1c21;
+  --pv-line: #33343b;
+  --pv-nav: #3a3b42;
+  --pv-title: #e8e8ec;
+  --pv-accent: #ff5c26;
+  --pv-dot: #ff2e2e;
+}
+
+/* 蓝天液态玻璃：蓝天渐变 + 高透明玻璃面板（#42 接入，预览先行） */
+.previewLiquidGlass {
+  --pv-bg: linear-gradient(160deg, #6db9f2 0%, #a8d9f8 55%, #dff2fe 100%);
+  --pv-sidebar: rgb(255 255 255 / 38%);
+  --pv-panel: rgb(255 255 255 / 45%);
+  --pv-line: rgb(255 255 255 / 75%);
+  --pv-nav: rgb(255 255 255 / 65%);
+  --pv-title: #14507e;
+  --pv-accent: #1b7fd4;
+  --pv-dot: #ffb340;
+}
+
+/* ---- 隐藏金额开关行 ---- */
+
+.privacyRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 10px;
+  align-items: start;
+  padding: 16px 22px;
+  border-top: 1px solid var(--line);
+  background: var(--panel-soft);
+}
+
+.privacyRow input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-width: 0;
+  min-height: 0;
+  flex: 0 0 auto;
+  margin: 4px 0 0;
+  padding: 0;
+  accent-color: var(--cyan);
+  cursor: pointer;
+}
+
+.privacyCopy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.privacyCopy label {
+  cursor: pointer;
+}

@@ -159,7 +159,7 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
             {!home && (
               <div>
                 <dt>已登记实付</dt>
-                <dd>{displayCash === null ? "未记账" : formatMoneyDisplay(displayCash, displayCurrency)}</dd>
+                <dd>{displayCash === null ? "未记账" : displayMoney(displayCash)}</dd>
               </div>
             )}
             <div>
@@ -204,13 +204,13 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
 
           {!home && (
             <p className="secondary">
-              API 实扣 {formatMoneyDisplay(displayApi, displayCurrency)}
+              API 实扣 {displayMoney(displayApi)}
               {" · "}
-              本月已分摊订阅 {formatMoneyDisplay(displaySubs, displayCurrency)}
+              本月已分摊订阅 {displayMoney(displaySubs)}
               {monthlySubSummary && monthlySubSummary.counted > 0 && (
                 <>
                   {" · "}
-                  在用订阅折合 <strong>{formatMoneyDisplay(minorToCost(monthlySubSummary.totalCnyMinor), "CNY")}/月</strong>
+                  在用订阅折合 <strong>{hidden ? amountMask : formatMoneyDisplay(minorToCost(monthlySubSummary.totalCnyMinor), "CNY")}/月</strong>
                 </>
               )}
             </p>

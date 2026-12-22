@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { Activity, ChevronDown, LineChart, Search, TrendingUp } from "lucide-react";
 import { AvatarDisplay } from "@/components/AvatarDisplay";
 import { useApi } from "@/components/ClientPage";
+import { useAmountsHidden } from "@/components/HomePrivacy";
 import {
   buildMonotoneAreaPath,
   buildMonotonePath,
@@ -647,6 +648,7 @@ function MemberList({
 }
 
 export function SiteModelBoard({ compactHeader = false }: { compactHeader?: boolean }) {
+  const hidden = useAmountsHidden();
   const [period, setPeriod] = useState<UsagePeriod>("week");
   const [fullComparison, setFullComparison] = useState(false);
   const [metric, setMetric] = useState<SiteModelMetric>("requests");
@@ -671,7 +673,7 @@ export function SiteModelBoard({ compactHeader = false }: { compactHeader?: bool
   }, [data.rows]);
   const currencies = isSiteCostMetric(metric) ? costCurrencies[metric] : [];
   const activeCurrency = currencies.includes(currency) ? currency : currencies[0] ?? "";
-  const activeMetric = isSiteCostMetric(metric) && !currencies.length ? "requests" : metric;
+  const activeMetric = isSiteCostMetric(metric) && (hidden || !currencies.length) ? "requests" : metric;
 
   const rankedAll = useMemo(() => {
     let base = data.rows;
@@ -788,7 +790,8 @@ export function SiteModelBoard({ compactHeader = false }: { compactHeader?: bool
               type="button"
               className={`filter${activeMetric === key ? " active" : ""}`}
               aria-pressed={activeMetric === key}
-              disabled={isSiteCostMetric(key) && costCurrencies[key].length === 0}
+              disabled={isSiteCostMetric(key) && (hidden || costCurrencies[key].length === 0)}
+              title={hidden && isSiteCostMetric(key) ? "金额隐藏中，显示金额后可查看" : undefined}
               onClick={() => setMetric(key)}
             >
               {label}
@@ -821,6 +824,9 @@ export function SiteModelBoard({ compactHeader = false }: { compactHeader?: bool
       </div>
 
       {data.previousStart && <p className="secondary-text" style={{ margin: 0 }}>环比基准为 {data.previousStart} 至 {data.previousEnd}（北京时间）</p>}
+      {hidden && (
+        <p className="secondary-text" style={{ margin: 0 }}>金额隐藏中：API 实扣与估算费用指标已停用，显示金额后可查看。</p>
+      )}
       {isSiteCostMetric(activeMetric) && (
         <p className="secondary-text" style={{ margin: 0 }}>
           {activeMetric === "actualCost" ? "按中转站上报的实际扣款统计。" : "按 Gemini 等效价、DeepSeek 或 Pi 本机定价估算。"}金额仅汇总对你可见的记录。

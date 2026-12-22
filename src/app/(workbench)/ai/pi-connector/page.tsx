@@ -212,7 +212,7 @@ export default function PiConnectorPage() {
                   </div>
                   <p className="connector-step-desc">点击下方复制按钮，粘贴到 PowerShell 窗口回车。本机若已配对过会自动免密钥升级并保持每 5 分钟静默增量同步（无黑框、无变动自动跳过），直接完成。</p>
                   {!validOrigin && <p className="secondary-text" style={{ margin: 0 }}>请在下方「高级选项」中填写有效的 HTTPS 根地址或本机 SSH 隧道地址。</p>}
-                  {opts.hasInvalid && <p className="secondary-text" style={{ margin: 0, color: "var(--danger)" }}>白名单包含无效渠道名（{opts.parsed.invalid.join("、")}），请修正后再复制命令。</p>}
+                  {opts.hasInvalid && <p className="secondary-text" style={{ margin: 0, color: "var(--red)" }}>白名单包含无效渠道名（{opts.parsed.invalid.join("、")}），请修正后再复制命令。</p>}
                   <textarea id={`pi-windows-setup-${mode}`} className="connector-command" rows={4} readOnly value={setupCommand(mode)} onFocus={(event) => event.currentTarget.select()} />
                   <div className="detail-actions">
                     <button className="button small primary" disabled={!validOrigin || opts.hasInvalid} onClick={() => void copyCommand(mode)}>{copied === mode ? "已复制命令" : "复制 PowerShell 命令"}</button>
@@ -252,8 +252,8 @@ export default function PiConnectorPage() {
                     setExtraProvidersByMode((prev) => ({ ...prev, [mode]: value }));
                     setCopied(null);
                   }} placeholder="留空首次配对采集全部，例如：anthropic,openai" autoComplete="off" spellCheck={false} />
-                  {opts.hasInvalid && <p className="secondary-text" style={{ margin: "4px 0 0", color: "var(--danger)" }}>渠道名不能包含引号、空格或 Shell 特殊符号且最多 64 字符，请移除：{opts.parsed.invalid.join("、")}。</p>}
-                  {opts.parsed.exceeded && <p className="secondary-text" style={{ margin: "4px 0 0", color: "var(--danger)" }}>已超过上限（最多 20 个），超出部分已自动截断。</p>}
+                  {opts.hasInvalid && <p className="secondary-text" style={{ margin: "4px 0 0", color: "var(--red)" }}>渠道名不能包含引号、空格或 Shell 特殊符号且最多 64 字符，请移除：{opts.parsed.invalid.join("、")}。</p>}
+                  {opts.parsed.exceeded && <p className="secondary-text" style={{ margin: "4px 0 0", color: "var(--red)" }}>已超过上限（最多 20 个），超出部分已自动截断。</p>}
                   <label style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6, fontWeight: 400 }}>
                     <input type="checkbox" checked={opts.clearProviders} onChange={(event) => {
                       const checked = event.target.checked;

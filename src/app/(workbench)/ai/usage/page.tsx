@@ -7,6 +7,7 @@ import { Boxes, Coins, Activity, ChartColumnIncreasing, ChevronLeft, ChevronRigh
 import { ClientPage, useApi } from "@/components/ClientPage";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { ModelEfficiency } from "@/components/ModelEfficiency";
+import { amountMask, useAmountsHidden } from "@/components/HomePrivacy";
 import { useAccountRefresh } from "@/components/useAccountRefresh";
 import { CODEX_ANALYTICS_ACCOUNT_ID, DSH_ANALYTICS_ACCOUNT_ID, GEMINI_ANALYTICS_ACCOUNT_ID, PI_ANALYTICS_ACCOUNT_ID, WORKBUDDY_ANALYTICS_ACCOUNT_ID, groupCosts, stepUsagePeriod, sumReported, usageDates, usagePeriods, type AnalyticsAccount, type AnalyticsDay, type UsageMetric, type UsagePeriod } from "@/lib/usage-analytics";
 import { formatUsageCost, formatUsageCount } from "@/lib/usage-format";
@@ -30,6 +31,7 @@ const costLabel = (value: number, currency: string) => `${currency} ${formatUsag
 function UsageTrend({ dates, days, metric, metricLabel, currency, selected, onSelect }: {
   dates: string[]; days: AnalyticsDay[]; metric: UsageMetric; metricLabel: string; currency: string; selected: string | null; onSelect: (date: string) => void;
 }) {
+  const hidden = useAmountsHidden();
   const byDate = new Map(days.map((day) => [day.date, day]));
   const values = dates.map((date) => {
     const day = byDate.get(date);
@@ -38,14 +40,14 @@ function UsageTrend({ dates, days, metric, metricLabel, currency, selected, onSe
   const max = Math.max(0, ...values.map((value) => value ?? 0));
   const min = Math.min(0, ...values.map((value) => value ?? 0));
   const span = max - min || 1;
-  const axis = metric === "actualCost" ? formatUsageCost : formatUsageCount;
+  const axis = metric === "actualCost" ? (value: number) => hidden ? amountMask : formatUsageCost(value) : formatUsageCount;
   return <div className="analytics-chart" role="group" aria-label={`${metricLabel}每日趋势`}>
     <div className="analytics-axis" aria-hidden="true"><span>{axis(max)}</span><span>{axis(min)}</span></div>
     <div className="analytics-plot" style={{ "--day-count": dates.length, "--zero": `${100 * -min / span}%` } as CSSProperties}>
       {dates.map((date, index) => {
         const value = values[index];
         const peak = value !== null && (max > 0 ? value === max : min < 0 && value === min);
-        const label = `${date} · ${value === null ? "无数据" : metric === "actualCost" ? costLabel(value, currency) : countLabel(value)}${peak ? " · 峰值" : ""}`;
+        const label = `${date} · ${value === null ? "无数据" : metric === "actualCost" ? hidden ? amountMask : costLabel(value, currency) : countLabel(value)}${peak ? " · 峰值" : ""}`;
         return <button type="button" key={date} title={label} aria-label={label} aria-pressed={selected === date}
           className={`analytics-day${peak ? " peak" : ""}${dates.length > 7 && index % Math.ceil(dates.length / 6) !== 0 ? " sparse-label" : ""}`} onClick={() => onSelect(date)}>
           <span className="analytics-bar-area" aria-hidden="true">{value !== null && <span className="analytics-bar" style={{ bottom: `${100 * (Math.min(0, value) - min) / span}%`, height: `${100 * Math.abs(value) / span}%` }} />}</span>
@@ -57,6 +59,7 @@ function UsageTrend({ dates, days, metric, metricLabel, currency, selected, onSe
 }
 
 export default function UsageAnalyticsPage() {
+  const hidden = useAmountsHidden();
   const [period, setPeriod] = useState<UsagePeriod>("week");
   const params = useSearchParams();
   const accountId = params.get("account") ?? "";
@@ -96,7 +99,7 @@ export default function UsageAnalyticsPage() {
         ? { tokens: "Tokens", requests: "请求数", actualCost: "本地估算" }
         : metrics;
   const selectedCost = selectedDay?.actualCost != null && selectedDay.currency
-    ? costLabel(selectedDay.actualCost, selectedDay.currency)
+    ? hidden ? amountMask : costLabel(selectedDay.actualCost, selectedDay.currency)
     : `${metricLabels.actualCost}无数据`;
   const syncing = account && refreshing.has(account.id);
 
@@ -145,7 +148,7 @@ export default function UsageAnalyticsPage() {
           {entries(metricLabels).map(([key, label]) => {
             const Icon = metricIcons[key];
             const total = sumReported(data.days.map((day) => day[key]));
-            return <div key={key}><dt><Icon size={17} aria-hidden="true" />{label}</dt><dd>{key === "actualCost" ? (costs.length ? costs.map(([unit, value]) => <span className="analytics-cost" key={unit}>{costLabel(value, unit)}</span>) : "无数据") : countLabel(total.value)}</dd>
+            return <div key={key}><dt><Icon size={17} aria-hidden="true" />{label}</dt><dd>{key === "actualCost" ? (costs.length ? costs.map(([unit, value]) => <span className="analytics-cost" key={unit}>{hidden ? amountMask : costLabel(value, unit)}</span>) : "无数据") : countLabel(total.value)}</dd>
               <small>已报告 {total.reported} / {dates.length} 天</small></div>;
           })}
         </dl>

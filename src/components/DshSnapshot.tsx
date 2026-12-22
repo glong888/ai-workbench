@@ -99,11 +99,11 @@ export function DshSnapshot({ report, now, compact = false }: { report: DshRepor
       <div className="form-row" style={{ gap: 10, flexWrap: "wrap" }}>
         <div>
           <span className="secondary-text">近 {report.summary.windowDays} 天估算花费</span>
-          <div><strong>{formatCny(windowCost)}</strong><span className="secondary-text">（峰谷估算）</span></div>
+          <div><strong>{hidden ? amountMask : formatCny(windowCost)}</strong><span className="secondary-text">（峰谷估算）</span></div>
         </div>
         <div>
           <span className="secondary-text">今日估算</span>
-          <div><strong>{formatCny(report.summary.estimatedCostTodayCny)}</strong></div>
+          <div><strong>{hidden ? amountMask : formatCny(report.summary.estimatedCostTodayCny)}</strong></div>
         </div>
         <div>
           <span className="secondary-text">请求 / Tokens</span>
@@ -126,7 +126,7 @@ export function DshSnapshot({ report, now, compact = false }: { report: DshRepor
             <li key={model} style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{model}</span>
               <span className="secondary-text" style={{ whiteSpace: "nowrap" }}>
-                {formatUsageCount(stats.requests)} 次 · {formatUsageCount(stats.tokens)}{stats.hasCost ? ` · 约 ${formatCny(stats.costCny)}` : ""}
+                {formatUsageCount(stats.requests)} 次 · {formatUsageCount(stats.tokens)}{stats.hasCost ? hidden ? ` · 约 ${amountMask}` : ` · 约 ${formatCny(stats.costCny)}` : ""}
               </span>
             </li>
           ))}

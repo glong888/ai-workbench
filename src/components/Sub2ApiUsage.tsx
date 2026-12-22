@@ -22,21 +22,22 @@ export function Sub2ApiUsage({ usage, balanceOnly = false }: { usage: Usage | nu
 }
 
 export function Sub2ApiDetails({ usage }: { usage: Usage | null }) {
+  const hidden = useAmountsHidden();
+  const display = (value?: number | null) => hidden && value != null ? amountMask : money(value, usage?.snapshot?.currency);
   const snapshot = usage?.snapshot;
   if (!snapshot) return <p className="secondary-text">暂无用量明细</p>;
-  const currency = snapshot?.currency;
   const today = snapshot?.today;
   const total = snapshot?.total;
   return <>
     <dl className="usage-details">
       {today && <div><dt>Key 当日</dt><dd>{count(today.requests)} 次 · {count(today.tokens)} Tokens</dd></div>}
-      {total && <div><dt>Key 累计</dt><dd>{count(total.requests)} 次 · {count(total.tokens)} Tokens · {money(total.actualCost, currency)}</dd></div>}
+      {total && <div><dt>Key 累计</dt><dd>{count(total.requests)} 次 · {count(total.tokens)} Tokens · {display(total.actualCost)}</dd></div>}
     </dl>
     {snapshot.days.length > 0 && <div className="sub2api-history">
       <div className="table-wrap"><table>
         <thead><tr><th>站点日期</th><th>请求数</th><th>Tokens</th><th>实扣</th></tr></thead>
         <tbody>{snapshot.days.map((day) => <tr key={day.date}>
-          <td>{day.date}</td><td>{count(day.requests)}</td><td>{count(day.tokens)}</td><td>{money(day.actualCost, currency)}</td>
+          <td>{day.date}</td><td>{count(day.requests)}</td><td>{count(day.tokens)}</td><td>{display(day.actualCost)}</td>
         </tr>)}</tbody>
       </table></div>
     </div>}

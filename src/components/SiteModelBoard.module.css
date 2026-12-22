@@ -41,6 +41,27 @@
   }
 }
 
+/* 黑色橙红主题：与上方 @media (prefers-color-scheme: dark) 块声明保持同步，仅选择器改为 data-theme 作用域（经典主题无此属性，不受影响）。 */
+:global(:root[data-theme="black-orange"]) .board {
+  --mc-1: #3dd6b5;
+  --mc-2: #60a5fa;
+  --mc-3: #fbbf24;
+  --mc-4: #fb7185;
+  --mc-5: #a78bfa;
+  --mc-6: #38bdf8;
+  --medal-1-bg: rgb(251 191 36 / 16%);
+  --medal-1-fg: #fcd34d;
+  --medal-1-line: rgb(251 191 36 / 34%);
+  --medal-2-bg: rgb(148 163 184 / 16%);
+  --medal-2-fg: #cbd5e1;
+  --medal-2-line: rgb(148 163 184 / 32%);
+  --medal-3-bg: rgb(251 146 60 / 16%);
+  --medal-3-fg: #fdba74;
+  --medal-3-line: rgb(251 146 60 / 34%);
+
+}
+
+
 .header {
   display: flex;
   flex-wrap: wrap;

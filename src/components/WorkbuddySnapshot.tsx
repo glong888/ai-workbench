@@ -1,7 +1,7 @@
 "use client";
 
 import { workbuddyReportIsStale, type WorkbuddyReport } from "@/lib/workbuddy-connector";
-import { useAmountsHidden } from "@/components/HomePrivacy";
+import { amountMask, useAmountsHidden } from "@/components/HomePrivacy";
 import { formatUsageCount } from "@/lib/usage-format";
 
 export function formatWorkbuddyTime(value: string) {
@@ -76,11 +76,11 @@ export function WorkbuddySnapshot({ report, now, compact = false }: { report: Wo
       <div className="form-row" style={{ gap: 10, flexWrap: "wrap" }}>
         <div>
           <span className="secondary-text">窗口积分</span>
-          <div><strong>{report.quota.creditsWindow ?? "—"}</strong><span className="secondary-text"> / {report.quota.windowDays} 天</span></div>
+          <div><strong>{hidden && report.quota.creditsWindow != null ? amountMask : report.quota.creditsWindow ?? "—"}</strong><span className="secondary-text"> / {report.quota.windowDays} 天</span></div>
         </div>
         <div>
           <span className="secondary-text">今日积分</span>
-          <div><strong>{report.quota.creditsToday ?? "—"}</strong></div>
+          <div><strong>{hidden && report.quota.creditsToday != null ? amountMask : report.quota.creditsToday ?? "—"}</strong></div>
         </div>
         <div>
           <span className="secondary-text">请求 / Tokens</span>

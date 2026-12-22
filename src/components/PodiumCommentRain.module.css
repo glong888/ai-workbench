@@ -113,6 +113,27 @@
   }
 }
 
+/* 黑色橙红主题：与上方 @media (prefers-color-scheme: dark) 块声明保持同步，仅选择器改为 data-theme 作用域（经典主题无此属性，不受影响）。 */
+:global(:root[data-theme="black-orange"]) .pill {
+  background: rgb(20 34 38 / 80%);
+  border-color: rgb(183 230 204 / 22%);
+  box-shadow:
+    0 14px 36px -12px rgb(0 0 0 / 55%),
+    inset 0 1px 0 rgb(255 255 255 / 12%);
+  color: #edf4f2;
+}
+
+:global(:root[data-theme="black-orange"]) .emojiOnlyPill {
+  background: rgb(54 37 12 / 72%);
+  border-color: rgb(255 209 123 / 30%);
+}
+
+:global(:root[data-theme="black-orange"]) .author {
+  color: #9bb1ae;
+
+}
+
+
 @media (max-width: 700px) {
   .pill {
     max-width: 76vw;

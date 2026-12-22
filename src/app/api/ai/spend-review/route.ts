@@ -17,6 +17,9 @@ import { workspaceId } from "@/lib/workspace";
 
 const requestSchema = z.strictObject({
   force: z.boolean().optional().default(false),
+  // The hide-amounts preference lives in the browser; the client reports it
+  // so the server never generates amount-quoting text for a hidden screen.
+  amountsHidden: z.boolean().optional().default(false),
 });
 
 const spendReviewSchema = z.object({
@@ -36,7 +39,13 @@ export const POST = withWorkspace(async (request) => {
     assertSameOrigin(request);
     if (!isCurrentSession(request)) return NextResponse.json({ error: "请先登录" }, { status: 401 });
     const raw = await readAuthBody(request, 4096).catch(() => ({}));
-    const { force } = requestSchema.parse(raw ?? {});
+    const { force, amountsHidden } = requestSchema.parse(raw ?? {});
+    if (amountsHidden) {
+      return NextResponse.json(
+        { error: "金额隐藏中，显示金额后可生成 AI 账单体检" },
+        { status: 409 },
+      );
+    }
 
     const userId = workspaceId();
     const today = todayInTimezone(ANALYTICS_TIMEZONE);

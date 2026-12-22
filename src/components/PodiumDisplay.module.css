@@ -192,6 +192,36 @@
   }
 }
 
+/* 黑色橙红主题：与上方 @media (prefers-color-scheme: dark) 块声明保持同步，仅选择器改为 data-theme 作用域（经典主题无此属性，不受影响）。 */
+:global(:root[data-theme="black-orange"]) .podiumItem {
+  --podium-text: #edf4ff;
+  --podium-muted: #c1d1e6;
+  --podium-accent: #a4ccff;
+  --podium-bg-start: #243957;
+  --podium-bg-end: #192942;
+}
+
+:global(:root[data-theme="black-orange"]) .first {
+  --podium-text: #fff6db;
+  --podium-muted: #e4cca0;
+  --podium-accent: #ffd17b;
+  --podium-bg-start: #503711;
+  --podium-bg-end: #36250c;
+}
+
+:global(:root[data-theme="black-orange"]) .commentTrigger {
+  border-color: rgb(255 209 123 / 24%);
+  background: rgb(255 209 123 / 10%);
+  color: var(--podium-accent);
+}
+
+:global(:root[data-theme="black-orange"]) .commentTrigger:hover {
+  background: rgb(255 209 123 / 20%);
+  border-color: rgb(255 209 123 / 44%);
+
+}
+
+
 @media (max-width: 700px) {
   .podiumStage {
     flex-direction: column;

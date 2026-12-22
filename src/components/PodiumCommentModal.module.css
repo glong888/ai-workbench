@@ -1018,6 +1018,235 @@
   }
 }
 
+/* 黑色橙红主题：与上方 @media (prefers-color-scheme: dark) 块声明保持同步，仅选择器改为 data-theme 作用域（经典主题无此属性，不受影响）。 */
+:global(:root[data-theme="black-orange"]) .dialog::backdrop {
+  background: rgb(4 10 12 / 60%);
+}
+
+:global(:root[data-theme="black-orange"]) .glassCard {
+  color: #edf4f2;
+  background: linear-gradient(
+    155deg,
+    rgb(22 34 38 / 96%) 0%,
+    rgb(16 25 29 / 94%) 100%
+  );
+  border-color: rgb(183 230 204 / 20%);
+  box-shadow:
+    0 28px 72px -18px rgb(0 0 0 / 68%),
+    inset 0 1px 0 rgb(255 255 255 / 12%);
+}
+
+:global(:root[data-theme="black-orange"]) .header {
+  border-bottom-color: rgb(255 255 255 / 10%);
+  background: rgb(255 255 255 / 4%);
+}
+
+:global(:root[data-theme="black-orange"]) .crownChip {
+  color: #ffd17b;
+  background: rgb(80 55 17 / 78%);
+  border-color: rgb(255 209 123 / 35%);
+}
+
+:global(:root[data-theme="black-orange"]) .scopeLabel,
+:global(:root[data-theme="black-orange"]) .emptyList,
+:global(:root[data-theme="black-orange"]) .selectedHint,
+:global(:root[data-theme="black-orange"]) .trayCounter,
+:global(:root[data-theme="black-orange"]) .meterRow {
+  color: #9bb1ae;
+}
+
+:global(:root[data-theme="black-orange"]) .ghostAction {
+  border-color: rgb(255 255 255 / 14%);
+  background: rgb(255 255 255 / 8%);
+  color: #cde0dd;
+}
+
+:global(:root[data-theme="black-orange"]) .ghostAction:hover:not(:disabled) {
+  background: rgb(255 255 255 / 16%);
+  border-color: rgb(111 215 191 / 42%);
+  color: #8fe8d3;
+}
+
+:global(:root[data-theme="black-orange"]) .ghostActionActive {
+  background: rgb(22 104 93 / 42%);
+  border-color: rgb(111 215 191 / 42%);
+  color: #b7e6cc;
+}
+
+:global(:root[data-theme="black-orange"]) .closeButton {
+  background: rgb(255 255 255 / 8%);
+  color: #9bb1ae;
+}
+
+:global(:root[data-theme="black-orange"]) .closeButton:hover:not(:disabled) {
+  background: rgb(255 255 255 / 16%);
+  color: #edf4f2;
+}
+
+:global(:root[data-theme="black-orange"]) .commentItem {
+  background: rgb(255 255 255 / 6%);
+  border-color: rgb(255 255 255 / 9%);
+}
+
+:global(:root[data-theme="black-orange"]) .commentAuthor,
+:global(:root[data-theme="black-orange"]) .commentText {
+  color: #edf4f2;
+}
+
+:global(:root[data-theme="black-orange"]) .commentTime {
+  color: #849a98;
+}
+
+:global(:root[data-theme="black-orange"]) .composer {
+  border-top-color: rgb(255 255 255 / 10%);
+  background: rgb(0 0 0 / 14%);
+}
+
+:global(:root[data-theme="black-orange"]) .selectedTray,
+:global(:root[data-theme="black-orange"]) .pickerBox {
+  background: rgb(255 255 255 / 5%);
+  border-color: rgb(255 255 255 / 10%);
+}
+
+:global(:root[data-theme="black-orange"]) .selectedChip {
+  background: rgb(22 104 93 / 38%);
+  border-color: rgb(183 230 204 / 28%);
+  color: #c8f0da;
+}
+
+:global(:root[data-theme="black-orange"]) .input {
+  background: rgb(14 22 25 / 72%);
+  border-color: rgb(255 255 255 / 16%);
+  color: #edf4f2;
+}
+
+:global(:root[data-theme="black-orange"]) .input:focus {
+  border-color: #5bc7b4;
+  box-shadow: 0 0 0 3px rgb(91 199 180 / 20%);
+}
+
+:global(:root[data-theme="black-orange"]) .meterBarTrack {
+  background: rgb(255 255 255 / 12%);
+}
+
+:global(:root[data-theme="black-orange"]) .meterBarFill {
+  background: #5bc7b4;
+}
+
+:global(:root[data-theme="black-orange"]) .meterTextWarn {
+  color: #fbbf24;
+}
+
+:global(:root[data-theme="black-orange"]) .meterTextOver {
+  color: #f87171;
+}
+
+:global(:root[data-theme="black-orange"]) .categoryTab {
+  color: #9bb1ae;
+}
+
+:global(:root[data-theme="black-orange"]) .categoryTab:hover {
+  background: rgb(255 255 255 / 8%);
+  color: #edf4f2;
+}
+
+:global(:root[data-theme="black-orange"]) .categoryTabActive {
+  background: rgb(255 255 255 / 16%);
+  border-color: rgb(255 255 255 / 16%);
+  color: #b7e6cc;
+}
+
+:global(:root[data-theme="black-orange"]) .emojiCell {
+  background: rgb(255 255 255 / 6%);
+}
+
+:global(:root[data-theme="black-orange"]) .emojiCell:hover:not(:disabled) {
+  background: rgb(255 255 255 / 16%);
+  border-color: rgb(183 230 204 / 32%);
+}
+
+:global(:root[data-theme="black-orange"]) .emojiCellSelected {
+  background: rgb(22 104 93 / 44%);
+  border-color: rgb(183 230 204 / 42%);
+}
+
+:global(:root[data-theme="black-orange"]) .quotaPill {
+  color: #b7ccc9;
+  background: rgb(255 255 255 / 8%);
+  border-color: rgb(255 255 255 / 12%);
+}
+
+:global(:root[data-theme="black-orange"]) .dropzone {
+  border-color: rgb(111 215 191 / 36%);
+  background: rgb(255 255 255 / 5%);
+  color: #edf4f2;
+}
+
+:global(:root[data-theme="black-orange"]) .dropzone:hover,
+:global(:root[data-theme="black-orange"]) .dropzoneActive {
+  border-color: #5bc7b4;
+  background: rgb(22 104 93 / 26%);
+}
+
+:global(:root[data-theme="black-orange"]) .dropzoneTitle {
+  color: #8fe8d3;
+}
+
+:global(:root[data-theme="black-orange"]) .dropzoneHint,
+:global(:root[data-theme="black-orange"]) .customSectionTitle,
+:global(:root[data-theme="black-orange"]) .customItemSub {
+  color: #9bb1ae;
+}
+
+:global(:root[data-theme="black-orange"]) .stagedCard {
+  background: rgb(20 34 38 / 86%);
+  border-color: rgb(111 215 191 / 34%);
+}
+
+:global(:root[data-theme="black-orange"]) .stagedNameInput {
+  background: rgb(14 22 25 / 80%);
+  border-color: rgb(255 255 255 / 16%);
+  color: #edf4f2;
+}
+
+:global(:root[data-theme="black-orange"]) .stagedBtnSecondary {
+  background: rgb(255 255 255 / 10%);
+  border-color: rgb(255 255 255 / 16%);
+  color: #edf4f2;
+}
+
+:global(:root[data-theme="black-orange"]) .customItem {
+  background: rgb(255 255 255 / 6%);
+  border-color: rgb(255 255 255 / 10%);
+}
+
+:global(:root[data-theme="black-orange"]) .customItem:hover {
+  background: rgb(255 255 255 / 14%);
+  border-color: rgb(183 230 204 / 32%);
+}
+
+:global(:root[data-theme="black-orange"]) .customItemSelected {
+  background: rgb(22 104 93 / 42%);
+  border-color: rgb(183 230 204 / 42%);
+}
+
+:global(:root[data-theme="black-orange"]) .customItemLabel {
+  color: #dcebe8;
+}
+
+:global(:root[data-theme="black-orange"]) .miniIconBtn {
+  background: rgb(16 25 29 / 90%);
+  color: #b7ccc9;
+}
+
+:global(:root[data-theme="black-orange"]) .errorBanner {
+  color: #fecaca;
+  background: rgb(127 29 29 / 45%);
+  border-color: rgb(248 113 113 / 38%);
+
+}
+
+
 @media (max-width: 700px) {
   .dialog {
     width: 100vw;

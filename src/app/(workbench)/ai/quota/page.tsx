@@ -11,6 +11,7 @@ import { formatResetCountdown } from "@/lib/time";
 import { Modal } from "@/components/Modal";
 import { WindowsSilentFixBanner } from "@/components/WindowsSilentFixBanner";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
+import { amountMask, useAmountsHidden } from "@/components/HomePrivacy";
 import {
   DEFAULT_CNY_RATE,
   missingQuotaLabel,
@@ -103,6 +104,9 @@ function CycleCard({
   onOpenManual: (windowKind: WindowKind) => void;
   collection?: CollectionStatus;
 }) {
+  const hidden = useAmountsHidden();
+  const usd = (value: number) => hidden ? amountMask : fmtUsd(value);
+  const cny = (value: number) => hidden ? amountMask : fmtCny(value, cnyRate);
   const stale = quotaSnapshotStale(cycle.sampledAt, nowMs);
   const severity = stale ? "warning" : remainingSeverity(cycle.remainingPercent);
   const usedPct = cycle.usedPercent;
@@ -139,7 +143,7 @@ function CycleCard({
           {stale && <span className="tag warn">快照已过期 · 超过 2 小时未更新</span>}
           {!stale && !cycle.isFallbackWindow && cycle.estimatedFullCycleUsd !== null && (
             <span className="tag cyan" title={isSolo ? "按本轮已上报等效金额 ÷ 已用百分比反推" : "按当前全员上报等效金额 ÷ 总池已用百分比反推"}>
-              估算满额 ≈ {fmtUsd(cycle.estimatedFullCycleUsd)}
+              估算满额 ≈ {usd(cycle.estimatedFullCycleUsd)}
             </span>
           )}
           <button
@@ -166,7 +170,7 @@ function CycleCard({
             {!stale && usedPct !== null && <span className={styles.quotaSub}> · 已用 {usedPct.toFixed(1)}%</span>}
           </div>
           <span className={styles.quotaSub}>
-            {isSolo ? "本轮等效消耗" : "已上报合计"} {fmtUsd(cycle.totalCostUsd)}（{fmtCny(cycle.totalCostUsd, cnyRate)}）
+            {isSolo ? "本轮等效消耗" : "已上报合计"} {usd(cycle.totalCostUsd)}（{cny(cycle.totalCostUsd)}）
           </span>
         </div>
 
@@ -260,7 +264,7 @@ function CycleCard({
                     <span className={`secondary-text ${syncClass}`}>{syncLabel}</span>
                   </div>
                   <div className={styles.memberSub}>
-                    <span>{fmtUsd(member.costUsd)}（{fmtCny(member.costUsd, cnyRate)}）</span>
+                    <span>{usd(member.costUsd)}（{cny(member.costUsd)}）</span>
                     <span>{formatUsageCount(member.requests)} 次请求</span>
                     <span>{formatUsageCount(member.totalTokens)} tok</span>
                   </div>
@@ -268,9 +272,9 @@ function CycleCard({
                 <div className={styles.memberMetric}>
                   {isSolo ? (
                     <>
-                      <div className={styles.memberQuota}>{fmtUsd(member.costUsd)}</div>
+                      <div className={styles.memberQuota}>{usd(member.costUsd)}</div>
                       <div className={styles.memberShare}>
-                        {member.costUsd > 0 ? `约 ${fmtCny(member.costUsd, cnyRate)}` : "本轮无用量"}
+                        {member.costUsd > 0 ? `约 ${cny(member.costUsd)}` : "本轮无用量"}
                       </div>
                     </>
                   ) : (
@@ -305,7 +309,7 @@ function CycleCard({
                         <div className={styles.modelLine} key={item.model}>
                           <span>{item.model}</span>
                           <span>
-                            {fmtUsd(item.costUsd)} · {formatUsageCount(item.requests)} 次 · {formatUsageCount(item.totalTokens)} tok
+                            {usd(item.costUsd)} · {formatUsageCount(item.requests)} 次 · {formatUsageCount(item.totalTokens)} tok
                           </span>
                         </div>
                       ))}
@@ -324,6 +328,8 @@ function CycleCard({
 }
 
 function SharedQuotaPageInner() {
+  const hidden = useAmountsHidden();
+  const usd = (value: number) => hidden ? amountMask : fmtUsd(value);
   const searchParams = useSearchParams();
   const initialCreateParam = searchParams.get("create");
   const initialCreateMode: "solo" | "shared" = initialCreateParam === "shared" ? "shared" : "solo";
@@ -666,7 +672,7 @@ function SharedQuotaPageInner() {
                           {windowKindLabels[item.windowKind]} · {formatQuotaTime(item.cycleStartAt)} ~ {item.resetAt ? formatQuotaTime(item.resetAt) : "未知"}
                         </strong>
                         <span className="secondary-text">
-                          已用 {item.usedPercent !== null ? `${item.usedPercent.toFixed(1)}%` : "未知"} · {activeIsSolo ? "等效消耗" : "合计"} {fmtUsd(item.totalCostUsd)}
+                          已用 {item.usedPercent !== null ? `${item.usedPercent.toFixed(1)}%` : "未知"} · {activeIsSolo ? "等效消耗" : "合计"} {usd(item.totalCostUsd)}
                           {!activeIsSolo && !item.isComplete ? " · 含未补齐成员" : ""}
                         </span>
                       </div>
@@ -674,7 +680,7 @@ function SharedQuotaPageInner() {
                         <div className={styles.historyShares}>
                           {item.members.map((m) => (
                             <span key={m.userId}>
-                              {m.label}：{m.attributedQuotaPercent !== null ? `占套餐 ${m.attributedQuotaPercent.toFixed(1)}%` : "—"}（{fmtUsd(m.costUsd)}
+                              {m.label}：{m.attributedQuotaPercent !== null ? `占套餐 ${m.attributedQuotaPercent.toFixed(1)}%` : "—"}（{usd(m.costUsd)}
                               {m.sharePercent !== null ? ` / ${m.sharePercent.toFixed(1)}%` : ""}）
                             </span>
                           ))}

@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { ChevronLeft, ChevronRight, RefreshCw, Sparkles } from "lucide-react";
 import { apiRequest, useApi } from "@/components/ClientPage";
 import { FinanceSummary } from "@/components/FinanceSummary";
+import { useAmountsHidden } from "@/components/HomePrivacy";
 import { Modal } from "@/components/Modal";
 import { SubscriptionsPanel } from "@/components/SubscriptionsPanel";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
@@ -30,6 +31,7 @@ interface SpendReviewData {
 }
 
 function SpendReviewSection() {
+  const hidden = useAmountsHidden();
   const aiStatus = useApi<{ enabled: boolean; remainingToday: number }>("/api/site-ai/config", { enabled: false, remainingToday: 0 }, 180_000);
   const [data, setData] = useState<SpendReviewData | null>(null);
   const [loading, setLoading] = useState(false);
@@ -42,7 +44,7 @@ function SpendReviewSection() {
     try {
       const res = await apiRequest<SpendReviewData>("/api/ai/spend-review", {
         method: "POST",
-        body: JSON.stringify({ force }),
+        body: JSON.stringify({ force, amountsHidden: hidden }),
       });
       setData(res);
     } catch (cause) {
@@ -61,12 +63,12 @@ function SpendReviewSection() {
         </div>
         <div className={discoverStyles.actionRow}>
           {data && (
-            <button type="button" className="button small" disabled={loading || !aiStatus.data.enabled} onClick={() => void runReview(true)}>
+            <button type="button" className="button small" disabled={loading || hidden || !aiStatus.data.enabled} onClick={() => void runReview(true)}>
               <RefreshCw size={14} className={loading ? "sync-spinner" : undefined} aria-hidden="true" />
               重新诊断
             </button>
           )}
-          <button type="button" className="button small primary" disabled={loading || !aiStatus.data.enabled} onClick={() => void runReview(false)}>
+          <button type="button" className="button small primary" disabled={loading || hidden || !aiStatus.data.enabled} onClick={() => void runReview(false)}>
             <Sparkles size={14} aria-hidden="true" />
             {loading ? "正在分析账单…" : data ? "查看最新体检" : "开始 AI 账单体检"}
           </button>
@@ -78,8 +80,11 @@ function SpendReviewSection() {
         <p className="secondary-text">站长尚未启用站点 AI 引擎，启用后可一键诊断冗余订阅与模型开销。</p>
       )}
       {error && <p className="notice" role="alert">{error}</p>}
+      {hidden && (
+        <p className="secondary-text">金额隐藏中：AI 体检文本可能引用你的预算与花费金额，隐藏期间不生成、不展示体检结果。显示金额后可查看或重新生成。</p>
+      )}
 
-      {data && (
+      {!hidden && data && (
         <div className={discoverStyles.aiBox}>
           <div className={discoverStyles.cardHead}>
             <span className={discoverStyles.aiBadge}>
