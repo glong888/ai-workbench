@@ -1100,4 +1100,27 @@ describe("shared quota pricing & attribution", () => {
     const legacyZipText = Buffer.from(await legacyRes.arrayBuffer()).toString("latin1");
     expect(legacyZipText).toContain("ai-workbench-agy-quota-sync/sync-win.ps1");
   });
+
+  it("prices unversioned Gemini 1.6+ labels (Neon, Carbon, Helium, Hydrogen) canonically on the server", async () => {
+    const { computeCanonicalBucketCostUsd, resolveStandardRate } = await import("@/lib/shared-quota");
+    expect(resolveStandardRate("Gemini Neon (XHigh)")?.model).toBe("gemini-4-neon");
+    expect(resolveStandardRate("Gemini Carbon (High)")?.model).toBe("gemini-4-carbon");
+    expect(resolveStandardRate("Gemini Helium (XHigh)")?.model).toBe("gemini-4-helium");
+    expect(resolveStandardRate("Gemini Hydrogen (High)")?.model).toBe("gemini-4-hydrogen");
+    expect(resolveStandardRate("Orchestrator (Helium)")?.model).toBe("gemini-4-helium");
+    expect(computeCanonicalBucketCostUsd({
+      model: "Gemini Helium (XHigh)",
+      inputTokens: 1_000_000,
+      cacheReadTokens: 1_000_000,
+      outputTokens: 1_000_000,
+      costUsd: 0,
+    })).toBe(9.075);
+    expect(computeCanonicalBucketCostUsd({
+      model: "Gemini Neon (XHigh)",
+      inputTokens: 1_000_000,
+      cacheReadTokens: 0,
+      outputTokens: 0,
+      costUsd: 0,
+    })).toBe(3);
+  });
 });
