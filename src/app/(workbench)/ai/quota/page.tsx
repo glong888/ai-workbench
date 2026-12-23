@@ -44,7 +44,7 @@ interface SharedQuotaPayload {
 
 const ENDPOINT = "/api/shared-quota";
 const AGY_CLI_WIN_PS_CMD = "irm https://antigravity.google/cli/install.ps1 | iex";
-const AGY_CLI_WIN_CMD_CMD = "curl -fsSL https://antigravity.google/cli/install.cmd -o install.cmd && install.cmd && del install.cmd";
+const AGY_CLI_WIN_CMD_CMD = 'for %I in ("%TEMP%\\agy-cli-%RANDOM%%RANDOM%") do (mkdir %I && (curl -fsSL https://antigravity.google/cli/install.cmd -o "%~I\\install.cmd" && call "%~I\\install.cmd" & rmdir /s /q %I))';
 const AGY_CLI_UNIX_CMD = "curl -fsSL https://antigravity.google/cli/install.sh | bash";
 const subscribeToOrigin = () => () => {};
 const SEGMENT_CLASSES = [styles.seg0, styles.seg1, styles.seg2, styles.seg3, styles.seg4];
@@ -963,7 +963,7 @@ function SharedQuotaPageInner() {
                         className="button small"
                         onClick={() => void copyText(AGY_CLI_WIN_PS_CMD, "Windows PowerShell 安装命令已复制。")}
                       >
-                        复制命令
+                        复制 PowerShell 命令
                       </button>
                     </div>
                     <pre className={styles.cliCmdCode}>{AGY_CLI_WIN_PS_CMD}</pre>
@@ -990,7 +990,7 @@ function SharedQuotaPageInner() {
                         className="button small"
                         onClick={() => void copyText(AGY_CLI_UNIX_CMD, "Linux / macOS 安装命令已复制。")}
                       >
-                        复制命令
+                        复制 Linux / macOS 命令
                       </button>
                     </div>
                     <pre className={styles.cliCmdCode}>{AGY_CLI_UNIX_CMD}</pre>
