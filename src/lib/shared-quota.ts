@@ -131,6 +131,7 @@ const STANDARD_RATES: readonly StandardRate[] = [
   { model: "gemini-4-argon", input: 4, cache: 0.2, output: 20 },
   { model: "gemini-4-neon", input: 3, cache: 0.15, output: 15 },
   { model: "gemini-4-hydrogen", input: 1.5, cache: 0.075, output: 7.5 },
+  { model: "gemini-4-helium", input: 1.5, cache: 0.075, output: 7.5 },
   { model: "gemini-3-pro", input: 2, cache: 0.2, output: 12 },
   { model: "gemini-3-flash", input: 0.5, cache: 0.05, output: 3 },
   { model: "gemini-2.5-pro", input: 1.25, cache: 0.125, output: 10 },
@@ -152,6 +153,7 @@ export function normalizeModelKey(label: string): string {
     const gFlash = raw.match(/gemini[\s-]*(\d+(?:\.\d+)?)[\s-]*flash/i);
     if (gFlash) return `gemini-${gFlash[1]}-flash`;
     if (/hydrogen/i.test(raw)) return "gemini-4-hydrogen";
+    if (/helium/i.test(raw)) return "gemini-4-helium";
     if (/neon/i.test(raw)) return "gemini-4-neon";
     if (/argon/i.test(raw)) return "gemini-4-argon";
     if (/carbon/i.test(raw)) return "gemini-4-carbon";
@@ -173,18 +175,31 @@ export function inferModelPool(modelLabel: string, hasArgonPool = false): ModelP
   return null;
 }
 
-export function resolveStandardRate(modelLabel: string): StandardRate | null {
-  const key = normalizeModelKey(modelLabel);
-  if (!key) return null;
-  const exact = STANDARD_RATES.find((candidate) => candidate.model === key);
-  if (exact) return exact;
-  let best: StandardRate | null = null;
-  for (const candidate of STANDARD_RATES) {
-    if (key.startsWith(`${candidate.model}-`) && (!best || candidate.model.length > best.model.length)) {
-      best = candidate;
-    }
+function standardRateKeyCandidates(key: string): string[] {
+  const keys = [key];
+  if (/^gemini-(carbon|argon|neon|hydrogen|helium)(?=$|-)/.test(key)) {
+    keys.push(key.replace(/^gemini-/, "gemini-4-"));
+  } else if (/^gemini-4-(carbon|argon|neon|hydrogen|helium)(?=$|-)/.test(key)) {
+    keys.push(key.replace(/^gemini-4-/, "gemini-"));
   }
-  return best;
+  return keys;
+}
+
+export function resolveStandardRate(modelLabel: string): StandardRate | null {
+  const rawKey = normalizeModelKey(modelLabel);
+  if (!rawKey) return null;
+  for (const key of standardRateKeyCandidates(rawKey)) {
+    const exact = STANDARD_RATES.find((candidate) => candidate.model === key);
+    if (exact) return exact;
+    let best: StandardRate | null = null;
+    for (const candidate of STANDARD_RATES) {
+      if (key.startsWith(`${candidate.model}-`) && (!best || candidate.model.length > best.model.length)) {
+        best = candidate;
+      }
+    }
+    if (best) return best;
+  }
+  return null;
 }
 
 export function computeCanonicalBucketCostUsd(bucket: Pick<UsageBucketInput, "model" | "inputTokens" | "cacheReadTokens" | "outputTokens" | "costUsd">): number {
