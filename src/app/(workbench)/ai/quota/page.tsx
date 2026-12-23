@@ -43,6 +43,9 @@ interface SharedQuotaPayload {
 }
 
 const ENDPOINT = "/api/shared-quota";
+const AGY_CLI_WIN_PS_CMD = "irm https://antigravity.google/cli/install.ps1 | iex";
+const AGY_CLI_WIN_CMD_CMD = "curl -fsSL https://antigravity.google/cli/install.cmd -o install.cmd && install.cmd && del install.cmd";
+const AGY_CLI_UNIX_CMD = "curl -fsSL https://antigravity.google/cli/install.sh | bash";
 const subscribeToOrigin = () => () => {};
 const SEGMENT_CLASSES = [styles.seg0, styles.seg1, styles.seg2, styles.seg3, styles.seg4];
 
@@ -936,6 +939,85 @@ function SharedQuotaPageInner() {
                   <p>
                     不想装 CLI 又希望纯桌面端自动同步剩余 %，可安装 <code>agy-powertools</code> 并在插件中选择「仅桌面端」，<code>agy-cost</code> 会读取 PowerTools 落盘的额度快照。
                   </p>
+                </div>
+              </div>
+
+              <div className={styles.cliInstallBox}>
+                <div className={styles.cliInstallHead}>
+                  <strong>安装 agy CLI 命令（Windows / Linux / macOS）</strong>
+                  <a
+                    className="button small"
+                    href="https://antigravity.google/docs/getting-started"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <ExternalLink size={13} aria-hidden="true" /> 官方安装文档
+                  </a>
+                </div>
+                <div className={styles.cliInstallGrid}>
+                  <div className={styles.cliCmdCard}>
+                    <div className={styles.cliCmdHead}>
+                      <span>Windows（PowerShell，推荐）</span>
+                      <button
+                        type="button"
+                        className="button small"
+                        onClick={() => void copyText(AGY_CLI_WIN_PS_CMD, "Windows PowerShell 安装命令已复制。")}
+                      >
+                        复制命令
+                      </button>
+                    </div>
+                    <pre className={styles.cliCmdCode}>{AGY_CLI_WIN_PS_CMD}</pre>
+                    <p className={styles.cliCmdHint}>
+                      默认安装到 <code>%LOCALAPPDATA%\agy\bin</code>。若使用 CMD 可执行：
+                      {" "}
+                      <code>{AGY_CLI_WIN_CMD_CMD}</code>
+                      {" "}
+                      <button
+                        type="button"
+                        className="button small"
+                        style={{ padding: "1px 7px", marginLeft: 4 }}
+                        onClick={() => void copyText(AGY_CLI_WIN_CMD_CMD, "Windows CMD 安装命令已复制。")}
+                      >
+                        复制 CMD
+                      </button>
+                    </p>
+                  </div>
+                  <div className={styles.cliCmdCard}>
+                    <div className={styles.cliCmdHead}>
+                      <span>Linux / macOS（终端）</span>
+                      <button
+                        type="button"
+                        className="button small"
+                        onClick={() => void copyText(AGY_CLI_UNIX_CMD, "Linux / macOS 安装命令已复制。")}
+                      >
+                        复制命令
+                      </button>
+                    </div>
+                    <pre className={styles.cliCmdCode}>{AGY_CLI_UNIX_CMD}</pre>
+                    <p className={styles.cliCmdHint}>
+                      默认安装到 <code>~/.local/bin/agy</code>，安装完成后重开终端使 PATH 生效。
+                    </p>
+                  </div>
+                </div>
+                <div className={styles.cliPostSteps}>
+                  <span>
+                    <strong>安装后（新开终端执行一次）：</strong>
+                    运行 <code>agy login</code> 登录与桌面端同一套餐账号，再运行 <code>agy usage</code> 确认能看到剩余额度即可关闭终端（之后平时照常只用桌面端，无需再用 CLI；后续升级运行 <code>agy update</code>）。
+                  </span>
+                  <button
+                    type="button"
+                    className="button small"
+                    onClick={() => void copyText("agy login", "已复制 agy login")}
+                  >
+                    复制 agy login
+                  </button>
+                  <button
+                    type="button"
+                    className="button small"
+                    onClick={() => void copyText("agy usage", "已复制 agy usage")}
+                  >
+                    复制 agy usage
+                  </button>
                 </div>
               </div>
             </div>
