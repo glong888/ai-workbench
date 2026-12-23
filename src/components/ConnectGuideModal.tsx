@@ -805,7 +805,7 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
                 <span className="tag cyan">剩余额度仅本人可见</span>
               </div>
               <p className={styles.itemMuted}>
-                在 Antigravity「费用对账」中配对 <code>agy-cost</code>，可自动同步本机用量和等效花费。已登录同一账号的 agy CLI 1.5.22+ 可直接查询官方提供的额度窗口，PowerTools 和状态栏快照也可作为备用来源。
+                在 Antigravity「费用对账」中配对 <code>agy-cost</code>，即可自动同步本机用量和等效花费。只用桌面端的个人独享用户，推荐同时安装 <code>agy</code> CLI 1.5.22+ 并登录同一账号（平时照常只用桌面端），即可免 PowerTools 自动同步官方剩余百分比；也可使用 PowerTools 或网页手动校准。
                 请求数与 Tokens 计入团队排行，等效花费可在个人设置中隐藏。
               </p>
               <div>

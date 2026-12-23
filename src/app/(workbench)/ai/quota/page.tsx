@@ -698,7 +698,7 @@ function SharedQuotaPageInner() {
               <div>
                 <h2 id="shared-quota-sync-heading">本机自动上报与配对（仅本人密钥）</h2>
                 <p className="resource-sub">
-                  在 Antigravity「费用对账」中配对 <code>agy-cost</code>，默认每 5 分钟同步用量。已登录同一套餐的 agy CLI 1.5.22+ 可直接查询官方额度，无需 PowerTools。官方只返回周额度时，5 小时窗口保持未知。
+                  在 Antigravity「费用对账」中配对 <code>agy-cost</code>，默认每 5 分钟同步本机用量与花费。个人独享的桌面端用户建议同时安装 <code>agy</code> CLI 1.5.22+ 并登录同一账号，即可免 PowerTools 自动同步官方剩余百分比（平时照常只用桌面端）；官方只返回周额度时，5 小时窗口保持未知。
                 </p>
               </div>
               <a className="button small primary" href={`${ENDPOINT}/download?package=agy-cost`}>
@@ -809,7 +809,7 @@ function SharedQuotaPageInner() {
                     </a>
                   </div>
                   <p className="secondary-text" style={{ margin: 0, fontSize: 12.5 }}>
-                    请确认 CLI 登录的是要同步的账号。也可选择仅桌面端，读取 PowerTools 当前账号快照。Windows 用 DPAPI 保存上传密钥。迁移时会沿用同站设备标识，确认额度生效后再清理旧任务。关闭 Antigravity 后仍需上报时，可运行 <code>agy-cost --install-schedule</code>。
+                    上报统计范围建议保持默认「桌面端 + CLI」，并确认 CLI 登录的是同一套餐账号（选择「仅桌面端」时会改读 PowerTools 快照）。Windows 用 DPAPI 保存上传密钥；迁移时会沿用同站设备标识，确认额度生效后再清理旧任务。关闭 Antigravity 后仍需上报时，可运行 <code>agy-cost --install-schedule</code>。
                   </p>
                 </div>
 
@@ -890,6 +890,53 @@ function SharedQuotaPageInner() {
                     </details>
                   </div>
                 </details>
+              </div>
+            </div>
+
+            <div className={styles.cliGuideBox} aria-labelledby="desktop-cli-guide-heading">
+              <div className={styles.cliGuideHead}>
+                <h3 id="desktop-cli-guide-heading">只用 Antigravity 桌面端，要不要安装 agy CLI？</h3>
+                <p>
+                  Antigravity 桌面端不会将剩余额度百分比写入本地磁盘，<code>agy-cost</code> 始终可自动统计 Token 与等效花费；是否需要装 CLI 取决于「5 小时 / 周剩余 %」的同步方式（目前大多数成员为个人独享，推荐一并下载 CLI）：
+                </p>
+              </div>
+              <div className={styles.cliGuideGrid}>
+                <div className={`${styles.cliGuideItem} ${styles.cliGuideItemRecommended}`}>
+                  <div className={styles.cliGuideItemHead}>
+                    <strong>1. 个人独享 · 自动同步剩余 %（推荐）</strong>
+                    <span className="tag cyan">推荐装 CLI</span>
+                  </div>
+                  <p>
+                    下载并安装一次 <strong>agy CLI（1.5.22+）</strong> 并登录同一套餐账号即可，<strong>平时照常只用桌面端干活，无需改用终端</strong>。插件内保持默认「桌面端 + CLI」，后台会自动调 <code>agy usage --json</code> 同步官方剩余 %，无需安装 PowerTools。
+                  </p>
+                </div>
+                <div className={styles.cliGuideItem}>
+                  <div className={styles.cliGuideItemHead}>
+                    <strong>2. 多人共享同一个套餐池</strong>
+                    <span className="tag">免装 CLI</span>
+                  </div>
+                  <p>
+                    只要池内<strong>任意 1 位成员</strong>的电脑能上报官方剩余 %，全池进度条即自动同步；其他只用桌面端的成员只需安装 <code>agy-cost</code> 上报自己的 Token 和费用，无需装 CLI 或 PowerTools。
+                  </p>
+                </div>
+                <div className={styles.cliGuideItem}>
+                  <div className={styles.cliGuideItemHead}>
+                    <strong>3. 个人独享 · 接受手动校准</strong>
+                    <span className="tag">免装 CLI</span>
+                  </div>
+                  <p>
+                    只装 <code>agy-cost</code> 照常自动统计本机 Token、请求数与等效花费；5 小时 / 周剩余 % 在上方卡片右上角点<strong>「校准」</strong>手动填入即可。
+                  </p>
+                </div>
+                <div className={styles.cliGuideItem}>
+                  <div className={styles.cliGuideItemHead}>
+                    <strong>4. 个人独享 · 不装 CLI 但要自动同步</strong>
+                    <span className="tag">需 PowerTools</span>
+                  </div>
+                  <p>
+                    不想装 CLI 又希望纯桌面端自动同步剩余 %，可安装 <code>agy-powertools</code> 并在插件中选择「仅桌面端」，<code>agy-cost</code> 会读取 PowerTools 落盘的额度快照。
+                  </p>
+                </div>
               </div>
             </div>
           </section>
