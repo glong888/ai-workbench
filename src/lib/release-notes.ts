@@ -8,6 +8,16 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 41,
+    version: "0.1.41",
+    publishedAt: "2026-12-23T11:59:27+08:00",
+    title: "修复新版 Gemini/Helium 计价并升级 agy-cost 1.4.1",
+    changes: [
+      { title: "补齐新版 Gemini 与 Helium 计价", description: "兼容新版 agy CLI 去掉模型名中「4」后的名称（Gemini Neon / Carbon / Argon / Hydrogen）及新增的 Gemini Helium，修复本轮等效消耗显示为 $0.00 的问题。服务端也会自动按标准价重算上报桶。" },
+      { title: "agy-cost 1.4.1 独立额度查询更稳定", description: "在「账户与用量 → Gemini 额度」下载新版 agy-cost 1.4.1 插件包（无需安装 PowerTools，直接调用已登录的 agy CLI 查询剩余额度），将官方 CLI 查询超时放宽至 30 秒，减少高延迟代理下的误报失败。" },
+    ],
+  },
+  {
     id: 40,
     version: "0.1.40",
     publishedAt: "2026-12-22T20:43:55+08:00",
