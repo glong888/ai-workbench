@@ -34,6 +34,8 @@ npm test
 npm run build
 ```
 
+测试中的备份与恢复用例需要系统安装 `sqlite3` 命令。发起 PR 后，GitHub Actions 会自动运行以上四项检查。
+
 ### 3. 提交并推送你的分支到 GitHub
 
 ```bash

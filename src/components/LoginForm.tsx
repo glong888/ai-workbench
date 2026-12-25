@@ -138,7 +138,7 @@ export function LoginForm({
       });
       setLoginCooldown(res.cooldownSeconds ?? 60);
       setLoginCodeNotice(res.message || "验证码已发送，请在 10 分钟内输入");
-      toast.success("验证码已发送");
+      toast.success("请求已提交，请查收邮箱");
     } catch (cause) {
       setError(parseError(cause).message);
     } finally {

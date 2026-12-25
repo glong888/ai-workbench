@@ -495,4 +495,31 @@ describe("Worker loop reliability, ordering, recovery, and pruning", () => {
       expect(db.prepare("SELECT balance_quota FROM usage_samples WHERE account_id = ?").get(account.id)?.balance_quota).toBe(90);
     });
   });
+
+  it("serves manual refreshes while an automatic sync is still running", async () => {
+    const slow = inWorkspace(1, () => createAccount({ name: "Slow", kind: "relay", adapter: "newapi", baseUrl: "https://a.example", credential: "secret-a" }));
+    const wanted = inWorkspace(2, () => createAccount({ name: "Wanted", kind: "relay", adapter: "newapi", baseUrl: "https://b.example", credential: "secret-b" }));
+    let finishSlow = () => {};
+    const slowSync = new Promise<void>((resolve) => { finishSlow = resolve; });
+    const events: string[] = [];
+    const loop = createWorkerLoop({
+      sync: async (accountId, trigger) => {
+        events.push(`w${workspaceId()}:${accountId}:${trigger}`);
+        if (workspaceId() === 1 && trigger === "worker") await slowSync;
+        return { status: "ok", message: "ok" };
+      },
+      now: () => 1_700_000_000_000,
+    });
+
+    const tick = loop.tick();
+    await vi.waitFor(() => expect(events).toEqual([`w1:${slow.id}:worker`]));
+    const request = inWorkspace(2, () => queueSyncRequest(wanted.id));
+    await Promise.all([loop.drainRequests(), loop.drainRequests()]);
+    expect(inWorkspace(2, () => latestSyncRequest(request))).toMatchObject({ status: "done" });
+
+    finishSlow();
+    await tick;
+    // The refreshed account is not synced a second time by the tick that was already running.
+    expect(events).toEqual([`w1:${slow.id}:worker`, `w2:${wanted.id}:manual`]);
+  });
 });

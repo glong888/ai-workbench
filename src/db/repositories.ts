@@ -334,9 +334,16 @@ export function clearCodexUsage(accountId: number): void {
   db().prepare("DELETE FROM codex_usage WHERE account_id = ?").run(accountId);
 }
 
+// A sample from before a long sync gap would charge several days of usage to today.
+const BASELINE_GRACE_MS = 6 * 60 * 60_000;
+
 export function dailyUsageBaseline(accountId: number, date: string): { balanceQuota: number | null; usedQuota: number | null } | null {
-  const start = new Date(localDayStartUnix(date) * 1000).toISOString();
-  const row = db().prepare("SELECT balance_quota, used_quota FROM usage_samples WHERE account_id = ? AND sampled_at < ? ORDER BY sampled_at DESC, id DESC LIMIT 1").get(accountId, start) as Row | undefined;
+  const startMs = localDayStartUnix(date) * 1000;
+  const start = new Date(startMs).toISOString();
+  const oldest = new Date(startMs - getSyncIntervalMinutes() * 60_000 - BASELINE_GRACE_MS).toISOString();
+  const row = (db().prepare("SELECT balance_quota, used_quota FROM usage_samples WHERE account_id = ? AND sampled_at < ? AND sampled_at >= ? ORDER BY sampled_at DESC, id DESC LIMIT 1").get(accountId, start, oldest)
+    // After a gap, count from today's first sample instead.
+    ?? db().prepare("SELECT balance_quota, used_quota FROM usage_samples WHERE account_id = ? AND sampled_at >= ? ORDER BY sampled_at, id LIMIT 1").get(accountId, start)) as Row | undefined;
   return row ? {
     balanceQuota: row.balance_quota == null ? null : Number(row.balance_quota),
     usedQuota: row.used_quota == null ? null : Number(row.used_quota),

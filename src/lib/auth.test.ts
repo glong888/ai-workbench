@@ -621,7 +621,10 @@ it("lets members manage their own avatar and notification email without exposing
   expect((await upload(owner, image, "https://example.test")).status).toBe(403);
   expect((await upload(owner, "data:image/svg+xml;base64,PHN2Zy8+")).status).toBe(400);
   expect((await upload(owner, "data:image/png;base64,aW52YWxpZA==")).status).toBe(400);
-  expect((await upload(owner, image)).status).toBe(200);
+  const uploaded = await upload(owner, image);
+  expect(uploaded.status).toBe(200);
+  const stored = (await uploaded.json()).avatarData as string;
+  expect(stored).toMatch(/^data:image\/webp;base64,/);
   expect((await patch(owner, { notificationEmail: ` ${email} `, userId: guestId })).status).toBe(200);
   expect((await patch(owner, { teamAlias: "星河" })).status).toBe(200);
   expect(getNotificationEmail(1)).toBe(email);
@@ -629,7 +632,7 @@ it("lets members manage their own avatar and notification email without exposing
 
   const own = await profile(request("/api/profile", { cookie: owner }));
   expect(own.headers.get("cache-control")).toBe("private, no-store");
-  expect(await own.json()).toMatchObject({ profile: { username: "owner", teamAlias: "星河", avatarData: image, notificationEmail: email } });
+  expect(await own.json()).toMatchObject({ profile: { username: "owner", teamAlias: "星河", avatarData: stored, notificationEmail: email } });
   expect(await (await profile(request("/api/profile", { cookie: guest }))).json()).toMatchObject({ profile: { avatarData: null, notificationEmail: "" } });
   const team = await (await teamUsage(request("/api/team-usage", { cookie: guest }))).json();
   expect(team.users[0]).toMatchObject({ userId: 1, avatarUrl: expect.stringMatching(/^\/api\/users\/1\/avatar\?v=[a-f0-9]{24}$/) });
@@ -638,14 +641,14 @@ it("lets members manage their own avatar and notification email without exposing
   const context = { params: Promise.resolve({ id: "1" }) };
   const avatar = await readAvatar(request(imageUrl, { cookie: guest }), context);
   expect(avatar.headers.get("cache-control")).toBe("private, no-cache");
-  expect(avatar.headers.get("content-type")).toBe("image/png");
-  expect(Buffer.from(await avatar.arrayBuffer()).toString("base64")).toBe(image.split(",")[1]);
+  expect(avatar.headers.get("content-type")).toBe("image/webp");
+  expect(Buffer.from(await avatar.arrayBuffer()).toString("base64")).toBe(stored.split(",")[1]);
   const revalidate = request(imageUrl, { cookie: guest });
   revalidate.headers.set("if-none-match", avatar.headers.get("etag")!);
   expect((await readAvatar(revalidate, context)).status).toBe(304);
   expect((await readAvatar(request(imageUrl), context)).status).toBe(401);
   expect(team.users[0]).not.toHaveProperty("notificationEmail");
-  expect(await (await readAvatar(request("/api/users/1/avatar", { cookie: guest }), { params: Promise.resolve({ id: "1" }) })).json()).toEqual({ avatarData: image, isDefault: false });
+  expect(await (await readAvatar(request("/api/users/1/avatar", { cookie: guest }), { params: Promise.resolve({ id: "1" }) })).json()).toEqual({ avatarData: stored, isDefault: false });
 
   expect((await upload(owner, null)).status).toBe(200);
   expect((await readAvatar(revalidate, context)).status).toBe(404);

@@ -2,6 +2,17 @@
 
 本文档列出了17项改进中剩余需要完成的工作。所有基础设施、组件、工具和CSS已100%完成，剩余主要是应用到各个页面的工作。
 
+## 📌 现状核对（2026-12-25）
+
+下文写于 12 月 5 日，部分内容已过时，以本节为准。
+
+- **已完成**：`Ctrl/Cmd + K` 命令面板由 `src/components/AppShell.tsx` 与 `CommandPalette.tsx` 实现，未使用 `use-keyboard.ts`。主题可在个人设置中切换（经典、黑色橙红、蓝天液态玻璃），见 `src/lib/theme.ts`，第 15 项的 `ThemeToggle` 方案不再适用。经典主题的深浅色仍只跟随系统。
+- **已写好、尚未接入页面**：`ConfirmDialog.tsx`、`EmptyState.tsx`、`TrendIndicator.tsx`（位于 `src/components/`），`form-hooks.ts`、`format.ts`、`performance.ts`、`use-auto-refresh.ts`、`use-keyboard.ts`（位于 `src/lib/`）。计划用于后续改进，请保留。
+- **Toast**：财务页也已接入。首页、`ai/page.tsx` 与 `ai/usage/page.tsx` 仍使用旧的提示写法。
+- **骨架屏**：目前仍只有首页使用。
+
+---
+
 ## ✅ 已完全完成的项目（4项）
 
 ### 6. 动画和微交互 - 100%

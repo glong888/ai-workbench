@@ -346,4 +346,46 @@ describe("site-ai config, quota, and cache", () => {
     expect(r3.data.headline).toBe("fresh-bypass");
     expect(readUserDailyAiCalls(2)).toBe(3);
   });
+
+  it("reserves quota before dispatch so parallel or unusable replies cannot exceed the paid limit", async () => {
+    saveSiteAiConfig(1, {
+      enabled: true,
+      baseUrl: "https://relay.example.com/v1",
+      apiKey: "sk-test-parallel-01",
+      model: "test-model",
+      dailyUserLimit: 2,
+    });
+    const schema = z.object({ headline: z.string() });
+    let paid = 0;
+    const call = (userId: number, content: string) => callSiteAiJson({
+      userId,
+      feature: "extract",
+      systemPrompt: "sys",
+      userPrompt: "u",
+      schema,
+      fetchImpl: async () => {
+        paid += 1;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return {
+          status: 200,
+          text: JSON.stringify({ choices: [{ message: { content } }], usage: { prompt_tokens: 100, completion_tokens: 10 } }),
+        };
+      },
+    });
+
+    const parallel = await Promise.allSettled(Array.from({ length: 10 }, () => call(2, "{\"headline\":\"ok\"}")));
+    expect(parallel.filter(({ status }) => status === "fulfilled")).toHaveLength(2);
+    expect(paid).toBe(2);
+    expect(readUserDailyAiCalls(2)).toBe(2);
+
+    // Unusable and empty replies are billed upstream, so each request keeps its slot (one retry allowed).
+    for (const [userId, content] of [[3, "not json"], [4, ""]] as const) {
+      paid = 0;
+      const failing = await Promise.allSettled(Array.from({ length: 10 }, () => call(userId, content)));
+      expect(failing.every(({ status }) => status === "rejected")).toBe(true);
+      expect(paid).toBe(4);
+      expect(readUserDailyAiCalls(userId)).toBe(2);
+    }
+    expect(readTodaySiteAiSummary()).toMatchObject({ totalCalls: 6, inputTokens: 1000, outputTokens: 100 });
+  });
 });

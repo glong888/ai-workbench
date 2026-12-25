@@ -73,6 +73,7 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
   let recoveredPendingChampion = false;
   const exhaustedChampionDates = new Set<string>();
   let tickRunning = false;
+  let draining: Promise<void> | null = null;
 
   const syncKey = (accountId: number) => `${workspaceId()}:${accountId}`;
 
@@ -166,32 +167,47 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
     return [...new Set([1, ...workspaceIds()])].filter((id) => inWorkspace(id, () => hasWorkspaceDb()));
   }
 
+  // Both passes can reach a workspace first, so recovery must run once before any sync there.
+  function recoverInterrupted(id: number): void {
+    if (initialized.has(id)) return;
+    requeueInterruptedSyncRequests();
+    failInterruptedSyncRuns();
+    initialized.add(id);
+  }
+
+  async function drainAllWorkspaces(): Promise<void> {
+    for (const id of activeWorkspaceIds()) {
+      if (isShuttingDown()) break;
+      try {
+        await inWorkspace(id, async () => {
+          recoverInterrupted(id);
+          await processRequests();
+        });
+      } catch (error) {
+        onError(`worker workspace ${id} manual requests failed`, error);
+      }
+    }
+  }
+
+  /** Handles manual refreshes. Safe to call while a tick is busy; per-account locks prevent double syncs. */
+  function drainRequests(): Promise<void> {
+    if (isShuttingDown()) return Promise.resolve();
+    draining ??= drainAllWorkspaces().finally(() => { draining = null; });
+    return draining;
+  }
+
   async function tick(): Promise<void> {
     if (tickRunning || isShuttingDown()) return;
     tickRunning = true;
     try {
-      const ids = activeWorkspaceIds();
       // Pass 1: recover interrupted state and drain manual refresh queues across all workspaces first.
-      for (const id of ids) {
-        if (isShuttingDown()) break;
-        try {
-          await inWorkspace(id, async () => {
-            if (!initialized.has(id)) {
-              requeueInterruptedSyncRequests();
-              failInterruptedSyncRuns();
-              initialized.add(id);
-            }
-            await processRequests();
-          });
-        } catch (error) {
-          onError(`worker workspace ${id} manual requests failed`, error);
-        }
-      }
+      await drainRequests();
       // Pass 2: run periodic automatic syncs and daily history pruning.
-      for (const id of ids) {
+      for (const id of activeWorkspaceIds()) {
         if (isShuttingDown()) break;
         try {
           await inWorkspace(id, async () => {
+            recoverInterrupted(id);
             await processAutomaticSync();
             const currentNow = now();
             if (currentNow - (lastPrunedAt.get(id) ?? 0) >= PRUNE_INTERVAL_MS) {
@@ -311,5 +327,5 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
     }
   }
 
-  return { tick };
+  return { tick, drainRequests };
 }

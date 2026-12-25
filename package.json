@@ -18,7 +18,8 @@
     "keygen": "tsx scripts/keygen.ts",
     "key:rotate": "node --env-file-if-exists=.env.local --import=tsx scripts/rotate-key.ts",
     "setup": "tsx scripts/setup.ts",
-    "db:migrate": "tsx scripts/migrate.ts"
+    "db:migrate": "tsx scripts/migrate.ts",
+    "avatar:clean": "node --env-file-if-exists=.env.local --import=tsx scripts/clean-avatars.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
@@ -30,7 +31,7 @@
     "nodemailer": "^10.6.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "resend": "^4.8.0",
+    "resend": "^6.51.2",
     "sharp": "^0.35.5",
     "tsx": "^4.20.6",
     "undici": "^8.12.4",

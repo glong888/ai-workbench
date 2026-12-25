@@ -7,10 +7,10 @@ import type { z } from "zod";
 import {
   consumeSiteAiQuota,
   readSiteAiCache,
-  readTodaySiteAiSummary,
   readUserDailyAiCalls,
   readUserDailySkillCompareCalls,
   recordSiteAiTokens,
+  releaseSiteAiQuota,
   reserveSkillCompareQuota,
   resolveSiteAiConfig,
   SKILL_COMPARE_DAILY_LIMIT,
@@ -27,12 +27,15 @@ import { todayInTimezone } from "@/lib/time";
 export class SiteAiError extends Error {
   status: number;
   code: "disabled" | "quota" | "upstream" | "parse" | "config";
+  /** Set when the upstream completed (and billed) the request but the reply was unusable. */
+  usage?: { inputTokens: number; outputTokens: number };
 
-  constructor(message: string, status: number, code: SiteAiError["code"]) {
+  constructor(message: string, status: number, code: SiteAiError["code"], usage?: SiteAiError["usage"]) {
     super(message);
     this.name = "SiteAiError";
     this.status = status;
     this.code = code;
+    this.usage = usage;
   }
 }
 
@@ -284,17 +287,14 @@ async function requestChatCompletion(
   }
 
   const { content, finishReason } = readMessageContent(parsed);
+  const inputTokens = Number(parsed.usage?.prompt_tokens ?? 0);
+  const outputTokens = Number(parsed.usage?.completion_tokens ?? 0);
   if (!content) {
     const hint = finishReason === "length" ? "AI 思考过程耗尽输出长度，正在重试" : "AI 接口未返回有效文本内容";
-    throw new SiteAiError(hint, 502, "upstream");
+    throw new SiteAiError(hint, 502, "upstream", { inputTokens, outputTokens });
   }
 
-  return {
-    content,
-    finishReason,
-    inputTokens: Number(parsed.usage?.prompt_tokens ?? 0),
-    outputTokens: Number(parsed.usage?.completion_tokens ?? 0),
-  };
+  return { content, finishReason, inputTokens, outputTokens };
 }
 
 export interface CallSiteAiJsonOptions<T> {
@@ -355,73 +355,80 @@ export async function callSiteAiJson<T>(options: CallSiteAiJsonOptions<T>): Prom
     }
   }
 
-  const usedBefore = isSystem
-    ? (readTodaySiteAiSummary().byFeature[options.feature]?.calls ?? 0)
-    : readUserDailyAiCalls(options.userId);
-  if (usedBefore >= dailyLimit) {
+  // Reserve before dispatching so parallel requests cannot all pass the same check.
+  const usageDate = todayInTimezone();
+  const quota = consumeSiteAiQuota(options.userId, options.feature, dailyLimit, usageDate);
+  if (!quota.allowed) {
     throw new SiteAiError(`今日站点 AI 使用次数已达上限（${dailyLimit} 次/天），请明天再试`, 429, "quota");
   }
 
   const baseMaxTokens = options.maxTokens ?? 1400;
   const baseTemp = options.temperature ?? 0.3;
   let validatedData: T | null = null;
+  let billed = false;
   let totalInputTokens = 0;
   let totalOutputTokens = 0;
   let lastError: unknown = null;
 
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const retryNote = attempt === 1
-      ? "\n\n【重要提醒】上一次输出未通过 JSON 校验或被截断。请不要输出任何思考过程、前缀说明或 Markdown 代码块，严格只输出一个简明完整的合法 JSON 对象。"
-      : "";
-    try {
-      const completion = await requestChatCompletion(
-        config,
-        [
-          { role: "system", content: `${options.systemPrompt}${retryNote}` },
-          { role: "user", content: options.userPrompt },
-        ],
-        attempt === 0 ? baseMaxTokens : Math.min(4000, Math.round(baseMaxTokens * 1.4)),
-        attempt === 0 ? baseTemp : Math.min(baseTemp, 0.15),
-        options.fetchImpl,
-        { jsonMode: attempt === 0 },
-      );
-
-      totalInputTokens += completion.inputTokens;
-      totalOutputTokens += completion.outputTokens;
-
-      let rawJson: unknown;
+  try {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const retryNote = attempt === 1
+        ? "\n\n【重要提醒】上一次输出未通过 JSON 校验或被截断。请不要输出任何思考过程、前缀说明或 Markdown 代码块，严格只输出一个简明完整的合法 JSON 对象。"
+        : "";
       try {
-        rawJson = extractJsonFromModelText(completion.content);
-      } catch {
-        throw new SiteAiError("AI 返回结果格式异常，请稍后重试", 502, "parse");
-      }
+        const completion = await requestChatCompletion(
+          config,
+          [
+            { role: "system", content: `${options.systemPrompt}${retryNote}` },
+            { role: "user", content: options.userPrompt },
+          ],
+          attempt === 0 ? baseMaxTokens : Math.min(4000, Math.round(baseMaxTokens * 1.4)),
+          attempt === 0 ? baseTemp : Math.min(baseTemp, 0.15),
+          options.fetchImpl,
+          { jsonMode: attempt === 0 },
+        );
 
-      const candidate = options.normalize ? options.normalize(rawJson) : rawJson;
-      const validated = options.schema.safeParse(candidate);
-      if (!validated.success) {
-        throw new SiteAiError("AI 返回字段不完整，请稍后重试", 502, "parse");
-      }
+        billed = true;
+        totalInputTokens += completion.inputTokens;
+        totalOutputTokens += completion.outputTokens;
 
-      validatedData = validated.data;
-      break;
-    } catch (error) {
-      lastError = error;
-      if (attempt === 0 && shouldRetrySiteAiError(error)) {
-        continue;
+        let rawJson: unknown;
+        try {
+          rawJson = extractJsonFromModelText(completion.content);
+        } catch {
+          throw new SiteAiError("AI 返回结果格式异常，请稍后重试", 502, "parse");
+        }
+
+        const candidate = options.normalize ? options.normalize(rawJson) : rawJson;
+        const validated = options.schema.safeParse(candidate);
+        if (!validated.success) {
+          throw new SiteAiError("AI 返回字段不完整，请稍后重试", 502, "parse");
+        }
+
+        validatedData = validated.data;
+        break;
+      } catch (error) {
+        lastError = error;
+        if (error instanceof SiteAiError && error.usage) {
+          billed = true;
+          totalInputTokens += error.usage.inputTokens;
+          totalOutputTokens += error.usage.outputTokens;
+        }
+        if (attempt === 0 && shouldRetrySiteAiError(error)) {
+          continue;
+        }
+        throw error;
       }
-      throw error;
     }
-  }
 
-  if (validatedData === null) {
-    throw lastError instanceof Error ? lastError : new SiteAiError("AI 返回结果异常，请稍后重试", 502, "parse");
+    if (validatedData === null) {
+      throw lastError instanceof Error ? lastError : new SiteAiError("AI 返回结果异常，请稍后重试", 502, "parse");
+    }
+  } finally {
+    // Unusable replies still cost money and keep the reservation. Outages do not.
+    if (billed) recordSiteAiTokens(options.userId, options.feature, totalInputTokens, totalOutputTokens, usageDate);
+    else releaseSiteAiQuota(options.userId, options.feature, usageDate);
   }
-
-  const quota = consumeSiteAiQuota(options.userId, options.feature, dailyLimit);
-  if (!quota.allowed) {
-    throw new SiteAiError(`今日站点 AI 使用次数已达上限（${dailyLimit} 次/天），请明天再试`, 429, "quota");
-  }
-  recordSiteAiTokens(options.userId, options.feature, totalInputTokens, totalOutputTokens);
 
   const createdAt = new Date(nowMs).toISOString();
   if (options.cacheKey && options.cacheTtlMs) {

@@ -367,6 +367,15 @@ export function consumeSiteAiQuota(
   }
 }
 
+/** Returns a reserved call when the upstream never delivered a billable completion. */
+export function releaseSiteAiQuota(userId: number, feature: SiteAiFeature, date: string): void {
+  const targetUser = feature === "news_summary" ? 0 : userId;
+  getIdentityDb().prepare(`
+    UPDATE site_ai_usage SET calls = MAX(0, calls - 1), updated_at = ?
+    WHERE user_id = ? AND usage_date = ? AND feature = ?
+  `).run(nowIso(), targetUser, date, feature);
+}
+
 export function recordSiteAiTokens(
   userId: number,
   feature: SiteAiFeature,
