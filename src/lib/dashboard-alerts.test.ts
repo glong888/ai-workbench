@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { dashboardAlerts, upcomingRenewals } from "./dashboard-alerts";
-import { minorToCost, summarizeBill, type MonthBill } from "./finance";
+import { nextRenewal, minorToCost, summarizeBill, type MonthBill } from "./finance";
 import { emptyResources } from "./resources";
 import { STALE_MEMBER_MS, type HomeSharedQuotaSummary } from "./shared-quota";
 import type { Account, Subscription } from "./types";
@@ -74,4 +74,13 @@ it("orders the next fourteen days across years and only alerts within three days
   expect(items.map(({ id }) => id)).toEqual([1, 3, 9]);
   expect(dashboardAlerts(emptyResources, now, bill, items).map(({ detail }) => detail)).toEqual(["今天自动续费", "3 天后到期"]);
   expect(dashboardAlerts(emptyResources, now, null, items)).toEqual([]);
+});
+
+it("projects successive renewal dates from the original monthly or yearly anchor", () => {
+  const plan = { autoRenew: true, billingCycle: "monthly", renewDate: "2026-01-31" };
+  expect(nextRenewal(plan, "2026-02-10")).toBe("2026-02-28");
+  expect(nextRenewal(plan, "2026-03-01")).toBe("2026-03-31");
+  expect(nextRenewal({ ...plan, billingCycle: "yearly", renewDate: "2024-02-29" }, "2027-03-01")).toBe("2028-02-29");
+  expect(nextRenewal({ ...plan, autoRenew: false }, "2026-02-10")).toBe(plan.renewDate);
+  expect(nextRenewal({ ...plan, billingCycle: "custom" }, "2026-02-10")).toBe(plan.renewDate);
 });

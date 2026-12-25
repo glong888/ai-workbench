@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { Compass, CalendarRange, Plus, RotateCcw } from "lucide-react";
-import { apiRequest } from "@/components/ClientPage";
+import { apiRequest, useCreateRequest } from "@/components/ClientPage";
 import { ConnectGuideModal } from "@/components/ConnectGuideModal";
 import { amountMask, useAmountsHidden } from "@/components/HomePrivacy";
 import { Modal } from "@/components/Modal";
@@ -14,6 +14,7 @@ import {
   estimateMonthlySubscriptionsCny,
   formatMoneyDisplay,
   minorToCost,
+  nextRenewal,
   parseMinor,
   subscriptionHasEnded,
   toCnyRate,
@@ -64,6 +65,7 @@ export function SubscriptionsPanel({ catalog, today, month, bill, loading, onCha
   onDeletePayment: (entry: CashEntry) => void;
   paymentPending: boolean;
 }) {
+  const create = useCreateRequest();
   const [editor, setEditor] = useState<Subscription | "new" | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
   const [guideToast, setGuideToast] = useState("");
@@ -81,7 +83,11 @@ export function SubscriptionsPanel({ catalog, today, month, bill, loading, onCha
   const hasEnded = (item: Subscription) => Boolean(today && subscriptionHasEnded(item, today));
   const activeCount = unarchived.filter((item) => !hasEnded(item)).length;
   const dueBefore = today && shiftUsageDate(today, 14);
-  const isDue = (item: Subscription) => Boolean(today && dueBefore && !item.archivedAt && item.renewDate && item.renewDate >= today && item.renewDate <= dueBefore);
+  const renewal = (item: Subscription) => today && !item.archivedAt ? nextRenewal(item, today) : item.renewDate;
+  const isDue = (item: Subscription) => {
+    const date = renewal(item);
+    return Boolean(today && dueBefore && !item.archivedAt && date && date >= today && date <= dueBefore);
+  };
   const dueList = unarchived.filter(isDue);
   const list = scope === "archived" ? archived : scope === "due" ? dueList : [...unarchived, ...archived];
   const monthlyEstimate = today ? estimateMonthlySubscriptionsCny(unarchived, today) : null;
@@ -94,7 +100,8 @@ export function SubscriptionsPanel({ catalog, today, month, bill, loading, onCha
     setSaving(true);
     setError("");
     try {
-      await apiRequest(`/api/subscriptions${id === undefined ? "" : `/${id}`}${suffix}`, {
+      if (method === "POST" && body) await create("/api/subscriptions", body);
+      else await apiRequest(`/api/subscriptions${id === undefined ? "" : `/${id}`}${suffix}`, {
         method,
         body: body ? JSON.stringify(body) : undefined,
       });
@@ -114,6 +121,7 @@ export function SubscriptionsPanel({ catalog, today, month, bill, loading, onCha
     try {
       void write(editing ? "PATCH" : "POST", editing?.id, {
         name: value("name"),
+        billingStart: editing ? undefined : value("billingStart") || undefined,
         priceMinor: amount === "" ? null : parseMinor(amount),
         currency: value("currency") || "CNY",
         billingCycle: value("cycle"),
@@ -128,6 +136,10 @@ export function SubscriptionsPanel({ catalog, today, month, bill, loading, onCha
   }
 
   function open(next: Subscription | "new") {
+    if (hidden && next !== "new" && next.priceMinor != null) {
+      setError("请先点击顶部眼睛显示金额，再编辑已有订阅。");
+      return;
+    }
     setError("");
     setPresetDraft(null);
     setPresetFormKey((k) => k + 1);
@@ -145,7 +157,7 @@ export function SubscriptionsPanel({ catalog, today, month, bill, loading, onCha
 
   return <section id="subscriptions" className="panel ledger-panel subscription-ledger" aria-labelledby="subscriptions-heading">
     <div className="panel-header" id="bill-details">
-      <div><h2 id="subscriptions-heading"><CalendarRange size={19} aria-hidden="true" />订阅与月度明细</h2>{month && <p>{month} 账期</p>}</div>
+      <div><h2 id="subscriptions-heading"><CalendarRange size={19} aria-hidden="true" />订阅与月度明细</h2>{month && <p>{month} 账期 · 订阅状态为当前状态，分摊和实付按所选月份展示</p>}</div>
       <div className="finance-toolbar">
         <button type="button" className="button small primary" disabled={!catalog || saving} onClick={() => open("new")}>
           <Plus size={14} aria-hidden="true" />
@@ -163,7 +175,7 @@ export function SubscriptionsPanel({ catalog, today, month, bill, loading, onCha
       <div className="sub-summary-bar">
         <span>在用 <strong>{activeCount}</strong> 项</span>
         {monthlyEstimate && monthlyEstimate.counted > 0 && <span>
-          折合固定月支出{" "}
+          当前折合固定月支出{" "}
           <strong>
             {hidden ? `${amountMask} / 月` : `${monthlyEstimate.hasForeign ? "≈ " : ""}${formatMoneyDisplay(minorToCost(monthlyEstimate.totalCnyMinor), "CNY")} / 月`}
           </strong>
@@ -217,7 +229,7 @@ export function SubscriptionsPanel({ catalog, today, month, bill, loading, onCha
           <div className="finance-toolbar">
             {item.archivedAt && <span className="tag">已归档</span>}
             <span className={isDue(item) ? "renewal-soon" : "secondary-text"}>
-              {item.autoRenew ? "自动续费" : hasEnded(item) ? "已到期" : "到期停止"} · {item.renewDate || "续费日未填"}
+              {item.autoRenew ? "自动续费" : hasEnded(item) ? "已到期" : "到期停止"} · {renewal(item) || "续费日未填"}
             </span>
             {account && <Link className="text-link" style={{ fontSize: 13.5 }} href={`/ai#account-${account.id}`}>查看 {account.name} 额度</Link>}
           </div>
@@ -230,7 +242,7 @@ export function SubscriptionsPanel({ catalog, today, month, bill, loading, onCha
                   type="button"
                   className="button small danger"
                   disabled={saving}
-                  onClick={() => { if (window.confirm(`归档“${item.name}”？历史账单会保留，后续可随时恢复。`)) void write("DELETE", item.id); }}
+                  onClick={() => { if (window.confirm(`归档“${item.name}”？今天起暂停分摊，以前的账单会保留。`)) void write("DELETE", item.id); }}
                 >
                   归档
                 </button>
@@ -244,8 +256,13 @@ export function SubscriptionsPanel({ catalog, today, month, bill, loading, onCha
                   onClick={() => void write("PATCH", item.id, { action: "restore" })}
                 >
                   <RotateCcw size={13} aria-hidden="true" />
-                  恢复使用
+                  从今天恢复
                 </button>
+                <button type="button" className="button small" disabled={saving} onClick={() => {
+                  if (window.confirm(`撤销“${item.name}”的这次归档？将按原规则追算本次归档期间的费用，并更新历史账单与团队排行。仅从今天继续使用请点「从今天恢复」。`)) {
+                    void write("PATCH", item.id, { action: "undo_archive" });
+                  }
+                }}>撤销误归档</button>
                 <button
                   type="button"
                   className="button small danger"
@@ -348,15 +365,23 @@ export function SubscriptionsPanel({ catalog, today, month, bill, loading, onCha
             </select>
           </div>
           <label className="field">
-            下次续费或到期日（可选）
+            {editing?.autoRenew ? "续费基准日（按此日期推算后续周期）" : "下次续费或到期日（可选）"}
             <input name="renew" type="date" defaultValue={editing?.renewDate ?? ""} aria-describedby="subscription-renew-hint" />
           </label>
         </div>
+        {!editing && <label className="field">
+          分摊起始日（北京时间）
+          <input name="billingStart" type="date" min="1000-01-01" max={today}
+            required={Boolean(today && month < today.slice(0, 7))} />
+          <span className="secondary-text">{today && month < today.slice(0, 7)
+            ? `正在查看 ${month}，请指定实际开始日期。补录后将从该日持续分摊至今或到期日。`
+            : "可指定补录日期。留空时按续费或到期日回算本期，未填日期则从今天开始。"}</span>
+        </label>}
         <label className="check-label">
           <input name="autoRenew" type="checkbox" defaultChecked={editing?.autoRenew ?? true} />
           <span>到期自动续费（提前 14 天在首页与订阅页提醒）</span>
         </label>
-        <p className="secondary" id="subscription-renew-hint">月付、年付金额会按日计入花费。补录时可填写本期续费或到期日，系统会据此回算本期。</p>
+        <p className="secondary" id="subscription-renew-hint">月付、年付金额按日分摊。自动续费日期按原日期推算，不会自动登记实际付款。</p>
 
         <details className="advanced-fields" open={hasAdvancedValues || Boolean(presetDraft?.noteHint)}>
           <summary>高级选项：关联额度账户与备注（可选）</summary>

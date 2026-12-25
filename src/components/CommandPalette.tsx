@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { workspaces } from "@/lib/navigation";
 import { useRouter } from "next/navigation";
 import {
   Blocks, Bot, ChartNoAxesCombined, Compass, Eye, EyeOff, LayoutDashboard, MoonStar,
@@ -74,7 +75,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       { id: "nav-ai", label: "账户与用量", keywords: "ai 账户 额度 用量 accounts", hint: "/ai", Icon: Bot, run: go("/ai") },
       { id: "nav-finance", label: "订阅与账单", keywords: "finance 账单 订阅 预算 花费 billing", hint: "/finance", Icon: Wallet, run: go("/finance") },
       { id: "nav-discover", label: "AI 发现", keywords: "discover 发现 排行榜 早报", hint: "/discover", Icon: Compass, run: go("/discover") },
-      { id: "nav-team", label: "团队空间", keywords: "team 团队 空间 成员", hint: "/team", Icon: UsersRound, run: go("/team") },
+      { id: "nav-team", label: "团队空间", keywords: "team 团队 空间 成员", hint: workspaces.team.href, Icon: UsersRound, run: go(workspaces.team.href) },
       { id: "nav-usage", label: "用量分析", keywords: "usage 分析 趋势 tokens 请求", hint: "/ai/usage", Icon: ChartNoAxesCombined, run: go("/ai/usage") },
       { id: "nav-models", label: "模型调用榜", keywords: "models 模型 榜单 调用", hint: "/team/models", Icon: Trophy, run: go("/team/models") },
       { id: "nav-skills", label: "Skill 仓库", keywords: "skill 仓库 技能", hint: "/discover/skills", Icon: Blocks, run: go("/discover/skills") },

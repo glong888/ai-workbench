@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { isCurrentSession, withWorkspace } from "@/lib/auth";
 import { readAuthBody } from "@/lib/auth-body";
 import { createSubscription, listSubscriptions, subscriptionCatalog } from "@/db/repositories";
-import { assertSameOrigin, formatClientError, SameOriginError, subscriptionSchema } from "@/lib/validation";
+import { assertSameOrigin, creationRequest, formatClientError, SameOriginError, subscriptionSchema } from "@/lib/validation";
 import { readSubscriptionCosts } from "@/db/finance";
 import { todayInTimezone } from "@/lib/time";
 import { ANALYTICS_TIMEZONE } from "@/lib/usage-analytics";
@@ -26,7 +26,7 @@ export const POST = withWorkspace(async (request) => {
     assertSameOrigin(request);
     const input = subscriptionSchema.parse(await readAuthBody(request, 16_384));
     if (!isCurrentSession(request)) return NextResponse.json({ error: "请先登录" }, { status: 401 });
-    return NextResponse.json({ subscription: createSubscription({ ...input, accountId: input.accountId ?? null, renewDate: input.renewDate ?? null }) }, { status: 201 });
+    return NextResponse.json({ subscription: createSubscription({ ...input, accountId: input.accountId ?? null, renewDate: input.renewDate ?? null }, creationRequest(request)) }, { status: 201 });
   } catch (error) {
     if (error instanceof SameOriginError) return NextResponse.json({ error: "请求来源无效" }, { status: 403 });
     return NextResponse.json({ error: formatClientError(error, "请检查订阅信息格式") }, { status: 400 });

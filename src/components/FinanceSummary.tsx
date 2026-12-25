@@ -185,7 +185,7 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
             </div>
           </dl>
 
-          {ratio !== null && (
+          {!hidden && ratio !== null && (
             <div className="budget-usage">
               <div className="finance-card-head">
                 <span>预算使用率 {percentage.format(ratio)}{isPartial ? "（基于已记录花费）" : ""}</span>
@@ -210,7 +210,7 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
               {monthlySubSummary && monthlySubSummary.counted > 0 && (
                 <>
                   {" · "}
-                  在用订阅折合 <strong>{hidden ? amountMask : formatMoneyDisplay(minorToCost(monthlySubSummary.totalCnyMinor), "CNY")}/月</strong>
+                  当前在用订阅折合 <strong>{hidden ? amountMask : formatMoneyDisplay(minorToCost(monthlySubSummary.totalCnyMinor), "CNY")}/月</strong>
                 </>
               )}
             </p>

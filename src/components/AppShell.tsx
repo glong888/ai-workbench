@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { notifySessionChange, sessionChangeKey, workspaceHeaders } from "@/lib/workspace-client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AdminProvider } from "@/components/AdminContext";
@@ -98,6 +99,21 @@ export function AppShell({ children, username, teamAlias, userId, isAdmin = fals
     if (moreOpen) setMoreOpen(false);
   }
 
+  useEffect(() => {
+    function onSessionChange(event: StorageEvent) {
+      if (event.key === sessionChangeKey) window.location.replace("/login");
+    }
+    function restore(event: PageTransitionEvent) {
+      if (event.persisted) window.location.reload();
+    }
+    window.addEventListener("storage", onSessionChange);
+    window.addEventListener("pageshow", restore);
+    return () => {
+      window.removeEventListener("storage", onSessionChange);
+      window.removeEventListener("pageshow", restore);
+    };
+  }, []);
+
   // Global Ctrl/⌘+K toggles the command palette, including while typing in a
   // field (matching the prototype); preventDefault keeps browsers from
   // treating it as their own search shortcut.
@@ -105,6 +121,7 @@ export function AppShell({ children, username, teamAlias, userId, isAdmin = fals
     function onKeyDown(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k") {
         event.preventDefault();
+        if (document.querySelector("dialog[open]")) return;
         setMoreOpen(false);
         setPaletteOpen((value) => !value);
       }
@@ -123,6 +140,7 @@ export function AppShell({ children, username, teamAlias, userId, isAdmin = fals
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         event.preventDefault();
+        if (document.querySelector("dialog[open]")) return;
         setMoreOpen(false);
         moreButtonRef.current?.focus();
       }
@@ -140,8 +158,9 @@ export function AppShell({ children, username, teamAlias, userId, isAdmin = fals
     if (signingOut) return;
     setSigningOut(true);
     try {
-      const response = await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
+      const response = await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin", headers: workspaceHeaders() });
       if (response.ok) {
+        notifySessionChange();
         window.location.replace("/login");
         return;
       }
@@ -157,7 +176,7 @@ export function AppShell({ children, username, teamAlias, userId, isAdmin = fals
        <AmountsPrivacyProvider workspaceId={userId}>
        <WallpaperProvider userId={userId}>
         <AntigravityCursorMount />
-        <div className="app-shell">
+        <div className="app-shell" data-workspace-id={userId}>
           <a className="skip-link" href="#workspace-content">跳到主要内容</a>
           <header className="shell-header">
             <div className="shell-inner">

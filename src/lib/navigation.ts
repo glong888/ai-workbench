@@ -72,3 +72,26 @@ export function activeWorkspace(pathname: string): Workspace | undefined {
     case "settings": return "settings";
   }
 }
+
+const destinations = new Set<string>(["/subscriptions", "/information", "/team/quota"]);
+for (const area of Object.values(workspaces)) {
+  destinations.add(area.href);
+  for (const view of area.views) destinations.add(view.href.split("?")[0]);
+}
+
+export function workbenchDestination(value: unknown): string {
+  if (typeof value !== "string" || value.length > 2048 || !value.startsWith("/") || value.startsWith("//")) return "/";
+  try {
+    const url = new URL(value, "https://workbench.invalid");
+    if (url.origin !== "https://workbench.invalid" || !destinations.has(url.pathname)) return "/";
+    url.searchParams.delete("_rsc");
+    return url.pathname + url.search + url.hash;
+  } catch {
+    return "/";
+  }
+}
+
+export function loginPath(destination: string) {
+  const path = workbenchDestination(destination);
+  return path === "/" ? "/login" : `/login?returnTo=${encodeURIComponent(path)}`;
+}

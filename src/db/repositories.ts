@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { SubscriptionCatalog } from "@/lib/finance";
 import { getDb } from "@/db/client";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
+import { shiftUsageDate } from "@/lib/usage-analytics";
 import { localDayStartUnix, nowIso, todayInTimezone } from "@/lib/time";
 import type { Account, CodexSnapshot, CodexUsage, DailyUsage, GlmCodingSnapshot, GlmCodingUsage, Sub2ApiSnapshot, Sub2ApiUsage, Subscription, SyncRun } from "@/lib/types";
 
@@ -91,14 +92,23 @@ export function listAccounts(): Account[] {
            x.status AS codex_status, x.snapshot_json AS codex_snapshot, x.sampled_at AS codex_sampled_at
     FROM accounts a
     LEFT JOIN credentials c ON c.id = (SELECT id FROM credentials WHERE account_id = a.id ORDER BY id DESC LIMIT 1)
-    LEFT JOIN usage_daily u ON u.account_id = a.id AND u.usage_date = ? AND a.adapter NOT IN ('sub2api', 'glmcoding', 'codex')
+    LEFT JOIN usage_daily u ON u.account_id = a.id AND u.usage_date = CASE WHEN a.adapter = 'manual'
+      THEN (SELECT MAX(usage_date) FROM usage_daily WHERE account_id = a.id AND source = 'manual' AND usage_date <= ?)
+      ELSE ? END AND a.adapter NOT IN ('sub2api', 'glmcoding', 'codex')
     LEFT JOIN sub2api_usage s ON s.account_id = a.id AND a.adapter = 'sub2api'
     LEFT JOIN glm_coding_usage g ON g.account_id = a.id AND a.adapter = 'glmcoding'
     LEFT JOIN codex_usage x ON x.account_id = a.id AND a.adapter = 'codex'
     WHERE a.archived_at IS NULL
     ORDER BY a.kind, a.id
-  `).all(today) as Row[];
-  return rows.map(mapAccount);
+  `).all(today, today) as Row[];
+  return rows.map((row) => {
+    const account = mapAccount(row);
+    if (account.adapter === "manual" && account.usage && account.usage.usageDate !== today) {
+      account.usage.consumedQuota = null;
+      account.usage.status = "stale";
+    }
+    return account;
+  });
 }
 
 export function getAccount(id: number): Account | null {
@@ -116,19 +126,37 @@ export interface AccountInput {
   credentialKind?: "account_token" | "model_key";
 }
 
-export function createAccount(input: AccountInput): Account {
+export function createAccount(input: AccountInput, options: {
+  subscription?: SubscriptionInput;
+  sync?: boolean;
+  requestId?: string;
+} = {}): Account {
   const createdAt = nowIso();
   const encrypted = input.credential ? encryptSecret(input.credential) : null;
   const connection = db();
   connection.exec("BEGIN IMMEDIATE");
   let id: number;
   try {
+    const previous = options.requestId && connection.prepare("SELECT id FROM accounts WHERE creation_request = ?").get(options.requestId);
+    if (previous) {
+      const existing = getAccount(Number(previous.id));
+      if (!existing) throw new Error("本次登记的账户已归档");
+      connection.exec("COMMIT");
+      return existing;
+    }
     const result = connection.prepare(`
-      INSERT INTO accounts(name, kind, adapter, base_url, currency, site_timezone, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(input.name.trim(), input.kind, input.adapter, input.baseUrl || null, input.currency || "USD", input.siteTimezone || "Asia/Shanghai", createdAt);
+      INSERT INTO accounts(name, kind, adapter, base_url, currency, site_timezone, created_at, creation_request)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(input.name.trim(), input.kind, input.adapter, input.baseUrl || null, input.currency || "USD", input.siteTimezone || "Asia/Shanghai", createdAt, options.requestId ?? null);
     id = Number(result.lastInsertRowid);
     if (encrypted && input.credential) insertCredential(connection, id, input.credential, encrypted, input.credentialKind || "account_token");
+    if (options.subscription) {
+      const sub = options.subscription;
+      createSubscription({ ...sub, accountId: id, renewDate: sub.renewDate ?? null });
+    }
+    if (options.sync) {
+      connection.prepare("INSERT INTO sync_requests(account_id, requested_at) VALUES (?, ?)").run(id, createdAt);
+    }
     connection.exec("COMMIT");
   } catch (error) {
     connection.exec("ROLLBACK");
@@ -482,11 +510,16 @@ export function subscriptionCatalog(): SubscriptionCatalog {
   return { accounts, subscriptions: listSubscriptions(true) };
 }
 
-export function createSubscription(input: Omit<Subscription, "id" | "createdAt" | "archivedAt" | "manualUpdatedAt" | "pricingUpdatedAt">): Subscription {
+export function createSubscription(input: Omit<Subscription, "id" | "createdAt" | "archivedAt" | "manualUpdatedAt" | "pricingUpdatedAt"> & { billingStart?: string }, requestId?: string): Subscription {
+  if (requestId) {
+    const previous = db().prepare("SELECT * FROM subscriptions WHERE creation_request = ?").get(requestId);
+    if (previous) return mapSubscription(previous);
+  }
+  if (input.billingStart && input.billingStart > todayInTimezone("Asia/Shanghai")) throw new Error("分摊起始日不能晚于今天");
   checkLinkedAccount(input.accountId);
   checkSubscriptionAccount(input.includedAccountId);
-  const result = db().prepare(`INSERT INTO subscriptions(account_id, name, price_minor, currency, billing_cycle, renew_date, auto_renew, manual_used, notes, created_at, included_account_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(input.accountId, input.name.trim(), input.priceMinor, input.currency, input.billingCycle, input.renewDate, input.autoRenew ? 1 : 0, input.manualUsed, input.notes, nowIso(), input.includedAccountId ?? null);
+  const result = db().prepare(`INSERT INTO subscriptions(account_id, name, price_minor, currency, billing_cycle, renew_date, auto_renew, manual_used, notes, created_at, included_account_id, creation_request, billing_start) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(input.accountId, input.name.trim(), input.priceMinor, input.currency, input.billingCycle, input.renewDate, input.autoRenew ? 1 : 0, input.manualUsed, input.notes, nowIso(), input.includedAccountId ?? null, requestId ?? null, input.billingStart ?? null);
   if (input.manualUsed.trim()) db().prepare("UPDATE subscriptions SET manual_updated_at = ? WHERE id = ?").run(nowIso(), Number(result.lastInsertRowid));
   return mapSubscription(db().prepare("SELECT * FROM subscriptions WHERE id = ?").get(Number(result.lastInsertRowid)) as Row);
 }
@@ -535,11 +568,23 @@ export function archiveSubscription(id: number): void {
   db().prepare("UPDATE subscriptions SET archived_at = ? WHERE id = ? AND archived_at IS NULL").run(nowIso(), id);
 }
 
-export function restoreSubscription(id: number): Subscription | null {
-  const result = db().prepare("UPDATE subscriptions SET archived_at = NULL WHERE id = ? AND archived_at IS NOT NULL").run(id);
-  if (!result.changes) return null;
-  const row = db().prepare("SELECT * FROM subscriptions WHERE id = ?").get(id) as Row | undefined;
-  return row ? mapSubscription(row) : null;
+export function restoreSubscription(id: number, undoArchive = false): Subscription | null {
+  const connection = db();
+  connection.exec("BEGIN IMMEDIATE");
+  try {
+    const today = todayInTimezone("Asia/Shanghai");
+    if (!undoArchive) {
+      connection.prepare(`INSERT INTO subscription_pauses(subscription_id, paused_on, resumed_on)
+        SELECT id, date(archived_at, '+8 hours'), ? FROM subscriptions
+        WHERE id = ? AND date(archived_at, '+8 hours') < ?`).run(today, id, today);
+    }
+    const row = connection.prepare("UPDATE subscriptions SET archived_at = NULL WHERE id = ? AND archived_at IS NOT NULL RETURNING *").get(id);
+    connection.exec("COMMIT");
+    return row ? mapSubscription(row) : null;
+  } catch (error) {
+    connection.exec("ROLLBACK");
+    throw error;
+  }
 }
 
 export function deleteSubscriptionPermanently(id: number): boolean {
@@ -571,7 +616,9 @@ export function saveManualAccountUsage(accountId: number, input: { consumedQuota
 }
 
 export function recentUsageDays(accountId: number, limit = 7): DailyUsage[] {
-  const rows = db().prepare("SELECT * FROM usage_daily WHERE account_id = ? ORDER BY usage_date DESC LIMIT ?").all(accountId, limit) as Row[];
+  const today = todayInTimezone();
+  const rows = db().prepare("SELECT * FROM usage_daily WHERE account_id = ? AND usage_date BETWEEN ? AND ? ORDER BY usage_date DESC")
+    .all(accountId, shiftUsageDate(today, 1 - limit), today) as Row[];
   return rows.map((row) => mapUsage(row)!);
 }
 

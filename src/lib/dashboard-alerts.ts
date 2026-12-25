@@ -1,6 +1,6 @@
 import { quotaIsStale } from "@/lib/codex-connector";
 import { dshReportIsStale } from "@/lib/dsh-connector";
-import { budgetMetrics, buildUnifiedCnySummary, type MonthBill } from "@/lib/finance";
+import { nextRenewal, budgetMetrics, buildUnifiedCnySummary, type MonthBill } from "@/lib/finance";
 import { piReportIsStale } from "@/lib/pi-connector";
 import { accountSample, planAdapters, type Resources } from "@/lib/resources";
 import { quotaSnapshotStale, quotaSyncLabel, STALE_MEMBER_MS, type HomeSharedQuotaSummary } from "@/lib/shared-quota";
@@ -16,7 +16,8 @@ export interface DashboardAlert {
 export function upcomingRenewals(subscriptions: Subscription[], today: string) {
   if (!today) return [];
   const end = shiftUsageDate(today, 14);
-  return subscriptions.filter(({ archivedAt, renewDate }) => !archivedAt && renewDate && renewDate >= today && renewDate <= end)
+  return subscriptions.map((item) => ({ ...item, renewDate: nextRenewal(item, today) }))
+    .filter(({ archivedAt, renewDate }) => !archivedAt && renewDate && renewDate >= today && renewDate <= end)
     .sort((a, b) => a.renewDate!.localeCompare(b.renewDate!) || a.id - b.id);
 }
 

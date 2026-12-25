@@ -55,6 +55,22 @@ export function billingMoney(amount: number | null, currency: string): string {
   return `${currency} ${value > 0 && value < 0.01 ? "< 0.01" : value < 0 && value > -0.01 ? "> -0.01" : money.format(value)}`;
 }
 
+// Clamp short months without losing the original day (Jan 31 -> Feb 28 -> Mar 31).
+export function nextRenewal(subscription: Pick<Subscription, "autoRenew" | "renewDate" | "billingCycle">, today: string) {
+  const { autoRenew, renewDate, billingCycle } = subscription;
+  if (!autoRenew || !renewDate || renewDate >= today || !["monthly", "yearly"].includes(billingCycle)) return renewDate;
+  const [, month, day] = renewDate.split("-").map(Number);
+  const [year, currentMonth] = today.split("-").map(Number);
+  const yearly = billingCycle === "yearly";
+  const candidate = (offset: number) => {
+    const index = (yearly ? month : currentMonth) - 1 + offset;
+    const last = new Date(Date.UTC(year, index + 1, 0)).getUTCDate();
+    return new Date(Date.UTC(year, index, Math.min(day, last))).toISOString().slice(0, 10);
+  };
+  const date = candidate(0);
+  return date >= today ? date : candidate(yearly ? 12 : 1);
+}
+
 export function subscriptionHasEnded(subscription: Pick<Subscription, "autoRenew" | "renewDate">, today: string): boolean {
   return !subscription.autoRenew && subscription.renewDate !== null && subscription.renewDate < today;
 }

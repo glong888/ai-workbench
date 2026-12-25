@@ -1124,3 +1124,19 @@ describe("shared quota pricing & attribution", () => {
     })).toBe(3);
   });
 });
+
+it("allows a member to leave only their own membership and keeps the owner", async () => {
+  const owner = await setLogin("leave-owner", password);
+  const member = await setLogin("leave-member", password);
+  const poolId = createSharedQuotaPool(owner, { name: "Shared", memberUserIds: [member] });
+  issueSharedQuotaToken(member, poolId);
+  const leave = async (name: string, extra = {}) => mutateSharedQuota(req("/api/shared-quota", {
+    method: "POST", cookie: await cookieFor(name), body: { action: "leave_pool", poolId, ...extra },
+  }));
+  expect((await leave("leave-owner")).ok).toBe(false);
+  expect((await leave("leave-member", { userId: owner })).ok).toBe(false);
+  expect((await leave("leave-member")).ok).toBe(true);
+  expect(readSharedQuotaPoolsForUser(member)).toEqual([]);
+  expect(readSharedQuotaPoolsForUser(owner)[0].members).toHaveLength(1);
+  expect(getIdentityDb().prepare("SELECT 1 FROM shared_quota_members WHERE pool_id=? AND user_id=?").get(poolId, member)).toBeUndefined();
+});

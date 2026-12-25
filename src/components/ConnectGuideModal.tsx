@@ -16,13 +16,13 @@ import {
   User,
   Users,
 } from "lucide-react";
-import { apiRequest } from "@/components/ClientPage";
+import { useAccountProbe } from "@/components/useAccountProbe";
+import { useCreateRequest } from "@/components/ClientPage";
 import { Modal } from "@/components/Modal";
 import {
   ADAPTER_CONNECT_GUIDES,
   CURRENCY_OPTIONS,
   SUBSCRIPTION_PRESETS,
-  capabilityDisplayLabel,
   type SubscriptionPreset,
 } from "@/lib/connect-guides";
 import { parseMinor } from "@/lib/finance";
@@ -134,6 +134,7 @@ function ScenarioIcon({ kind }: { kind: "server" | "key" | "card" | "laptop" }) 
 }
 
 export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: ConnectGuideModalProps) {
+  const create = useCreateRequest();
   const [target, setTarget] = useState<GuideTarget | null>(initialTarget);
   const [relayVariant, setRelayVariant] = useState<"newapi" | "oneapi">("newapi");
 
@@ -159,8 +160,8 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
   const [stdSubNotes, setStdSubNotes] = useState("OpenAI 个人会员");
   const [createManualCard, setCreateManualCard] = useState(false);
 
-  const [probing, setProbing] = useState(false);
-  const [probeSuccess, setProbeSuccess] = useState("");
+  const probe = useAccountProbe();
+  const { busy: probing, message: probeSuccess } = probe;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -181,7 +182,7 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
   function chooseTarget(next: GuideTarget) {
     setTarget(next);
     setError("");
-    setProbeSuccess("");
+    probe.clear();
     if (next === "sub2api" || next === "newapi" || next === "deepseek" || next === "glmcoding" || next === "opencodego") {
       const adapterKey = next === "newapi" ? relayVariant : next;
       const g = ADAPTER_CONNECT_GUIDES[adapterKey];
@@ -206,75 +207,41 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
     setError("");
   }
 
-  async function runDraftProbe() {
-    if (!activeAdapter || probing) return;
-    setProbing(true);
+  function runDraftProbe() {
+    if (!activeAdapter) return;
     setError("");
-    setProbeSuccess("");
-    try {
-      const res = await apiRequest<{ ok: boolean; capabilities: Record<string, boolean> }>("/api/accounts/probe-draft", {
-        method: "POST",
-        body: JSON.stringify({
-          name: accountName.trim() || "连接测试",
-          kind: "relay",
-          adapter: activeAdapter,
-          baseUrl: activeGuide?.needsBaseUrl ? baseUrl.trim() : null,
-          currency,
-          siteTimezone: "Asia/Shanghai",
-          credential: credential.trim(),
-          credentialKind: activeAdapter === "sub2api" || activeAdapter === "deepseek" ? "model_key" : "account_token",
-        }),
-      });
-      const supported = Object.entries(res.capabilities)
-        .filter(([, ok]) => ok)
-        .map(([key]) => capabilityDisplayLabel(key, activeAdapter));
-      setProbeSuccess(`连接验证通过！已支持：${supported.join("、") || "基础账户认证"}`);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "连接测试失败");
-    } finally {
-      setProbing(false);
-    }
+    return probe.run({
+      name: accountName, adapter: activeAdapter, credential, currency, siteTimezone: "Asia/Shanghai",
+      baseUrl: activeGuide?.needsBaseUrl ? baseUrl.trim() : null,
+      credentialKind: activeAdapter === "sub2api" || activeAdapter === "deepseek" ? "model_key" : "account_token",
+    });
   }
 
   async function submitAccount(event: FormEvent) {
     event.preventDefault();
-    if (!activeAdapter || saving) return;
+    if (!activeAdapter || saving || probing) return;
     setSaving(true);
     setError("");
     try {
-      const created = await apiRequest<{ account: Account }>("/api/accounts", {
-        method: "POST",
-        body: JSON.stringify({
-          name: accountName.trim(),
-          kind: "relay",
-          adapter: activeAdapter,
-          baseUrl: activeGuide?.needsBaseUrl ? baseUrl.trim() : null,
-          currency,
-          siteTimezone: "Asia/Shanghai",
-          credential: credential.trim(),
-          credentialKind: activeAdapter === "sub2api" || activeAdapter === "deepseek" ? "model_key" : "account_token",
-        }),
+      const name = accountName.trim();
+      const subscription = alsoCreateSub ? {
+        name,
+        priceMinor: subPrice.trim() ? parseMinor(subPrice.trim()) : null,
+        currency: subCurrency,
+        billingCycle: subCycle,
+        renewDate: subRenewDate || null,
+        autoRenew: subCycle !== "custom",
+        notes: `已关联额度账户（${activeGuide?.title ?? activeAdapter}）`,
+      } : undefined;
+      await create("/api/accounts", {
+        name, kind: "relay", adapter: activeAdapter, subscription,
+        baseUrl: activeGuide?.needsBaseUrl ? baseUrl.trim() : null,
+        currency, siteTimezone: "Asia/Shanghai", credential: credential.trim(),
+        credentialKind: activeAdapter === "sub2api" || activeAdapter === "deepseek" ? "model_key" : "account_token",
       });
-
-      let msg = `已接入「${created.account.name}」，系统正在后台同步首次额度。`;
-      if (alsoCreateSub) {
-        const priceMinor = subPrice.trim() ? parseMinor(subPrice.trim()) : null;
-        await apiRequest("/api/subscriptions", {
-          method: "POST",
-          body: JSON.stringify({
-            name: created.account.name,
-            priceMinor,
-            currency: subCurrency,
-            billingCycle: subCycle,
-            renewDate: subRenewDate || null,
-            autoRenew: subCycle !== "custom",
-            manualUsed: "",
-            notes: `已关联额度账户（${activeGuide?.title ?? activeAdapter}）`,
-            accountId: created.account.id,
-          }),
-        });
-        msg = `已接入「${created.account.name}」并同步登记到「订阅与账单」。`;
-      }
+      const msg = alsoCreateSub
+        ? `已接入「${name}」并同步登记到「订阅与账单」。`
+        : `已接入「${name}」，系统正在后台同步首次额度。`;
       await onSuccess(msg);
       onClose();
     } catch (cause) {
@@ -290,40 +257,25 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
     setSaving(true);
     setError("");
     try {
-      let linkedAccountId: number | null = null;
+      const subscription = {
+        name: stdSubName.trim(),
+        priceMinor: stdSubPrice.trim() ? parseMinor(stdSubPrice.trim()) : null,
+        currency: stdSubCurrency,
+        billingCycle: stdSubCycle,
+        renewDate: stdSubRenew || null,
+        autoRenew: stdSubAutoRenew,
+        notes: stdSubNotes.trim(),
+      };
       if (createManualCard) {
-        const createdAcc = await apiRequest<{ account: Account }>("/api/accounts", {
-          method: "POST",
-          body: JSON.stringify({
-            name: stdSubName.trim(),
-            kind: "relay",
-            adapter: "manual",
-            baseUrl: null,
-            currency: stdSubCurrency,
-            siteTimezone: "Asia/Shanghai",
-          }),
+        await create("/api/accounts", {
+          name: subscription.name, kind: "relay", adapter: "manual", currency: stdSubCurrency, subscription,
         });
-        linkedAccountId = createdAcc.account.id;
+      } else {
+        await create("/api/subscriptions", subscription);
       }
 
-      const priceMinor = stdSubPrice.trim() ? parseMinor(stdSubPrice.trim()) : null;
-      await apiRequest("/api/subscriptions", {
-        method: "POST",
-        body: JSON.stringify({
-          name: stdSubName.trim(),
-          priceMinor,
-          currency: stdSubCurrency,
-          billingCycle: stdSubCycle,
-          renewDate: stdSubRenew || null,
-          autoRenew: stdSubAutoRenew,
-          manualUsed: "",
-          notes: stdSubNotes.trim(),
-          accountId: linkedAccountId,
-        }),
-      });
-
       await onSuccess(
-        linkedAccountId
+        createManualCard
           ? `已登记订阅「${stdSubName.trim()}」，并在「账户与用量」创建了手动额度卡片。`
           : `已登记订阅「${stdSubName.trim()}」，到期前 14 天会在首页自动提醒。`,
       );
@@ -379,7 +331,7 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
       )}
 
       {activeGuide && activeAdapter && (
-        <form className="form" onSubmit={submitAccount}>
+        <form className="form" onChangeCapture={probe.clear} onSubmit={submitAccount}>
           <div
             style={{
               padding: "13px 15px",
@@ -420,7 +372,7 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
                   aria-pressed={relayVariant === id}
                   onClick={() => {
                     setRelayVariant(id);
-                    setProbeSuccess("");
+                    probe.clear();
                     setError("");
                   }}
                 >
@@ -464,7 +416,6 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
                 value={baseUrl}
                 onChange={(e) => {
                   setBaseUrl(e.target.value);
-                  setProbeSuccess("");
                 }}
                 placeholder={activeGuide.urlPlaceholder}
               />
@@ -480,7 +431,6 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
               value={credential}
               onChange={(e) => {
                 setCredential(e.target.value);
-                setProbeSuccess("");
               }}
               placeholder={activeGuide.keyPlaceholder}
             />
@@ -496,6 +446,7 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
               {probing ? <LoaderCircle size={14} className="sync-spinner" aria-hidden="true" /> : <ShieldCheck size={14} aria-hidden="true" />}
               {probing ? "正在验证连接…" : "先测试连接（推荐）"}
             </button>
+            {probe.error && <p className="notice" role="alert">{probe.error}</p>}
             {probeSuccess && (
               <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 13.5, color: "var(--forest)", fontWeight: 600 }}>
                 <CheckCircle2 size={15} aria-hidden="true" />
@@ -570,7 +521,7 @@ export function ConnectGuideModal({ initialTarget = null, onClose, onSuccess }: 
           {error && <p className="notice" role="alert">{error}</p>}
 
           <div className={styles.wizardFooter}>
-            <button type="button" className="button" disabled={saving || probing} onClick={() => { setTarget(null); setError(""); setProbeSuccess(""); }}>
+            <button type="button" className="button" disabled={saving || probing} onClick={() => { setTarget(null); setError(""); probe.clear(); }}>
               <ArrowLeft size={14} aria-hidden="true" />
               重选类型
             </button>

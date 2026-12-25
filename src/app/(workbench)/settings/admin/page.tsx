@@ -469,7 +469,9 @@ function AdminConsole() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [resetTarget, setResetTarget] = useState<AdminUserRow | null>(null);
   const [provisioned, setProvisioned] = useState<ProvisionedCredential | null>(null);
-  const [createdInviteUrl, setCreatedInviteUrl] = useState("");
+  const [createdInvite, setCreatedInvite] = useState<{ url: string; id: number } | null>(null);
+  const createdInviteUrl = createdInvite && invitesApi.data.invites.some((item) => item.id === createdInvite.id && item.status === "active")
+    ? createdInvite.url : "";
 
   const [busy, setBusy] = useState(false);
   const [syncingNews, setSyncingNews] = useState(false);
@@ -613,7 +615,7 @@ function AdminConsole() {
     setErr("");
     setBanner("");
     try {
-      const res = await apiRequest<{ invitePath: string }>("/api/admin/invites", {
+      const res = await apiRequest<{ invitePath: string; invite: InviteRow; invites: InviteRow[] }>("/api/admin/invites", {
         method: "POST",
         body: JSON.stringify({
           action: "create",
@@ -624,8 +626,9 @@ function AdminConsole() {
       });
       const fullUrl = typeof window !== "undefined" ? `${window.location.origin}${res.invitePath}` : res.invitePath;
       setInviteOpen(false);
-      setCreatedInviteUrl(fullUrl);
-      await invitesApi.refresh();
+      setCreatedInvite({ url: fullUrl, id: res.invite.id });
+      setCopiedKey("");
+      invitesApi.acceptSaved({ invites: res.invites });
     } catch (cause) {
       setErr(cause instanceof Error ? cause.message : "生成邀请链接失败");
     } finally {
@@ -641,6 +644,7 @@ function AdminConsole() {
         method: "POST",
         body: JSON.stringify({ action: "revoke", id: invite.id }),
       });
+      if (createdInvite?.id === invite.id) setCreatedInvite(null);
       await invitesApi.refresh();
       setBanner("已撤销该邀请链接。");
     } catch (cause) {
@@ -833,7 +837,7 @@ function AdminConsole() {
               <Link2 size={15} aria-hidden="true" />
               邀请注册链接已生成（仅本次显示完整链接）
             </span>
-            <button type="button" className="button small" onClick={() => setCreatedInviteUrl("")}>
+            <button type="button" className="button small" onClick={() => setCreatedInvite(null)}>
               关闭
             </button>
           </div>

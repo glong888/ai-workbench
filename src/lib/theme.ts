@@ -11,6 +11,8 @@
  * typeof document 守卫，模块顶层不得触碰浏览器全局对象。
  */
 
+import { workspaceHeaders } from "./workspace-client";
+
 export type ThemeId = "classic" | "black-orange" | "liquid-glass";
 
 /** 当前可实际应用（并可保存）的主题；#42 起与 ThemeId 相同，保留别名兼容调用方。 */
@@ -161,7 +163,7 @@ export async function saveThemePreference(theme: AppliedThemeId): Promise<void> 
   const response = await fetch("/api/settings", {
     method: "PATCH",
     credentials: "same-origin",
-    headers: { "content-type": "application/json" },
+    headers: { ...workspaceHeaders(), "content-type": "application/json" },
     body: JSON.stringify({ theme }),
   });
   if (!response.ok) {

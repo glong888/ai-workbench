@@ -6,7 +6,7 @@ import { readAuthBody } from "@/lib/auth-body";
 import { MAX_MINOR } from "@/lib/finance";
 import { todayInTimezone } from "@/lib/time";
 import { ANALYTICS_TIMEZONE } from "@/lib/usage-analytics";
-import { assertSameOrigin, isCalendarDate } from "@/lib/validation";
+import { assertSameOrigin, creationRequest, isCalendarDate } from "@/lib/validation";
 
 const id = z.number().int().positive();
 const code = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/);
@@ -42,8 +42,9 @@ export const POST = withWorkspace(async (request) => {
   } else if (data.action === "cash") {
     if (data.paidOn < "1000-01-01" || data.paidOn > today()) return Response.json({ error: "请填写实际付款日期" }, { status: 400 });
     try {
-      if (!saveCashEntry(data, data.id)) return Response.json({ error: "付款记录不存在" }, { status: 404 });
+      if (!saveCashEntry(data, data.id, creationRequest(request))) return Response.json({ error: "付款记录不存在" }, { status: 404 });
     } catch (error) {
+      if (error instanceof z.ZodError) return Response.json({ error: "操作编号无效，请重新打开付款表单" }, { status: 400 });
       if (error instanceof Error && (error.message === "关联的订阅不存在" || error.message === "仅订阅扣款或退款可关联订阅")) {
         return Response.json({ error: error.message }, { status: 400 });
       }

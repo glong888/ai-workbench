@@ -100,5 +100,8 @@
   .setupBox, .cliGuideBox { padding: 14px; }
 }
 @media (max-width: 480px) {
-  .memberPicker { grid-template-columns: minmax(0, 1fr); }
+  .memberPicker, .cliGuideBox, .cliInstallBox, .cliCmdCard { grid-template-columns: minmax(0, 1fr); }
+  .cliGuideBox { overflow-wrap: anywhere; }
+  .cliCmdCode { min-width: 0; max-width: 100%; }
+  .cliCmdHead > button { max-width: 100%; white-space: normal; }
 }

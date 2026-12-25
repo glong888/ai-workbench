@@ -10,8 +10,9 @@ export const PATCH = withWorkspace(async (request, { params }: { params: Promise
     const body = await readAuthBody(request, 16_384);
     if (!isCurrentSession(request)) return NextResponse.json({ error: "请先登录" }, { status: 401 });
     const id = Number((await params).id);
-    if (body && typeof body === "object" && (body as Record<string, unknown>).action === "restore") {
-      const restored = restoreSubscription(id);
+    const action = body && typeof body === "object" && "action" in body ? body.action : null;
+    if (action === "restore" || action === "undo_archive") {
+      const restored = restoreSubscription(id, action === "undo_archive");
       return restored ? NextResponse.json({ subscription: restored }) : NextResponse.json({ error: "已归档订阅不存在" }, { status: 404 });
     }
     const input = subscriptionPatchSchema.parse(body);

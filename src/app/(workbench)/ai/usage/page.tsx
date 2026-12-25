@@ -64,7 +64,8 @@ export default function UsageAnalyticsPage() {
   const params = useSearchParams();
   const accountId = params.get("account") ?? "";
   const [date, setDate] = useState("");
-  const [metric, setMetric] = useState<UsageMetric>("tokens");
+  const [preferredMetric, setMetric] = useState<UsageMetric>("tokens");
+  const metric = hidden && preferredMetric === "actualCost" ? "tokens" : preferredMetric;
   const [currencyChoice, setCurrencyChoice] = useState("");
   const [selection, setSelection] = useState<string | null>(null);
   const [message, setMessage] = useState("");
@@ -140,6 +141,9 @@ export default function UsageAnalyticsPage() {
       </div>
       {error && <div className="notice page-error" role="alert">{error} <button className="button small" onClick={() => void refresh()}>重新读取</button>{accountId && <button className="button small" onClick={() => { window.history.pushState(null, "", "/ai/usage"); setSelection(null); }}>返回默认账户</button>}</div>}
       {!data ? !error && <div className="empty" role="status">正在读取用量…</div> : <>
+        {isLocalSynced && !account?.firstDate && !data.days.length && (
+          <p className="notice" role="status">{account?.name} 暂无上报记录，请先在对应的本机同步页完成配对和首次同步。</p>
+        )}
         <div className="analytics-context">
           <span>{data.start}{data.end !== data.start && ` 至 ${data.end}`} · 北京时间{isGeminiSource ? " · 来自你的 Gemini 共享/独享同步（等效官方价仅供参考，不计入 API 实扣）" : isCodexSource ? " · 来自你的 Codex 本机定时同步（仅统计请求数与 Tokens，不计入 API 实扣）" : isWorkbuddySource ? " · 来自你的 WorkBuddy 本机定时同步（仅统计请求数与 Tokens，不计入 API 实扣）" : isDshSource ? " · 来自你的 DeepSeek Harness 本机定时同步（默认仅统计 deepseek-official 官方渠道，按官方峰谷单价估算 CNY 花费，不计入中转站 API 实扣）" : isPiSource ? " · 来自你的 Pi Agent 本机定时同步（默认统计全部 provider，按 pi 本地定价估算 USD 花费，不计入中转站 API 实扣）" : ""}</span>
           <span>有记录：{data.days.length} / {dates.length} 天</span>
@@ -155,7 +159,7 @@ export default function UsageAnalyticsPage() {
         <div className="analytics-content">
           <section className="analytics-section" aria-labelledby="trend-heading">
             <div className="analytics-heading"><h2 id="trend-heading"><ChartColumnIncreasing size={18} aria-hidden="true" />每日趋势</h2><div className="analytics-control-group">
-              <div className="filters" role="group" aria-label="趋势指标">{entries(metricLabels).map(([key, label]) => <button key={key} className={`filter${metric === key ? " active" : ""}`} aria-pressed={metric === key} onClick={() => setMetric(key)}>{label}</button>)}</div>
+              <div className="filters" role="group" aria-label="趋势指标">{entries(metricLabels).filter(([key]) => !hidden || key !== "actualCost").map(([key, label]) => <button key={key} className={`filter${metric === key ? " active" : ""}`} aria-pressed={metric === key} onClick={() => setMetric(key)}>{label}</button>)}</div>
               {metric === "actualCost" && (costs.length > 1 ? <select className="analytics-input" aria-label={`${metricLabels.actualCost}币种`} value={currency} onChange={(event) => setCurrencyChoice(event.target.value)}>{costs.map(([unit]) => <option key={unit}>{unit}</option>)}</select> : currency && <span className="secondary-text">{currency}</span>)}
             </div></div>
             <UsageTrend dates={dates} days={data.days} metric={metric} metricLabel={metricLabels[metric]} currency={currency} selected={selected} onSelect={(day) => setSelection(selected === day ? null : day)} />

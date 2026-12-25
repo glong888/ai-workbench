@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { closeDb, getDb } from "@/db/client";
 import { readMonthBill, saveCashEntry, setMonthlyBudget } from "@/db/finance";
-import { archiveAccount, archiveSubscription, createAccount, createSubscription, deleteSubscriptionPermanently, listSubscriptions, restoreSubscription, saveSub2ApiUsage, updateAccount, updateSubscription } from "@/db/repositories";
+import { getAccount, recentUsageDays, saveManualAccountUsage, archiveAccount, archiveSubscription, createAccount, createSubscription, deleteSubscriptionPermanently, listSubscriptions, restoreSubscription, saveSub2ApiUsage, updateAccount, updateSubscription } from "@/db/repositories";
 import { readTeamUsage } from "@/db/team-usage";
 import { listOverviewUsageAccounts, readAnalyticsDays, saveUsageScan } from "@/db/usage-analytics";
 import { effectiveBillCurrencies, estimateMonthlySubscriptionsCny, formatMoneyDisplay, minorToCost, parseMinor, resolveBudgetFor } from "@/lib/finance";
@@ -308,4 +308,52 @@ it("exposes inherited prior-month budgets and supports restoring or permanently 
   archiveSubscription(sub.id);
   expect(deleteSubscriptionPermanently(sub.id)).toBe(true);
   expect(listSubscriptions(true)).toHaveLength(0);
+}));
+
+it("excludes closed pauses and only undoes the most recent mistaken archive", () => inWorkspace(1, () => {
+  const id = createSubscription(plan).id;
+  const on = (day: number) => vi.setSystemTime(new Date(`2026-11-${day}T01:00:00Z`));
+  const amount = () => readMonthBill("2026-11", "2026-11-30").currencies[0].subscriptions;
+  on(11); archiveSubscription(id);
+  on(21); restoreSubscription(id);
+  expect(amount()).toBe(cost(2000));
+  expect(readTeamUsage("2026-11-11", "2026-11-20").costs).toEqual([]);
+  on(22); archiveSubscription(id);
+  on(24); restoreSubscription(id, true);
+  expect(amount()).toBe(cost(2000));
+  on(25); archiveSubscription(id);
+  on(28); restoreSubscription(id);
+  expect(amount()).toBe(cost(1700));
+  expect(getDb().prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+}));
+
+it("keeps the original backfill when creation-day terms change", () => inWorkspace(1, () => {
+  const id = createSubscription({ ...plan, renewDate: "2026-11-15" }).id;
+  const before = readMonthBill("2026-10", "2026-11-01").currencies;
+  expect(before[0].subscriptions).toBeGreaterThan(0);
+  updateSubscription(id, { priceMinor: 6000, currency: "CNY" });
+  expect(readMonthBill("2026-10", "2026-11-01").currencies).toEqual(before);
+  expect(readMonthBill("2026-11", "2026-11-01").currencies[0].subscriptions).toBe(cost(200));
+}));
+
+it("supports explicit historical starts and idempotent payment retries", () => inWorkspace(1, () => {
+  createSubscription({ ...plan, priceMinor: 3100, billingStart: "2026-10-30" });
+  const payment = { title: "Test", kind: "subscription" as const, amountMinor: 100, paidOn: "2026-10-30", currency: "USD" };
+  const key = crypto.randomUUID();
+  expect(saveCashEntry(payment, undefined, key)).toBe(true);
+  expect(saveCashEntry(payment, undefined, key)).toBe(true);
+  const report = readMonthBill("2026-10", "2026-11-01");
+  expect(report.currencies[0].subscriptions).toBe(cost(200));
+  expect(report.cash).toHaveLength(1);
+}));
+
+it("carries manual balances but not yesterday’s consumption into a new day", () => inWorkspace(1, () => {
+  const { id } = createAccount({ name: "Manual", kind: "relay", adapter: "manual" });
+  for (const date of ["2026-09-11", "2026-10-26", "2026-10-27", "2026-11-01"]) {
+    vi.setSystemTime(new Date(date + "T06:00:00Z"));
+    saveManualAccountUsage(id, { consumedQuota: 0, balanceQuota: 500, remainingQuota: 12 });
+  }
+  vi.setSystemTime(new Date("2026-11-02T06:00:00Z"));
+  expect(getAccount(id)?.usage).toMatchObject({ consumedQuota: null, balanceQuota: 500, planRemainingQuota: 12, status: "stale" });
+  expect(recentUsageDays(id).map((day) => day.usageDate)).toEqual(["2026-11-01", "2026-10-27"]);
 }));

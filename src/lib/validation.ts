@@ -50,6 +50,11 @@ export const accountSchema = accountBase.extend({
   credentialKind: accountBase.shape.credentialKind.default("account_token"),
 });
 
+export function creationRequest(request: Request) {
+  const key = request.headers.get("Idempotency-Key");
+  return key == null ? undefined : z.uuid().parse(key);
+}
+
 export const accountPatchSchema = accountBase.partial();
 
 export function assertCodexAccount(input: { kind?: string; credential?: string; baseUrl?: string | null }): void {
@@ -72,6 +77,7 @@ const subscriptionBase = z.object({
 });
 
 export const subscriptionSchema = subscriptionBase.extend({
+  billingStart: calendarDate.optional(),
   priceMinor: subscriptionBase.shape.priceMinor.default(null),
   currency: subscriptionBase.shape.currency.default(""),
   billingCycle: subscriptionBase.shape.billingCycle.default("custom"),

@@ -189,6 +189,15 @@ export function removeSharedQuotaMember(actorUserId: number, poolId: number, tar
   }
 }
 
+// Removing the membership also revokes its upload token. Usage history is retained.
+export function leaveSharedQuotaPool(userId: number, poolId: number) {
+  const result = getIdentityDb().prepare(`DELETE FROM shared_quota_members
+    WHERE pool_id = ? AND user_id = ? AND role = 'member'
+      AND EXISTS (SELECT 1 FROM shared_quota_pools WHERE id = ? AND archived_at IS NULL)`)
+    .run(poolId, userId, poolId);
+  if (!result.changes) throw new Error("仅当前共享池的普通成员可以自行退出");
+}
+
 export function issueSharedQuotaToken(userId: number, poolId: number, now = Date.now()) {
   const db = getIdentityDb();
   const token = `aiw_sq_${randomBytes(32).toString("base64url")}`;

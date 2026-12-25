@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { ChevronLeft, ChevronRight, RefreshCw, Sparkles } from "lucide-react";
-import { apiRequest, useApi } from "@/components/ClientPage";
+import { apiRequest, useApi, useCreateRequest } from "@/components/ClientPage";
 import { FinanceSummary } from "@/components/FinanceSummary";
 import { useAmountsHidden } from "@/components/HomePrivacy";
 import { Modal } from "@/components/Modal";
@@ -130,9 +130,12 @@ const BUDGET_PRESETS: Record<string, readonly number[]> = {
 };
 
 export default function FinancePage() {
+  const create = useCreateRequest();
+  const hidden = useAmountsHidden();
   const [month, setMonth] = useState("");
   const query = useApi<(MonthBill & { catalog: SubscriptionCatalog }) | null>(`/api/finance?include=subscriptions${month ? `&month=${month}` : ""}`, null, 180_000);
   const bill = query.data;
+  const [lastWrite, setLastWrite] = useState<{ month: string; previous: typeof query.lastData } | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [budgetCurrency, setBudgetCurrency] = useState("CNY");
   const [budgetAmount, setBudgetAmount] = useState("");
@@ -153,6 +156,10 @@ export default function FinancePage() {
   }
 
   const openEditor = (next: Editor) => {
+    if (hidden && (next.type === "budget" || next.entry || next.subscription?.priceMinor != null)) {
+      toast.error("请先点击顶部眼睛显示金额，再编辑预算或已有金额。");
+      return;
+    }
     setError(""); // 清除表单错误
     if (next.type === "budget") {
       selectBudgetCurrency(next.currency);
@@ -165,8 +172,9 @@ export default function FinancePage() {
   async function write(body: object, options?: { newMonth?: string; successMsg?: string }) {
     setSaving(true);
     try {
-      await apiRequest("/api/finance", { method: "POST", body: JSON.stringify(body) });
+      await create("/api/finance", body);
       setEditor(null);
+      setLastWrite({ month: options?.newMonth ?? selected, previous: query.lastData });
       if (options?.successMsg) toast.success(options.successMsg);
       if (options?.newMonth && options.newMonth !== selected) setMonth(options.newMonth);
       else await query.refresh();
@@ -220,7 +228,7 @@ export default function FinancePage() {
       <div className="field"><input aria-label="账单月份" type="month" value={selected} min="1000-01" max={latest} onChange={(event) => { if (event.target.validity.valid) setMonth(event.target.value); }} /></div>
       <button className="icon-button" title="下个月" aria-label="下个月" disabled={!selected || selected === latest} onClick={() => setMonth(stepUsagePeriod("month", `${selected}-01`, 1).slice(0, 7))}><ChevronRight size={17} /></button>
     </div>{latest && selected !== latest && <button className="button small" onClick={() => setMonth("")}>回到本月</button>}</WorkspaceHeader>
-    {query.error && <p className="notice page-error" role="alert">{query.error} <button className="button small" onClick={() => void query.refresh()}>重新读取</button></p>}
+    {query.error && <p className="notice page-error" role="alert">{lastWrite?.month === selected && lastWrite.previous === query.lastData && "上次操作已保存，列表未更新。请重新读取，不要重复提交。"}{query.error} <button className="button small" onClick={() => void query.refresh()}>重新读取</button></p>}
     {!bill && !query.error && <p className="empty" role="status">正在读取账单…</p>}
     {bill && (
       <FinanceSummary

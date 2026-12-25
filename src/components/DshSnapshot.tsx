@@ -1,6 +1,8 @@
 "use client";
 
 import { amountMask, useAmountsHidden } from "@/components/HomePrivacy";
+import { dateInTimezone } from "@/lib/time";
+import { ANALYTICS_TIMEZONE } from "@/lib/usage-analytics";
 import { dshReportIsStale, type DshReport } from "@/lib/dsh-connector";
 import { formatUsageCount } from "@/lib/usage-format";
 
@@ -48,7 +50,15 @@ export function DshSnapshot({ report, now, compact = false }: { report: DshRepor
   const days = new Set(rows.map((row) => row.date)).size;
   const inputTotal = totals.uncached + totals.cached;
   const cacheHitRate = inputTotal > 0 ? `${((totals.cached / inputTotal) * 100).toFixed(1)}%` : "—";
-  const windowCost = totals.hasCost ? totals.costCny : report.summary.estimatedCostWindowCny;
+  const today = dateInTimezone(new Date(now), ANALYTICS_TIMEZONE);
+  const todaysCosts = rows.flatMap((row) => row.date === today && row.estimatedCostCny !== null ? [row.estimatedCostCny] : []);
+  // Legacy snapshots can contain only a device summary. Never mix it into
+  // a report with account-wide rows or carry yesterday's total past midnight.
+  const summaryOnly = report.usage === undefined || report.mode === "mock";
+  const sameDay = dateInTimezone(new Date(report.sampledAt), ANALYTICS_TIMEZONE) === today;
+  const todayCost = todaysCosts.length ? todaysCosts.reduce((sum, value) => sum + value, 0)
+    : summaryOnly && sameDay ? report.summary.estimatedCostTodayCny : null;
+  const windowCost = totals.hasCost ? totals.costCny : summaryOnly ? report.summary.estimatedCostWindowCny : null;
   const stale = dshReportIsStale(report.sampledAt, now);
 
   if (compact) {
@@ -61,7 +71,7 @@ export function DshSnapshot({ report, now, compact = false }: { report: DshRepor
           </div>
           <div>
             <dt>官方估算花费</dt>
-            <dd>{hidden ? amountMask : <>{formatCny(windowCost)}{report.summary.estimatedCostTodayCny != null ? `（今日 ${formatCny(report.summary.estimatedCostTodayCny)}）` : ""}</>}</dd>
+            <dd>{hidden ? amountMask : <>{formatCny(windowCost)}{todayCost != null ? `（今日 ${formatCny(todayCost)}）` : ""}</>}</dd>
           </div>
         </dl>
         <div className="resource-footer">
@@ -103,7 +113,7 @@ export function DshSnapshot({ report, now, compact = false }: { report: DshRepor
         </div>
         <div>
           <span className="secondary-text">今日估算</span>
-          <div><strong>{hidden ? amountMask : formatCny(report.summary.estimatedCostTodayCny)}</strong></div>
+          <div><strong>{hidden ? amountMask : formatCny(todayCost)}</strong></div>
         </div>
         <div>
           <span className="secondary-text">请求 / Tokens</span>

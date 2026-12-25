@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { isSiteAdmin } from "@/db/site-ai";
 import { AppShell } from "@/components/AppShell";
 import { EntryByline, EntryCopyAction, EntrySource, LibraryEntryContent } from "@/components/LibraryEntryContent";
 import { readSharedEntry } from "@/db/library";
@@ -18,7 +19,7 @@ export default async function SharedEntryPage({ params }: { params: Promise<{ id
   const entry = inWorkspace(user.id, () => readSharedEntry(id));
   if (!entry) notFound();
   const information = Object.hasOwn(informationKinds, entry.kind);
-  return <AppShell username={user.username} teamAlias={user.teamAlias} userId={user.id}>
+  return <AppShell username={user.username} teamAlias={user.teamAlias} userId={user.id} isAdmin={isSiteAdmin(user.id)}>
     <article className="library-reader">
       <Link className="text-link" href={information ? "/resources?kind=updates" : "/resources"}>← 返回团队空间</Link>
       <EntryByline entry={entry} /><h1>{entry.title}</h1>
