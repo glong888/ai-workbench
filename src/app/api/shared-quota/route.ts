@@ -5,6 +5,7 @@ import {
   archiveSharedQuotaPool,
   createSharedQuotaPool,
   issueSharedQuotaToken,
+  leaveSharedQuotaPool,
   readSharedQuotaPoolsForUser,
   recordManualQuotaSnapshot,
   removeSharedQuotaMember,
@@ -30,6 +31,10 @@ const commandSchema = z.discriminatedUnion("action", [
     poolId: positiveInt,
     name: z.string().trim().min(1).max(48).optional(),
     cnyRate: z.number().finite().min(3).max(15).optional(),
+  }),
+  z.strictObject({
+    action: z.literal("leave_pool"),
+    poolId: positiveInt,
   }),
   z.strictObject({
     action: z.literal("archive_pool"),
@@ -109,6 +114,9 @@ export const POST = withWorkspace(async (request) => {
       }
       case "update_pool":
         updateSharedQuotaPool(user.id, cmd.poolId, { name: cmd.name, cnyRate: cmd.cnyRate });
+        return Response.json({ ok: true });
+      case "leave_pool":
+        leaveSharedQuotaPool(user.id, cmd.poolId);
         return Response.json({ ok: true });
       case "archive_pool":
         archiveSharedQuotaPool(user.id, cmd.poolId);

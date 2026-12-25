@@ -4,7 +4,9 @@ import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ChevronDown, Compass, LoaderCircle, Pencil, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
-import { ClientPage, apiRequest, useApi } from "@/components/ClientPage";
+import { useAccountProbe } from "@/components/useAccountProbe";
+import { useAmountsHidden } from "@/components/HomePrivacy";
+import { ClientPage, apiRequest, useApi, useCreateRequest } from "@/components/ClientPage";
 import { ConnectGuideModal } from "@/components/ConnectGuideModal";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { Modal } from "@/components/Modal";
@@ -38,41 +40,35 @@ function AiPageInner() {
   const [manualForm, setManualForm] = useState({ consumedQuota: "", balanceQuota: "", remainingQuota: "" });
   const [message, setMessage] = useState("");
   const [formError, setFormError] = useState("");
-  const [draftProbeOk, setDraftProbeOk] = useState("");
-  const [draftProbing, setDraftProbing] = useState(false);
+  const probe = useAccountProbe();
+  const hidden = useAmountsHidden();
+  const create = useCreateRequest();
   const [saving, setSaving] = useState(false);
   const { refreshAccount, refreshing } = useAccountRefresh(accounts.refresh, setMessage);
 
-  const probeDraftInModal = async () => {
-    if (draftProbing || saving) return;
-    setDraftProbing(true);
+  function probeDraftInModal() {
     setFormError("");
-    setDraftProbeOk("");
-    try {
-      const needsSiteUrl = accountForm.adapter === "sub2api" || accountForm.adapter === "newapi" || accountForm.adapter === "oneapi";
-      const result = await apiRequest<{ capabilities: Record<string, boolean> }>("/api/accounts/probe-draft", {
-        method: "POST",
-        body: JSON.stringify({
-          name: accountForm.name.trim() || "连接测试",
-          kind: "relay",
-          adapter: accountForm.adapter,
-          baseUrl: needsSiteUrl ? (accountForm.baseUrl || null) : null,
-          currency: accountForm.currency,
-          siteTimezone: accountForm.siteTimezone,
-          credential: accountForm.credential.trim(),
-          credentialKind: accountForm.adapter === "sub2api" || accountForm.adapter === "deepseek" ? "model_key" : accountForm.credentialKind,
-        }),
-      });
-      const labels = Object.entries(result.capabilities)
-        .filter(([, ok]) => ok)
-        .map(([k]) => capabilityLabel(k, accountForm.adapter));
-      setDraftProbeOk(`连接测试通过：${labels.join("、") || "账户认证成功"}`);
-    } catch (error) {
-      setFormError(error instanceof Error ? error.message : "连接测试失败");
-    } finally {
-      setDraftProbing(false);
+    return probe.run({
+      ...accountForm,
+      baseUrl: needsBaseUrl ? accountForm.baseUrl || null : null,
+      credentialKind: isSub2Api || accountForm.adapter === "deepseek" ? "model_key" : accountForm.credentialKind,
+    });
+  }
+
+  function closeGuide() {
+    setGuideOpen(false);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("guide")) {
+      url.searchParams.delete("guide");
+      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
     }
-  };
+  }
+
+  function closeAccount() {
+    if (saving) return;
+    probe.clear();
+    setModal(false);
+  }
 
   const probeAccount = async (account: Account) => {
     if (account.adapter === "manual") { setMessage("手动账户不需要连接测试"); return; }
@@ -108,7 +104,7 @@ function AiPageInner() {
   };
   const createAccount = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (saving) return;
+    if (saving || probe.busy) return;
     setSaving(true); setFormError("");
     try {
       const needsSiteUrl = accountForm.adapter === "sub2api" || accountForm.adapter === "newapi" || accountForm.adapter === "oneapi";
@@ -118,7 +114,7 @@ function AiPageInner() {
           ? { name: accountForm.name, kind: "relay", adapter: "manual", baseUrl: null, currency: accountForm.currency, siteTimezone: accountForm.siteTimezone }
           : { ...accountForm, kind: "relay", baseUrl: needsSiteUrl ? (accountForm.baseUrl || null) : null, credential: accountForm.credential || undefined };
       if (editingAccount) await apiRequest(`/api/accounts/${editingAccount}`, { method: "PATCH", body: JSON.stringify(body) });
-      else await apiRequest("/api/accounts", { method: "POST", body: JSON.stringify(body) });
+      else await create("/api/accounts", body);
       setAccountForm(initialAccount); setEditingAccount(null); setEditingOrigin(null); setModal(false); await accounts.refresh(); setMessage(editingAccount ? "账户已更新" : "AI 账户已添加");
     } catch (error) { setFormError(error instanceof Error ? error.message : "保存失败"); }
     finally { setSaving(false); }
@@ -136,7 +132,7 @@ function AiPageInner() {
       : accountForm.baseUrl.trim().replace(/\/+$/, "");
   const targetChanged = Boolean(editingOrigin && (accountForm.adapter !== editingOrigin.adapter || normalizedBaseUrl !== editingOrigin.baseUrl));
   const credentialRequired = !isCodex && !isManual && (!editingAccount || targetChanged || !editingOrigin?.hasCredential);
-  const addAccount = () => { setFormError(""); setDraftProbeOk(""); setEditingAccount(null); setEditingOrigin(null); setAccountForm(initialAccount); setModal(true); };
+  const addAccount = () => { setFormError(""); probe.clear(); setEditingAccount(null); setEditingOrigin(null); setAccountForm(initialAccount); setModal(true); };
   const activeAdapterGuide =
     accountForm.adapter === "sub2api" ||
     accountForm.adapter === "newapi" ||
@@ -187,7 +183,7 @@ function AiPageInner() {
           <div className="detail-actions">
             {account.adapter === "sub2api" && <Link className="button small" href={`/ai/usage?account=${account.id}`}>查看此账户用量</Link>}
             {account.adapter !== "manual" && account.adapter !== "codex" && <button className="button small" onClick={() => void probeAccount(account)}><ShieldCheck size={13} />测试连接</button>}
-            {account.adapter !== "sub2api" && account.adapter !== "glmcoding" && account.adapter !== "codex" && <button className="button small" onClick={() => { setFormError(""); setManualAccount(account); setManualForm({ consumedQuota: account.usage?.consumedQuota?.toString() || "", balanceQuota: account.usage?.balanceQuota?.toString() || "", remainingQuota: account.usage?.planRemainingQuota?.toString() || "" }); }} title="手动修正额度">手动额度</button>}
+            {account.adapter !== "sub2api" && account.adapter !== "glmcoding" && account.adapter !== "codex" && <button className="button small" onClick={() => { if (hidden && account.usage) { setMessage("请先点击顶部眼睛显示金额，再修改已有额度。"); return; } setFormError(""); setManualAccount(account); setManualForm({ consumedQuota: account.usage?.consumedQuota?.toString() || "", balanceQuota: account.usage?.balanceQuota?.toString() || "", remainingQuota: account.usage?.planRemainingQuota?.toString() || "" }); }} title="手动修正额度">手动额度</button>}
             <button className="button small" onClick={() => editAccount(account)}><Pencil size={13} />编辑</button><button className="button small danger" onClick={() => void removeAccount(account)}><Trash2 size={13} />归档</button>
           </div>
         </>;
@@ -217,7 +213,7 @@ function AiPageInner() {
       {formError && <p className="notice" role="alert">{formError}</p>}
       <div className="form-actions"><button type="button" className="button" disabled={saving} onClick={() => setManualAccount(null)}>取消</button><button className="button primary" disabled={saving}>{saving ? "保存中…" : "保存额度"}</button></div>
     </form></Modal>}
-    {modal && <Modal title={editingAccount ? "编辑账户" : "添加账户"} onClose={() => { if (!saving) setModal(false); }}><form className="form" onSubmit={createAccount}>
+    {modal && <Modal title={editingAccount ? "编辑账户" : "添加账户"} onClose={closeAccount}><form className="form" onChangeCapture={probe.clear} onSubmit={createAccount}>
       <div className="field"><label htmlFor="account-name">显示名称</label><input id="account-name" required value={accountForm.name} onChange={(event) => setAccountForm({ ...accountForm, name: event.target.value })} placeholder="例如：主力中转站" /></div>
       <div className="field"><label htmlFor="account-adapter">适配器</label><select id="account-adapter" value={accountForm.adapter} disabled={Boolean(editingAccount && isCodex)} onChange={(event) => {
         const nextAdapter = event.target.value as Account["adapter"];
@@ -229,7 +225,7 @@ function AiPageInner() {
           credential: "",
           ...(nextGuide ? { currency: nextGuide.defaultCurrency } : {}),
         });
-        setDraftProbeOk("");
+        probe.clear();
       }}>
         <option value="newapi">New API</option><option value="oneapi">One API</option><option value="sub2api">Sub2API（模型 Key）</option><option value="deepseek">DeepSeek 官方（API Key 余额）</option><option value="opencodego">OpenCode Go</option><option value="glmcoding">GLM Coding Plan</option><option value="codex" disabled={Boolean(editingAccount && !isCodex)}>ChatGPT · Codex</option><option value="manual">手动</option>
       </select></div>
@@ -239,15 +235,16 @@ function AiPageInner() {
           <span>{activeAdapterGuide.pitfall}</span>
         </div>
       )}
-      {needsBaseUrl && <div className="field"><label htmlFor="account-url">站点地址</label><input id="account-url" type="url" required value={accountForm.baseUrl} onChange={(event) => { setAccountForm({ ...accountForm, baseUrl: event.target.value }); setDraftProbeOk(""); }} placeholder={activeAdapterGuide?.urlPlaceholder || (isSub2Api ? "https://example.com/v1" : "https://example.com")} /></div>}
-      {isCodex ? <div className="notice">本机使用 Codex 时，直接前往 <Link className="text-link" href="/ai/codex-connector">Codex 额度</Link> 配置 Linux 或 Windows 同步。仅服务器授权需要保存此账户。</div> : isManual ? <div className="notice">{editingAccount && editingOrigin?.hasCredential ? "切换为手动账户后，原有访问凭据和站点地址将被清除。" : "手动账户不配置访问凭据，可通过卡片手动录入额度。"}</div> : <div className="field"><label htmlFor="account-key">{activeAdapterGuide?.keyLabel || (isSub2Api ? "模型 API Key" : isPlan ? "API Key" : "账户访问凭据")}</label><input id="account-key" type="password" required={credentialRequired} autoComplete="new-password" value={accountForm.credential} onChange={(event) => { setAccountForm({ ...accountForm, credential: event.target.value }); setDraftProbeOk(""); }} placeholder={editingAccount ? (credentialRequired ? "更改站点或适配器后需重新填写凭据" : "留空保留原凭据") : activeAdapterGuide?.keyPlaceholder} /></div>}
+      {needsBaseUrl && <div className="field"><label htmlFor="account-url">站点地址</label><input id="account-url" type="url" required value={accountForm.baseUrl} onChange={(event) => { setAccountForm({ ...accountForm, baseUrl: event.target.value }); }} placeholder={activeAdapterGuide?.urlPlaceholder || (isSub2Api ? "https://example.com/v1" : "https://example.com")} /></div>}
+      {isCodex ? <div className="notice">本机使用 Codex 时，直接前往 <Link className="text-link" href="/ai/codex-connector">Codex 额度</Link> 配置 Linux 或 Windows 同步。仅服务器授权需要保存此账户。</div> : isManual ? <div className="notice">{editingAccount && editingOrigin?.hasCredential ? "切换为手动账户后，原有访问凭据和站点地址将被清除。" : "手动账户不配置访问凭据，可通过卡片手动录入额度。"}</div> : <div className="field"><label htmlFor="account-key">{activeAdapterGuide?.keyLabel || (isSub2Api ? "模型 API Key" : isPlan ? "API Key" : "账户访问凭据")}</label><input id="account-key" type="password" required={credentialRequired} autoComplete="new-password" value={accountForm.credential} onChange={(event) => { setAccountForm({ ...accountForm, credential: event.target.value }); }} placeholder={editingAccount ? (credentialRequired ? "更改站点或适配器后需重新填写凭据" : "留空保留原凭据") : activeAdapterGuide?.keyPlaceholder} /></div>}
+      {probe.error && <p className="notice" role="alert">{probe.error}</p>}
       {!isCodex && !isManual && accountForm.credential.trim().length >= 4 && (
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
-          <button type="button" className="button small" disabled={draftProbing || saving} onClick={() => void probeDraftInModal()}>
-            {draftProbing ? <LoaderCircle size={13} className="sync-spinner" aria-hidden="true" /> : <ShieldCheck size={13} aria-hidden="true" />}
-            {draftProbing ? "测试中…" : "先测试连接"}
+          <button type="button" className="button small" disabled={probe.busy || saving} onClick={() => void probeDraftInModal()}>
+            {probe.busy ? <LoaderCircle size={13} className="sync-spinner" aria-hidden="true" /> : <ShieldCheck size={13} aria-hidden="true" />}
+            {probe.busy ? "测试中…" : "先测试连接"}
           </button>
-          {draftProbeOk && <span className="secondary-text" style={{ color: "var(--forest)", fontWeight: 600 }}>{draftProbeOk}</span>}
+          {probe.message && <span className="secondary-text" style={{ color: "var(--forest)", fontWeight: 600 }}>{probe.message}</span>}
         </div>
       )}
       {!isSub2Api && !isCodex && <details className="form-options"><summary>高级设置 <ChevronDown size={14} aria-hidden="true" /></summary><div className="form-row">
@@ -256,11 +253,11 @@ function AiPageInner() {
         {!isManual && <div className="field"><label htmlFor="account-credential-type">凭据类型</label><select id="account-credential-type" value={accountForm.credentialKind} onChange={(event) => setAccountForm({ ...accountForm, credentialKind: event.target.value as typeof accountForm.credentialKind })}><option value="account_token">账户访问凭据</option><option value="model_key">模型调用 Key</option></select></div>}
       </div></details>}
       {formError && <p className="notice" role="alert">{formError}</p>}
-      <div className="form-actions"><button type="button" className="button" disabled={saving} onClick={() => setModal(false)}>取消</button><button className="button primary" disabled={saving}>{saving ? "保存中…" : "保存账户"}</button></div>
+      <div className="form-actions"><button type="button" className="button" disabled={saving} onClick={closeAccount}>取消</button><button className="button primary" disabled={saving || probe.busy}>{saving ? "保存中…" : "保存账户"}</button></div>
     </form></Modal>}
     {guideOpen && (
       <ConnectGuideModal
-        onClose={() => setGuideOpen(false)}
+        onClose={closeGuide}
         onSuccess={async (msg) => {
           await accounts.refresh();
           setMessage(msg);

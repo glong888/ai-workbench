@@ -1,3 +1,4 @@
+import { workbenchDestination } from "@/lib/navigation";
 import { redirect } from "next/navigation";
 import { currentUser } from "@/lib/auth";
 import { LoginForm } from "@/components/LoginForm";
@@ -9,10 +10,11 @@ import { isCalendarDate } from "@/lib/validation";
 
 export const metadata = { title: "登录 · 爱之家" };
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ updated?: string; entry?: string | string[]; quote?: string | string[] }> }) {
-  const { updated, entry, quote } = await searchParams;
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ updated?: string; returnTo?: string | string[]; entry?: string | string[]; quote?: string | string[] }> }) {
+  const { updated, entry, quote, returnTo } = await searchParams;
   const awardDate = typeof quote === "string" && isCalendarDate(quote) ? quote : null;
-  const destination = awardDate ? `/team?quote=${awardDate}` : librarySharePath(entry) ?? "/";
+  const share = librarySharePath(entry);
+  const destination = awardDate ? `/team?quote=${awardDate}` : share ?? workbenchDestination(returnTo);
   if (await currentUser()) redirect(destination);
   const emailVerificationAvailable = isEmailDeliveryConfigured();
   return <main className="login-page">
@@ -33,7 +35,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       <div className="login-content">
         <h1>登录工作台</h1>
         <p>{awardDate ? `使用获奖账号登录，即可编辑 ${awardDate} 的冠军名言。`
-          : destination === "/" ? "查看你的 AI 用量、额度和账单。" : "使用自己的工作台账号登录后，即可查看团队分享。"}</p>
+          : share ? "使用自己的工作台账号登录后，即可查看团队分享。" : "查看你的 AI 用量、额度和账单。"}</p>
         {updated === "1" && <div className="notice" role="status">登录信息已更新，请重新登录。</div>}
         <ToastProvider>
           <LoginForm destination={destination} emailVerificationAvailable={emailVerificationAvailable} />

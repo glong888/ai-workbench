@@ -11,7 +11,7 @@ interface SettingsResponse { settings: Record<string, string>; }
 
 export default function SystemSettingsPage() {
   const isAdmin = useIsAdmin();
-  const { data, error, refresh } = useApi<SettingsResponse>("/api/settings", { settings: {} }, 0);
+  const { data, error, refresh, acceptSaved } = useApi<SettingsResponse>("/api/settings", { settings: {} }, 0);
   const [interval, setIntervalValue] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
@@ -24,8 +24,9 @@ export default function SystemSettingsPage() {
     if (saving || !interval) return;
     setSaving(true); setMessage(""); setActionError("");
     try {
-      await apiRequest("/api/settings", { method: "PATCH", body: JSON.stringify({ syncIntervalMinutes: Number(interval) }) });
-      await refresh(); setIntervalValue(null); setMessage("同步间隔已保存。");
+      const result = await apiRequest<SettingsResponse>("/api/settings", { method: "PATCH", body: JSON.stringify({ syncIntervalMinutes: Number(interval) }) });
+      acceptSaved(result);
+      setIntervalValue(null); setMessage("同步间隔已保存。");
     } catch (cause) { setActionError(cause instanceof Error ? cause.message : "保存失败"); }
     finally { setSaving(false); }
   }

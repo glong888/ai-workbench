@@ -72,6 +72,7 @@ export default function CodexConnectorPage() {
   }
 
   async function manage(mode: ConnectorMode, action: "issue" | "revoke") {
+    if (action === "revoke" && !window.confirm("使用这把上传密钥的所有设备将停止同步。恢复同步需生成新密钥并重新配对。确定撤销吗？")) return;
     setExpanded(current => ({ ...current, [mode]: true }));
     setBusy(true);
     setIssued(null);

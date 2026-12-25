@@ -158,7 +158,7 @@ export function ThemeSettingsSection() {
             <strong>在本浏览器隐藏金额</strong>
           </label>
           <span className="profile-hint" id="appearance-hide-amounts-hint">
-            与顶部眼睛按钮、指令面板中的开关同步；仅影响本机当前账号的显示，不改动数据，也不会同步到其他设备。
+            隐藏本机当前账号的金额和费用走势。编辑已有金额前请先显示金额。此开关不影响团队榜的可见范围。
           </span>
         </div>
       </div>

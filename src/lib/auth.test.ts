@@ -10,7 +10,7 @@ import { POST as signIn } from "@/app/api/auth/login/route";
 import { POST as signOut } from "@/app/api/auth/logout/route";
 import { POST as editCredentials } from "@/app/api/auth/credentials/route";
 import { GET as overview } from "@/app/api/overview/route";
-import { GET as readAccounts } from "@/app/api/accounts/route";
+import { GET as readAccounts, POST as addAccount } from "@/app/api/accounts/route";
 import { PATCH as saveSettings } from "@/app/api/settings/route";
 import { POST as backup } from "@/app/api/backup/route";
 import { GET as configTemplate } from "@/app/api/settings/template/route";
@@ -72,6 +72,57 @@ async function cookieFor(username: string, loginPassword = password) {
   expect(header).toContain("SameSite=lax");
   return header.split(";")[0];
 }
+
+it("rejects an old tab's payment when the cookie now belongs to another account", async () => {
+  const oldId = await setLogin("old-tab", password);
+  const current = await setLogin("switched-account", password);
+  const cookie = await cookieFor("switched-account");
+  const body = { action: "cash", title: "draft", paidOn: todayInTimezone(), amountMinor: 300, currency: "CNY", kind: "other" };
+  const save = (id: number) => {
+    const req = request("/api/finance", { method: "POST", body, cookie });
+    req.headers.set("X-AIW-Workspace", String(id));
+    return editFinance(req);
+  };
+  expect((await save(oldId)).status).toBe(401);
+  expect((await (await finance(request("/api/finance", { cookie }))).json()).cash).toEqual([]);
+  expect((await save(current)).status).toBe(200);
+});
+
+it("creates a linked card and plan atomically and retries a lost response only once", async () => {
+  await setLogin("signup-test", password);
+  const cookie = await cookieFor("signup-test");
+  const key = crypto.randomUUID();
+  const save = (includedAccountId?: number) => {
+    const req = request("/api/accounts", { method: "POST", cookie, body: {
+      name: "Card", adapter: "manual", kind: "relay",
+      subscription: { name: "Plan", currency: "CNY", priceMinor: 1999, billingCycle: "monthly", includedAccountId },
+    } });
+    req.headers.set("Idempotency-Key", key);
+    return addAccount(req);
+  };
+  const catalog = async () => (await (await finance(request("/api/finance?include=subscriptions", { cookie }))).json()).catalog;
+  expect((await save(999)).status).toBe(400);
+  expect(await catalog()).toMatchObject({ accounts: [], subscriptions: [] });
+  expect((await save()).status).toBe(201);
+  expect((await save()).status).toBe(201);
+  const result = await catalog();
+  expect(result.accounts).toHaveLength(1);
+  expect(result.subscriptions).toMatchObject([{ accountId: result.accounts[0].id, priceMinor: 1999 }]);
+});
+
+it("keeps the selected local source empty before upload and respects the Pi feature switch", async () => {
+  const user = await setLogin("source-user", password);
+  const cookie = await cookieFor("source-user");
+  inWorkspace(user, () => createAccount({ name: "Relay", kind: "relay", adapter: "sub2api" }));
+  const read = (account: number) => usage(request("/api/usage-analytics?account=" + account, { cookie }));
+  vi.stubEnv("AIW_PI_CONNECTOR_ENABLED", "false");
+  expect((await read(-5)).status).toBe(404);
+  vi.stubEnv("AIW_PI_CONNECTOR_ENABLED", "true");
+  for (const accountId of [-3, -4, -5]) {
+    const result = await read(accountId);
+    expect(await result.json()).toMatchObject({ accountId, days: [] });
+  }
+});
 
 it("persists one resource order for home and accounts without changing sync frequency or another user's cards", async () => {
   const user = await setLogin("sort-owner", password);

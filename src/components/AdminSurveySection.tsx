@@ -132,15 +132,15 @@ export function AdminSurveySection({
             )}
           </h2>
           <p className={styles.cardSub}>
-            手机端免登录填写入口 <code>/survey</code>，收集成员姓名、学号、每月 AI 花销、常用模型与网站共建意向。
+            {SURVEY_OPEN ? "手机端免登录填写，收集成员姓名、学号、每月 AI 花销、常用模型与网站共建意向。" : "已停止接收答卷，仍可查看和导出历史记录。"}
           </p>
         </div>
 
         <div className={styles.actionRow}>
-          <button type="button" className="button small primary" onClick={() => void copySurveyUrl()}>
+          {SURVEY_OPEN && <button type="button" className="button small primary" onClick={() => void copySurveyUrl()}>
             {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
             {copied ? "已复制链接" : "复制问卷链接"}
-          </button>
+          </button>}
           <Link className="button small" href="/survey" target="_blank">
             <ExternalLink size={14} aria-hidden="true" />
             预览问卷
@@ -227,7 +227,7 @@ export function AdminSurveySection({
       ) : visibleItems.length === 0 ? (
         <p className="secondary-text" style={{ margin: 0 }}>
           {summary.total === 0
-            ? "还没有收到问卷提交。点击上方「复制问卷链接」发到群里，大家用手机点开就能填写。"
+            ? (SURVEY_OPEN ? "还没有收到问卷提交。可复制问卷链接发给成员。" : "本次调研已结束，暂无答卷。")
             : "当前筛选条件下没有匹配记录。"}
         </p>
       ) : (

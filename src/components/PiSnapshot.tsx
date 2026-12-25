@@ -134,11 +134,11 @@ export function PiSnapshot({ report, now, compact = false }: { report: PiReport;
           : ""}）
       </div>
       {topModels.length > 0 ? (
-        <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gap: 4 }}>
+        <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 4 }}>
           {topModels.map(([model, stats]) => (
-            <li key={model} style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
+            <li key={model} style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: "2px 12px" }}>
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{model}</span>
-              <span className="secondary-text" style={{ whiteSpace: "nowrap" }}>
+              <span className="secondary-text" style={{ overflowWrap: "anywhere" }}>
                 {formatUsageCount(stats.requests)} 次 · {formatUsageCount(stats.tokens)}{stats.hasCost ? hidden ? ` · 约 ${amountMask}` : ` · 约 ${formatUsd(stats.costUsd)}` : ""}
               </span>
             </li>

@@ -156,6 +156,9 @@ describe("GLM quota sync", () => {
     const fiveHour = { type: "TOKENS_LIMIT", unit: 3, number: 5, percentage: 4 };
     const weekly = { type: "TOKENS_LIMIT", unit: 6, number: 1, percentage: 1 };
     const mcp = { type: "TIME_LIMIT", unit: 5, number: 1, usage: 1000, remaining: 873 };
+    // Each successful quota fetch also requests optional model history. Keep
+    // that follow-up offline and exercise the non-fatal history error path.
+    vi.mocked(fetchJsonExternal).mockResolvedValue({ status: 503, data: null });
     const respond = (...limits: unknown[]) => vi.mocked(fetchJsonExternal).mockResolvedValueOnce({ status: 200, data: { code: 200, success: true, data: { limits } } });
     respond(mcp, fiveHour, weekly);
     expect((await syncAccount(id)).status).toBe("ok");

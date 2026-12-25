@@ -56,7 +56,7 @@ export const GET = withWorkspace((request) => {
           firstDate: codexMeta.firstDate,
         }]
       : []),
-    ...(workbuddyMeta.hasData
+    ...(workbuddyMeta.hasData || account === String(WORKBUDDY_ANALYTICS_ACCOUNT_ID)
       ? [{
           id: WORKBUDDY_ANALYTICS_ACCOUNT_ID,
           name: "WorkBuddy（本机同步）",
@@ -65,7 +65,7 @@ export const GET = withWorkspace((request) => {
           firstDate: workbuddyMeta.firstDate,
         }]
       : []),
-    ...(dshMeta.hasData
+    ...(dshMeta.hasData || account === String(DSH_ANALYTICS_ACCOUNT_ID)
       ? [{
           id: DSH_ANALYTICS_ACCOUNT_ID,
           name: "DeepSeek Harness（本机同步）",
@@ -74,7 +74,7 @@ export const GET = withWorkspace((request) => {
           firstDate: dshMeta.firstDate,
         }]
       : []),
-    ...(piMeta.hasData
+    ...(piMeta.hasData || (piConnectorEnabled() && account === String(PI_ANALYTICS_ACCOUNT_ID))
       ? [{
           id: PI_ANALYTICS_ACCOUNT_ID,
           name: "Pi Agent（本机同步）",

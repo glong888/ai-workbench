@@ -1,5 +1,7 @@
 "use client";
 
+import { notifySessionChange } from "@/lib/workspace-client";
+
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import Image from "next/image";
 import { ArrowRight, Camera, CheckCircle2, KeyRound, Mail, RotateCcw, ShieldCheck, Trash2, Upload } from "lucide-react";
@@ -174,6 +176,7 @@ export function LoginForm({
         });
       }
 
+      notifySessionChange();
       if (openPostSetup && res.profile) {
         setSignedInProfile(res.profile);
         setVerifyEmail(res.profile.notificationEmail || loginEmail.trim());

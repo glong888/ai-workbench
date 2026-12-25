@@ -201,3 +201,18 @@ it("disables the site model board cost metrics while amounts are hidden", () => 
   expect(hidden).toContain("金额隐藏中：API 实扣与估算费用指标已停用");
   expect(hidden).toContain("金额隐藏中，显示金额后可查看");
 });
+
+it("uses all DeepSeek devices for today's estimate and discards the previous day's device summary", () => {
+  const sampledAt = "2026-12-14T17:00:00.000Z";
+  const today = Date.parse(sampledAt);
+  const summary = { windowDays: 31, sessionsScanned: 1, sessionsIncluded: 1, sessionsIgnored: 0,
+    allowedProviders: [], ignoredProviders: [], estimatedCostTodayCny: 1.25, estimatedCostWindowCny: 1.25 };
+  const row = { date: "2026-12-15", provider: "deepseek-official", model: "test", requests: 20, totalTokens: 200,
+    uncachedInputTokens: 100, cachedInputTokens: 0, cacheWriteTokens: 0, outputTokens: 100, estimatedCostCny: 1.25 };
+  const report = { version: 1, mode: "local", sampledAt, eventId: "fixture", deviceId: "test", summary } as const;
+  const markup = (now: number, usage?: typeof row[]) => renderToStaticMarkup(
+    createElement(DshSnapshot, { report: { ...report, usage }, now, compact: true }));
+  expect(markup(today, [row, { ...row, model: "test-2" }])).toContain("今日 ¥2.50");
+  expect(markup(today, [])).not.toContain("今日 ¥1.25");
+  expect(markup(today + 86400000)).not.toContain("今日 ¥1.25");
+});

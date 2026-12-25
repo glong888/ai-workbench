@@ -231,7 +231,7 @@ export function ResourceCard({ account, onRefresh, refreshing = false, balanceOn
   const isPlanWindow = usage?.source !== "manual" && account.adapter === "opencodego";
   const syncStatus = sample?.status;
   const status = syncStatus === "error" ? "error" : syncStatus === "stale" || syncStatus === "partial" ? "stale" : "";
-  const statusLabel = status === "error" ? "同步失败" : status === "stale" ? "数据不完整" : usage?.source === "manual" ? "手动录入" : usage?.source === "estimate" ? "估算" : syncStatus ? "更新于" : "等待同步";
+  const statusLabel = account.adapter === "manual" && status === "stale" ? "上次手动录入，余额和剩余次数可能已过期" : status === "error" ? "同步失败" : status === "stale" ? "数据不完整" : usage?.source === "manual" ? "手动录入" : usage?.source === "estimate" ? "估算" : syncStatus ? "更新于" : "等待同步";
   const sampledAt = sample && "sampledAt" in sample ? sample.sampledAt : usage?.updatedAt;
   const weeklyReset = weeklyResetNow === undefined ? undefined : { now: weeklyResetNow, sampledAt: freshAccountSampledAt(account) };
   const opencodeWeeklyForecast = isPlanWindow && weeklyReset ? computeQuotaForecast({

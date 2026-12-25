@@ -1,5 +1,6 @@
 "use client";
 
+import { notifySessionChange } from "@/lib/workspace-client";
 import { useState, type FormEvent } from "react";
 import { LockKeyhole, Mail, Save, ShieldCheck, UserRound } from "lucide-react";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
@@ -232,6 +233,7 @@ function CredentialsForm({ username }: { username: string }) {
         body: JSON.stringify({ username: nextUsername, currentPassword, newPassword: newPwd || undefined }),
       });
       toast.success("登录信息已更新，即将跳转到登录页");
+      notifySessionChange();
       setTimeout(() => window.location.replace("/login?updated=1"), 1000);
     } catch (cause) {
       const errorInfo = parseError(cause);

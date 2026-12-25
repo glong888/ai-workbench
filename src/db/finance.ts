@@ -24,20 +24,25 @@ export function readSubscriptionCosts(start: string, end: string) {
   const dates = usageDates(start, end);
   const rows = new Map<string, RankedRow>();
   const included = new Map<number, Set<string>>();
-  const subscriptions = db.prepare(`SELECT id, name, date(created_at, '+8 hours') AS created_on, date(archived_at, '+8 hours') AS archived_on
+  const subscriptions = db.prepare(`SELECT id, name, billing_start, date(created_at, '+8 hours') AS created_on, date(archived_at, '+8 hours') AS archived_on
     FROM subscriptions WHERE archived_at IS NULL OR date(archived_at, '+8 hours') > ? ORDER BY id`).all(start);
-  const readTerms = db.prepare(`SELECT * FROM subscription_terms WHERE subscription_id = ? AND (effective_on <= ? OR effective_on = ?)
+  const initialTerms = db.prepare("SELECT * FROM subscription_initial_terms WHERE subscription_id = ?");
+  const readPauses = db.prepare(`SELECT paused_on, resumed_on FROM subscription_pauses
+    WHERE subscription_id = ? AND paused_on <= ? AND resumed_on > ?`);
+  const readTerms = db.prepare(`SELECT * FROM subscription_terms WHERE subscription_id = ? AND effective_on <= ?
     ORDER BY effective_on DESC`);
   for (const sub of subscriptions) {
     const createdOn = String(sub.created_on);
-    const terms = readTerms.all(sub.id, end, createdOn) as unknown as Terms[];
-    const initial = terms.at(-1);
-    const recordedAtCreation = initial?.effective_on === createdOn ? initial : undefined;
-    const activeSince = recordedAtCreation ? subscriptionCycleStart(createdOn, recordedAtCreation.billing_cycle,
-      Boolean(recordedAtCreation.auto_renew), recordedAtCreation.renew_date) : createdOn;
+    const terms = readTerms.all(sub.id, end) as unknown as Terms[];
+    const pauses = readPauses.all(sub.id, end, start);
+    const recordedAtCreation = initialTerms.get(sub.id) as unknown as Omit<Terms, "effective_on"> | undefined;
+    const activeSince = sub.billing_start ? String(sub.billing_start) : recordedAtCreation
+      ? subscriptionCycleStart(createdOn, recordedAtCreation.billing_cycle, Boolean(recordedAtCreation.auto_renew), recordedAtCreation.renew_date)
+      : createdOn;
     const source = { key: String(sub.id), title: String(sub.name), kind: "subscription" as const, subscriptionId: Number(sub.id) };
     for (const day of dates) {
       if (day < activeSince || (sub.archived_on && day >= String(sub.archived_on))) continue;
+      if (pauses.some((p) => day >= String(p.paused_on) && day < String(p.resumed_on))) continue;
       const term = day < createdOn ? recordedAtCreation : terms.find((entry) => entry.effective_on <= day);
       if (!term) {
         addDay(rows, { ...source, currency: null }, day, null, "历史价格或账期未记录");
@@ -162,15 +167,18 @@ export function setMonthlyBudget(month: string, currency: string, limit: number 
   }
 }
 
-export function saveCashEntry(entry: Omit<CashEntry, "id">, id?: number): boolean {
+export function saveCashEntry(entry: Omit<CashEntry, "id">, id?: number, requestId?: string): boolean {
   const db = getDb();
   const canLink = entry.kind === "subscription" || entry.kind === "refund";
   if (entry.subscriptionId != null && !canLink) throw new Error("仅订阅扣款或退款可关联订阅");
   const values = [entry.paidOn, entry.kind, entry.title, entry.currency, entry.amountMinor] as const;
   const linked = entry.subscriptionId ?? null;
   try {
-    if (id === undefined) return Boolean(db.prepare(`INSERT INTO cash_entries(paid_on, kind, title, currency, amount_minor, subscription_id)
-      VALUES (?, ?, ?, ?, ?, ?)`).run(...values, linked).changes);
+    if (id === undefined) {
+      db.prepare(`INSERT INTO cash_entries(paid_on, kind, title, currency, amount_minor, subscription_id, creation_request)
+        VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(creation_request) DO NOTHING`).run(...values, linked, requestId ?? null);
+      return true;
+    }
     return Boolean(db.prepare(`UPDATE cash_entries SET paid_on = ?, kind = ?, title = ?, currency = ?, amount_minor = ?,
       subscription_id = CASE WHEN ? THEN subscription_id ELSE ? END WHERE id = ?`)
       .run(...values, Number(canLink && entry.subscriptionId === undefined), linked, id).changes);

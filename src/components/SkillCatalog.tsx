@@ -127,6 +127,13 @@ export function SkillCatalog() {
       await apiRequest("/api/library", { method: "POST", body: JSON.stringify(body) });
       setEditor(null);
       setMessage(success);
+      if (moveToMine) {
+        setSearch("");
+        setToolFilter("全部");
+        setCategoryFilter("all");
+        setDistFilter("all");
+        setOnlyLive(false);
+      }
       if (moveToMine && scope !== "mine") setScope("mine");
       else await query.refresh();
     } catch (cause) {

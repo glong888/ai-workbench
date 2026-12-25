@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceHeaders } from "@/lib/workspace-client";
+
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
 import { Bookmark, CloudRain, CloudUpload, Send, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { AnimatedEmoji, type CustomEmojiAssetInput } from "@/components/AnimatedEmoji";
@@ -247,6 +249,7 @@ export function PodiumCommentModal({
     formData.append("label", sanitizeCustomEmojiLabel(label));
     const response = await fetch("/api/team-podium-emojis", {
       method: "POST",
+      headers: workspaceHeaders(),
       body: formData,
     });
     const payload = (await response.json().catch(() => null)) as

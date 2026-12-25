@@ -6,7 +6,10 @@ import { assertSameOrigin } from "@/lib/validation";
 export const sessionCookie = "aiw_session";
 
 export function requestToken(request: Request): string | undefined {
-  return request.headers.get("cookie")?.split(/;\s*/).find((part) => part.startsWith(`${sessionCookie}=`))?.slice(sessionCookie.length + 1);
+  const token = request.headers.get("cookie")?.split(/;\s*/).find((part) => part.startsWith(`${sessionCookie}=`))?.slice(sessionCookie.length + 1);
+  const expected = request.headers.get("X-AIW-Workspace");
+  if (expected !== null && String(sessionUser(token)?.id) !== expected) return undefined;
+  return token;
 }
 
 export function isCurrentSession(request: Request): boolean {

@@ -1,5 +1,7 @@
 "use client";
 
+import { notifySessionChange } from "@/lib/workspace-client";
+
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { PasswordField } from "@/components/PasswordField";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/password-policy";
@@ -106,6 +108,7 @@ export function InviteRegisterForm({ token }: { token: string }) {
         return;
       }
 
+      notifySessionChange();
       window.location.replace("/");
     } catch {
       setError("网络连接异常，请检查网络后重试");

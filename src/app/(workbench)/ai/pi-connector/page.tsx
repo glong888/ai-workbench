@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useSyncExternalStore } from "react";
+import { PI_ANALYTICS_ACCOUNT_ID } from "@/lib/usage-analytics";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
@@ -100,6 +101,7 @@ export default function PiConnectorPage() {
   }
 
   async function manage(mode: PiConnectorMode, action: "issue" | "revoke") {
+    if (action === "revoke" && !window.confirm("使用这把上传密钥的所有设备将停止同步。恢复同步需生成新密钥并重新配对。确定撤销吗？")) return;
     setBusy(true);
     setIssued(null);
     setMessage("");
@@ -166,7 +168,7 @@ export default function PiConnectorPage() {
   return <>
     <WorkspaceHeader area="ai">
       <Link className="button" href="/ai?guide=1">接入官 Key 查余额 <ArrowRight size={14} aria-hidden="true" /></Link>
-      <Link className="button" href="/ai/usage">用量分析 <ArrowRight size={14} aria-hidden="true" /></Link>
+      {state.data.enabled && <Link className="button" href={`/ai/usage?account=${PI_ANALYTICS_ACCOUNT_ID}`}>用量分析 <ArrowRight size={14} aria-hidden="true" /></Link>}
       <button className="button" onClick={() => void state.refresh()}>刷新</button>
     </WorkspaceHeader>
     {state.error && <div className="notice page-error" role="alert">{state.error}</div>}

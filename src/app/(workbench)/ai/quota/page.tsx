@@ -447,6 +447,7 @@ function SharedQuotaPageInner() {
   }
 
   async function handleRevokeToken(poolId: number) {
+    if (!window.confirm("撤销后，使用这把密钥的所有设备将停止向此池上传。恢复同步需生成新密钥并重新配对。确定撤销吗？")) return;
     setIssuedToken(null);
     await runAction({ action: "revoke_token", poolId }, "你的上传密钥已撤销。");
   }
@@ -465,6 +466,16 @@ function SharedQuotaPageInner() {
     if (!activePool) return;
     if (!window.confirm(`确定将「${label}」移出共享池吗？对方的上传密钥会同步失效。`)) return;
     await runAction({ action: "remove_member", poolId: activePool.id, userId: targetUserId }, `已移出 ${label}。`);
+  }
+
+  async function handleLeavePool() {
+    if (!activePool || activePool.role !== "member" || busy) return;
+    if (!window.confirm(`退出「${activePool.name}」后，你将无法查看该池，相关设备的上传密钥立即失效。已上报的历史记录会保留。确定退出吗？`)) return;
+    const ok = await runAction({ action: "leave_pool", poolId: activePool.id }, "已退出共享池。");
+    if (ok) {
+      setIssuedToken(null);
+      setSelectedPoolId(null);
+    }
   }
 
   async function handleArchivePool() {
@@ -598,10 +609,13 @@ function SharedQuotaPageInner() {
             </div>
 
             <div className="detail-actions">
+              {activePool.role === "member" && (
+                <button type="button" className="button small danger" disabled={busy} onClick={() => void handleLeavePool()}>退出共享池</button>
+              )}
               {activePool.role === "owner" && (
                 <>
                   <button type="button" className="button small" onClick={() => setMembersOpen(true)}>
-                    <Users size={14} aria-hidden="true" /> {activeIsSolo ? "邀请成员转为共享" : "管理成员"}
+                    <Users size={14} aria-hidden="true" /> {activeIsSolo ? "添加成员转为共享" : "管理成员"}
                   </button>
                   <button type="button" className="button small danger" disabled={busy} onClick={() => void handleArchivePool()}>
                     {activeIsSolo ? "归档额度池" : "归档共享池"}
@@ -1049,8 +1063,8 @@ function SharedQuotaPageInner() {
 
             <p className="secondary-text" style={{ margin: 0 }}>
               {createMode === "solo"
-                ? "5 小时与周剩余额度仅本人可见。请求数与 Tokens 计入团队排行，等效花费可在个人设置中隐藏。以后可以邀请成员共享额度池。"
-                : "和几位熟人共用同一份 Gemini / Antigravity 套餐时使用；池内成员各自运行本机同步客户端，自动按真实用量换算分摊占比。"}
+                ? "5 小时与周剩余额度仅本人可见。请求数与 Tokens 计入团队排行，等效花费可在个人设置中隐藏。以后可直接添加成员共享额度池。"
+                : "勾选的成员会直接加入，无需接受邀请。所有成员可查看池内额度和用量分摊，可自行退出。"}
             </p>
 
             <div className="field">
@@ -1151,6 +1165,7 @@ function SharedQuotaPageInner() {
 
             {addableMembers.length > 0 ? (
               <form className="form-row" style={{ alignItems: "end" }} onSubmit={(e) => void handleAddMember(e)}>
+                <p className="secondary-text">添加后立即生效，无需对方确认。新成员可查看池内额度和用量分摊，可自行退出。</p>
                 <div className="field">
                   <label htmlFor="add-member-select">添加工作台成员</label>
                   <select
@@ -1164,7 +1179,7 @@ function SharedQuotaPageInner() {
                     ))}
                   </select>
                 </div>
-                <button type="submit" className="button primary" disabled={busy || !addMemberUserId}>加入共享池</button>
+                <button type="submit" className="button primary" disabled={busy || !addMemberUserId}>直接添加成员</button>
               </form>
             ) : (
               <p className="secondary-text">所有工作台用户都已加入该额度池。如需新增成员，可由站长在「管理后台」生成邀请链接或新建账号。</p>
