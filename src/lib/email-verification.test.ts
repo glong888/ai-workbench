@@ -167,7 +167,7 @@ describe("login email verification and avatar update", () => {
     expect(okRes.status).toBe(200);
     const okBody = (await okRes.json()) as { ok: boolean; profile?: { avatarData: string | null } };
     expect(okBody.ok).toBe(true);
-    expect(okBody.profile?.avatarData).toBe(TINY_PNG);
+    expect(okBody.profile?.avatarData).toMatch(/^data:image\/webp;base64,/);
 
     // Email-code login can also clear avatar back to default (avatarData: null)
     const issued = issueEmailVerificationCode({ email: "alice@example.com", purpose: "login" });

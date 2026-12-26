@@ -508,6 +508,8 @@ export function UsageOverview({
         </dl>
         <div className={styles.scope}>
           {report.activeSources.length > 0 && <span>数据来源 · {report.activeSources.join(" / ")}</span>}
+          {report.provisional && <span>含站点当日快照，待历史同步后核对。</span>}
+          {report.partialCounts && <span>部分请求数或 Tokens 缺失，仅统计已上报数据。</span>}
           {showCosts && report.costs.some(([unit]) => unit === "USD") && <span>中转站按原始单位显示，账单每 1 USD 记作 ¥1。</span>}
         </div>
       </section>

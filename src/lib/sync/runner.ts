@@ -75,15 +75,16 @@ export async function syncAccount(accountId: number, trigger: "manual" | "worker
 
     let consumed = result.consumedToday;
     let source = "stat";
-    if (consumed === null && baseline?.balanceQuota !== null && baseline?.balanceQuota !== undefined && result.balanceQuota !== null) {
-      const difference = baseline.balanceQuota - result.balanceQuota;
+    // Prefer the cumulative counter: a top-up hides spending in the balance.
+    if (consumed === null && baseline?.usedQuota !== null && baseline?.usedQuota !== undefined && result.usedQuota !== null) {
+      const difference = result.usedQuota - baseline.usedQuota;
       if (difference >= 0) {
         consumed = difference;
         source = "estimate";
       }
     }
-    if (consumed === null && baseline?.usedQuota !== null && baseline?.usedQuota !== undefined && result.usedQuota !== null) {
-      const difference = result.usedQuota - baseline.usedQuota;
+    if (consumed === null && baseline?.balanceQuota !== null && baseline?.balanceQuota !== undefined && result.balanceQuota !== null) {
+      const difference = baseline.balanceQuota - result.balanceQuota;
       if (difference >= 0) {
         consumed = difference;
         source = "estimate";
@@ -95,7 +96,7 @@ export async function syncAccount(accountId: number, trigger: "manual" | "worker
 
     const status = source === "plan_window" || (account.adapter === "deepseek" && result.balanceQuota !== null)
       ? "ok"
-      : (result.consumedToday === null ? "partial" : "ok");
+      : (result.consumedToday === null || result.unavailable?.length ? "partial" : "ok");
 
     upsertDailyUsage({
       accountId,
@@ -125,7 +126,7 @@ export async function syncAccount(accountId: number, trigger: "manual" | "worker
       ? "DeepSeek 官方余额已同步"
       : status === "ok"
         ? "同步完成"
-        : "余额已更新，今日统计接口不可用";
+        : `账户已更新，${result.unavailable?.join("、") || "今日统计"}暂不可用`;
     return { status, message };
   } catch (error) {
     const message = sanitizeAdapterError(error, secret);

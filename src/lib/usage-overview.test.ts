@@ -39,6 +39,21 @@ it("keeps currency and month boundaries separate, and never turns gaps into zero
   expect(month.coverage).toMatchObject({ slots: 4, reported: 3, priced: 2, verified: 2, complete: false });
 });
 
+it("keeps null, zero and partial GLM metrics consistent across tiles and trends", () => {
+  const date = "2026-12-26";
+  const glm = (requests: number | null, tokens: number | null, id = 1) => ({
+    id, name: "Plan", days: [{ date, requests, tokens, currency: null, actualCost: null, modelsCurrent: true, sampledAt: "", modelsCheckedOn: date, models: [] }],
+  });
+  for (const [requests, tokens] of [[9, null], [null, 20], [0, 0]] as const) {
+    for (const period of summarizeUsage(date, [], [], [], [glm(requests, tokens)]).periods) {
+      expect(period).toMatchObject({ requests, tokens, glm: { requests, tokens }, partialCounts: tokens === null || requests === null });
+      expect(period.trend.at(-1)).toMatchObject({ requests, tokens });
+    }
+  }
+  const mixed = summarizeUsage(date, [], [], [], [glm(2, 90), glm(3, null, 2)]);
+  expect(mixed.periods[0]).toMatchObject({ requests: 5, tokens: 90, partialCounts: true });
+});
+
 it("ranks checked models across accounts by requests, tokens or same-currency cost", () => {
   const day = (date: string, model: string, currency: string, actualCost: number, modelsCurrent = true): AnalyticsDay => ({
     date, actualCost, currency, requests: 1, tokens: 3, sampledAt: "", modelsCurrent, modelsCheckedOn: date,

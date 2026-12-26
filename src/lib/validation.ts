@@ -55,7 +55,7 @@ export function creationRequest(request: Request) {
   return key == null ? undefined : z.uuid().parse(key);
 }
 
-export const accountPatchSchema = accountBase.partial();
+export const accountPatchSchema = accountBase.partial().extend({ replaceSource: z.boolean().optional() });
 
 export function assertCodexAccount(input: { kind?: string; credential?: string; baseUrl?: string | null }): void {
   if ((input.kind && input.kind !== "relay") || input.credential || input.baseUrl) {

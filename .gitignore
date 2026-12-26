@@ -7,3 +7,5 @@ coverage/
 data/
 backups/
 .DS_Store
+# 交接记录含服务器路径，仅保留在本机
+HANDOFF.md

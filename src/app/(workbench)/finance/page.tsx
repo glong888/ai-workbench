@@ -1,6 +1,9 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { useSearchParams } from "next/navigation";
+import { selectedBillMonth } from "@/lib/report-navigation";
+import { todayInTimezone } from "@/lib/time";
 import { ChevronLeft, ChevronRight, RefreshCw, Sparkles } from "lucide-react";
 import { apiRequest, useApi, useCreateRequest } from "@/components/ClientPage";
 import { FinanceSummary } from "@/components/FinanceSummary";
@@ -132,11 +135,11 @@ const BUDGET_PRESETS: Record<string, readonly number[]> = {
 export default function FinancePage() {
   const create = useCreateRequest();
   const hidden = useAmountsHidden();
-  const [month, setMonth] = useState("");
+  const month = selectedBillMonth(useSearchParams().get("month"), todayInTimezone("Asia/Shanghai"));
   const query = useApi<(MonthBill & { catalog: SubscriptionCatalog }) | null>(`/api/finance?include=subscriptions${month ? `&month=${month}` : ""}`, null, 180_000);
   const bill = query.data;
   const [lastWrite, setLastWrite] = useState<{ month: string; previous: typeof query.lastData } | null>(null);
-  const [editor, setEditor] = useState<Editor | null>(null);
+  const [editor, setEditor] = useState<(Editor & { month: string }) | null>(null);
   const [budgetCurrency, setBudgetCurrency] = useState("CNY");
   const [budgetAmount, setBudgetAmount] = useState("");
   const [paymentKind, setPaymentKind] = useState<CashKind>("subscription");
@@ -148,6 +151,14 @@ export default function FinancePage() {
   const paymentCurrency = editor?.type === "cash" ? editor.entry?.currency || editor.subscription?.currency || "CNY" : "CNY";
   const canLinkPayment = paymentKind === "subscription" || paymentKind === "refund";
   const currentBudget = bill && resolveBudgetFor(bill, budgetCurrency);
+
+  // History navigation must not reuse an open budget or payment form for another month.
+  if (editor && editor.month !== selected) setEditor(null);
+
+  function setMonth(value: string) {
+    const search = value && value !== latest ? `?month=${value}` : "";
+    if (location.search !== search) window.history.pushState(null, "", `/finance${search}${location.hash}`);
+  }
 
   function selectBudgetCurrency(code: string) {
     const amount = bill && resolveBudgetFor(bill, code).limitMinor;
@@ -166,7 +177,7 @@ export default function FinancePage() {
     } else {
       setPaymentKind(next.entry?.kind ?? "subscription");
     }
-    setEditor(next);
+    setEditor({ ...next, month: selected });
   };
 
   async function write(body: object, options?: { newMonth?: string; successMsg?: string }) {

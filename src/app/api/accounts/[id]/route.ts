@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { isCurrentSession, withWorkspace } from "@/lib/auth";
 import { readAuthBody } from "@/lib/auth-body";
-import { acquireSyncLock, archiveAccount, getAccount, queueSyncRequest, releaseSyncLock, updateAccount } from "@/db/repositories";
+import { accountChangeImpact, acquireSyncLock, archiveAccount, createAccount, getAccount, queueSyncRequest, releaseSyncLock, updateAccount } from "@/db/repositories";
 import {
   accountPatchSchema,
   adapterSupportsBaseUrl,
@@ -17,8 +17,11 @@ import { isSub2ApiKey } from "@/lib/sub2api";
 
 type Context = { params: Promise<{ id: string }> };
 
-export const GET = withWorkspace(async (_request, context: Context) => {
+export const GET = withWorkspace(async (request, context: Context) => {
   const account = getAccount(Number((await context.params).id));
+  if (account && new URL(request.url).searchParams.has("impact")) {
+    return NextResponse.json({ impact: accountChangeImpact(account.id) });
+  }
   return account ? NextResponse.json({ account }) : NextResponse.json({ error: "账户不存在" }, { status: 404 });
 });
 
@@ -37,20 +40,8 @@ export const PATCH = withWorkspace(async (request, context: Context) => {
       assertCodexAccount(body);
       return NextResponse.json({ account: updateAccount(id, { name: body.name }) });
     }
-    if (adapter === "manual") {
-      if (body.baseUrl) throw new Error("该适配器不支持自定义站点地址");
-      if (body.credential) throw new Error("手动账户不需要访问凭据");
-      const reconfigure = adapter !== current.adapter || current.baseUrl !== null || Boolean(current.credentialHint);
-      const lockOwner = reconfigure ? randomUUID() : undefined;
-      if (reconfigure && !acquireSyncLock(id, 90, lockOwner)) return NextResponse.json({ error: "该账户正在同步，请稍后再保存" }, { status: 409 });
-      try {
-        const account = updateAccount(id, { ...body, adapter: "manual", baseUrl: null, credential: undefined }, { clearCredentials: true });
-        return account ? NextResponse.json({ account }) : NextResponse.json({ error: "账户不存在" }, { status: 404 });
-      } finally {
-        if (reconfigure) releaseSyncLock(id, lockOwner);
-      }
-    }
-    if (kind !== "relay") throw new Error(adapter === "sub2api" ? "Sub2API 只支持中转站账户" : "自动同步账户仅支持中转站类型");
+    if (adapter === "manual" && body.credential) throw new Error("手动账户不需要访问凭据");
+    if (adapter !== "manual" && kind !== "relay") throw new Error("自动同步账户仅支持中转站类型");
     if (body.credential && body.credential.length < 4) throw new Error("凭据长度无效");
     let resolvedBaseUrl: string | null;
     if (adapter === "sub2api") {
@@ -64,22 +55,28 @@ export const PATCH = withWorkspace(async (request, context: Context) => {
       resolvedBaseUrl = null;
     }
     if (adapter === "sub2api" && body.credential && !isSub2ApiKey(body.credential)) throw new Error("Sub2API 模型 Key 格式无效");
-    const adapterChanged = adapter !== current.adapter;
-    const baseUrlChanged = resolvedBaseUrl !== current.baseUrl;
-    const targetChanged = adapterChanged || baseUrlChanged;
-    if ((targetChanged || !current.credentialHint) && !body.credential) throw new Error("更换适配器或站点时，请输入对应的 API Key");
+    const targetChanged = adapter !== current.adapter || resolvedBaseUrl !== current.baseUrl;
+    if (adapter !== "manual" && (targetChanged || !current.credentialHint) && !body.credential) {
+      throw new Error("更换适配器或站点时，请输入对应的 API Key");
+    }
+    if (targetChanged && !body.replaceSource) {
+      return NextResponse.json({ error: "更换来源需确认归档旧账户并创建新账户，请刷新后重试" }, { status: 409 });
+    }
     const reconfigure = targetChanged || Boolean(body.credential);
-    const clearSub2ApiHistory = current.adapter === "sub2api" && adapter === "sub2api" && baseUrlChanged;
     const lockOwner = reconfigure ? randomUUID() : undefined;
     if (reconfigure && !acquireSyncLock(id, 90, lockOwner)) return NextResponse.json({ error: "该账户正在同步，请稍后再保存" }, { status: 409 });
     let account;
     try {
-      account = updateAccount(
-        id,
-        { ...body, baseUrl: resolvedBaseUrl, credentialKind: adapter === "sub2api" || adapter === "deepseek" ? "model_key" : body.credentialKind },
-        { clearSub2ApiHistory },
-      );
-      if (reconfigure && account) queueSyncRequest(id);
+      const credentialKind = adapter === "sub2api" || adapter === "deepseek" ? "model_key" : body.credentialKind;
+      if (targetChanged) {
+        account = createAccount({
+          ...body, name: body.name ?? current.name, kind, adapter, baseUrl: resolvedBaseUrl, credentialKind,
+          currency: body.currency ?? current.currency, siteTimezone: body.siteTimezone ?? current.siteTimezone,
+        }, { replaceId: id, sync: adapter !== "manual" });
+      } else {
+        account = updateAccount(id, { ...body, baseUrl: resolvedBaseUrl, credentialKind });
+        if (reconfigure && account) queueSyncRequest(id);
+      }
     } finally {
       if (reconfigure) releaseSyncLock(id, lockOwner);
     }

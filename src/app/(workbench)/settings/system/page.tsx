@@ -5,6 +5,7 @@ import { useState, type FormEvent } from "react";
 import { Archive, ArrowUpRight, Copy, DatabaseBackup, ExternalLink, KeyRound, Save, Shield, ShieldCheck } from "lucide-react";
 import { useIsAdmin } from "@/components/AdminContext";
 import { apiRequest, useApi } from "@/components/ClientPage";
+import type { workspaceSyncStatus } from "@/lib/sync/worker-status";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 
 interface SettingsResponse { settings: Record<string, string>; }
@@ -12,6 +13,8 @@ interface SettingsResponse { settings: Record<string, string>; }
 export default function SystemSettingsPage() {
   const isAdmin = useIsAdmin();
   const { data, error, refresh, acceptSaved } = useApi<SettingsResponse>("/api/settings", { settings: {} }, 0);
+  const sync = useApi<ReturnType<typeof workspaceSyncStatus> | null>("/api/sync-requests", null, 15_000);
+  const status = sync.data;
   const [interval, setIntervalValue] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
@@ -52,6 +55,16 @@ export default function SystemSettingsPage() {
     {message && <p className="notice page-error" role="status">{message}</p>}
     <div className="profile-layout">
       <section className="panel"><div className="panel-header"><div><h2>同步策略</h2><p>设置当前工作区的自动同步间隔。Worker 每 5 秒检查手动请求。</p></div><ShieldCheck size={20} aria-hidden="true" /></div>
+        {sync.error ? <p className="notice" role="alert">同步状态读取失败 <button type="button" className="button small" onClick={() => void sync.refresh()}>重试</button></p>
+          : status && <div className="form">
+            <div className={status.online ? "profile-hint" : "notice"}>
+              <strong>{status.online ? "同步服务在线" : "未检测到同步服务心跳"}</strong>
+              {status.lastSeen && <> · 最后心跳 {new Date(status.lastSeen).toLocaleString("zh-CN")}</>}
+              {!status.online && <p>{isAdmin ? "请检查 Worker 是否运行，以及数据目录是否与 Web 一致。" : "已提交的任务会保留，请联系管理员检查同步服务。"}</p>}
+            </div>
+            <p className="profile-hint">本工作区手动刷新 · {status.queued} 个排队，{status.running} 个处理中
+              {status.queued > 0 && `，最长已等待 ${status.waitSeconds} 秒`}。{status.lastOk ? `最近一次成功或部分同步于 ${new Date(status.lastOk).toLocaleString("zh-CN")}。` : "暂无成功同步记录。"}</p>
+          </div>}
         <form className="form" onSubmit={save}><div className="form-row">
           <label className="field">工作台时区<input value={data.settings.timezone ?? ""} placeholder="读取中…" readOnly /></label>
           <label className="field">自动同步间隔（分钟）<input type="number" min="1" max="1440" step="1" required disabled={!configured || saving} value={interval ?? configured ?? ""} onChange={(event) => setIntervalValue(event.target.value)} /></label>

@@ -101,7 +101,7 @@ describe("AppShell narrow-screen header and more menu (#41)", () => {
     )!;
     act(() => paletteItem.click());
     expect(document.querySelector('[role="menu"]')).toBeNull();
-    expect(document.querySelector('[role="dialog"][aria-label="指令面板"]')).toBeTruthy();
+    expect(document.querySelector('dialog[open][aria-label="指令面板"]')).toBeTruthy();
   });
 
   it("omits admin entry from the more menu for non-admin users and closes on Escape", async () => {

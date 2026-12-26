@@ -7,6 +7,7 @@ import { ChevronDown, Compass, LoaderCircle, Pencil, Plus, RefreshCw, ShieldChec
 import { useAccountProbe } from "@/components/useAccountProbe";
 import { useAmountsHidden } from "@/components/HomePrivacy";
 import { ClientPage, apiRequest, useApi, useCreateRequest } from "@/components/ClientPage";
+import { useConfirmDialog } from "@/components/ConfirmDialog";
 import { ConnectGuideModal } from "@/components/ConnectGuideModal";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { Modal } from "@/components/Modal";
@@ -43,6 +44,7 @@ function AiPageInner() {
   const probe = useAccountProbe();
   const hidden = useAmountsHidden();
   const create = useCreateRequest();
+  const { confirm, dialog } = useConfirmDialog();
   const [saving, setSaving] = useState(false);
   const { refreshAccount, refreshing } = useAccountRefresh(accounts.refresh, setMessage);
 
@@ -99,7 +101,7 @@ function AiPageInner() {
     setModal(true);
   };
   const removeAccount = async (account: Account) => {
-    if (!window.confirm(`归档“${account.name}”？历史数据会保留。`)) return;
+    if (!await confirm({ title: "归档账户", message: `归档“${account.name}”后将停止同步，保留已有用量和账单。关联的订阅仍会按原规则分摊。`, confirmText: "归档" })) return;
     try { await apiRequest(`/api/accounts/${account.id}`, { method: "DELETE" }); await accounts.refresh(); setMessage("账户已归档"); } catch (error) { setMessage(error instanceof Error ? error.message : "归档失败"); }
   };
   const createAccount = async (event: React.FormEvent) => {
@@ -113,9 +115,26 @@ function AiPageInner() {
         : accountForm.adapter === "manual"
           ? { name: accountForm.name, kind: "relay", adapter: "manual", baseUrl: null, currency: accountForm.currency, siteTimezone: accountForm.siteTimezone }
           : { ...accountForm, kind: "relay", baseUrl: needsSiteUrl ? (accountForm.baseUrl || null) : null, credential: accountForm.credential || undefined };
-      if (editingAccount) await apiRequest(`/api/accounts/${editingAccount}`, { method: "PATCH", body: JSON.stringify(body) });
-      else await create("/api/accounts", body);
-      setAccountForm(initialAccount); setEditingAccount(null); setEditingOrigin(null); setModal(false); await accounts.refresh(); setMessage(editingAccount ? "账户已更新" : "AI 账户已添加");
+      if (editingAccount) {
+        if (targetChanged) {
+          const { impact } = await apiRequest<{ impact: { days: number; firstDate: string | null; lastDate: string | null; subscriptions: number } }>(
+            `/api/accounts/${editingAccount}?impact=1`,
+          );
+          const history = impact.days ? `保留 ${impact.firstDate} 至 ${impact.lastDate} 的 ${impact.days} 天记录和历史账单。` : "尚无每日用量记录。";
+          const linked = impact.subscriptions ? `${impact.subscriptions} 个关联订阅仍绑定旧账户，如需调整请前往订阅与账单。` : "";
+          if (!await confirm({
+            title: "更换账户来源",
+            message: [
+              "将归档原账户、清除旧凭据，并独立登记新账户。",
+              history + linked,
+              "只想更新密钥？请取消并保留原地址和适配器。",
+            ].join("\n\n"),
+            confirmText: "归档并新建",
+          })) return;
+        }
+        await apiRequest(`/api/accounts/${editingAccount}`, { method: "PATCH", body: JSON.stringify({ ...body, replaceSource: targetChanged }) });
+      } else await create("/api/accounts", body);
+      setAccountForm(initialAccount); setEditingAccount(null); setEditingOrigin(null); setModal(false); await accounts.refresh(); setMessage(targetChanged ? "原账户已归档，新账户已添加" : editingAccount ? "账户已更新" : "AI 账户已添加");
     } catch (error) { setFormError(error instanceof Error ? error.message : "保存失败"); }
     finally { setSaving(false); }
   };
@@ -125,11 +144,16 @@ function AiPageInner() {
   const isManual = accountForm.adapter === "manual";
   const isPlan = accountForm.adapter === "glmcoding" || accountForm.adapter === "opencodego";
   const needsBaseUrl = isSub2Api || accountForm.adapter === "newapi" || accountForm.adapter === "oneapi";
-  const normalizedBaseUrl = !needsBaseUrl
+  const enteredBaseUrl = !needsBaseUrl
     ? ""
     : isSub2Api
       ? accountForm.baseUrl.trim().replace(/\/+$/, "").replace(/\/v1$/i, "")
       : accountForm.baseUrl.trim().replace(/\/+$/, "");
+  let normalizedBaseUrl = enteredBaseUrl;
+  if (enteredBaseUrl) {
+    try { normalizedBaseUrl = new URL(enteredBaseUrl).toString().replace(/\/$/, ""); }
+    catch { /* Let the form and the server report invalid input. */ }
+  }
   const targetChanged = Boolean(editingOrigin && (accountForm.adapter !== editingOrigin.adapter || normalizedBaseUrl !== editingOrigin.baseUrl));
   const credentialRequired = !isCodex && !isManual && (!editingAccount || targetChanged || !editingOrigin?.hasCredential);
   const addAccount = () => { setFormError(""); probe.clear(); setEditingAccount(null); setEditingOrigin(null); setAccountForm(initialAccount); setModal(true); };
@@ -236,7 +260,7 @@ function AiPageInner() {
         </div>
       )}
       {needsBaseUrl && <div className="field"><label htmlFor="account-url">站点地址</label><input id="account-url" type="url" required value={accountForm.baseUrl} onChange={(event) => { setAccountForm({ ...accountForm, baseUrl: event.target.value }); }} placeholder={activeAdapterGuide?.urlPlaceholder || (isSub2Api ? "https://example.com/v1" : "https://example.com")} /></div>}
-      {isCodex ? <div className="notice">本机使用 Codex 时，直接前往 <Link className="text-link" href="/ai/codex-connector">Codex 额度</Link> 配置 Linux 或 Windows 同步。仅服务器授权需要保存此账户。</div> : isManual ? <div className="notice">{editingAccount && editingOrigin?.hasCredential ? "切换为手动账户后，原有访问凭据和站点地址将被清除。" : "手动账户不配置访问凭据，可通过卡片手动录入额度。"}</div> : <div className="field"><label htmlFor="account-key">{activeAdapterGuide?.keyLabel || (isSub2Api ? "模型 API Key" : isPlan ? "API Key" : "账户访问凭据")}</label><input id="account-key" type="password" required={credentialRequired} autoComplete="new-password" value={accountForm.credential} onChange={(event) => { setAccountForm({ ...accountForm, credential: event.target.value }); }} placeholder={editingAccount ? (credentialRequired ? "更改站点或适配器后需重新填写凭据" : "留空保留原凭据") : activeAdapterGuide?.keyPlaceholder} /></div>}
+      {isCodex ? <div className="notice">本机使用 Codex 时，直接前往 <Link className="text-link" href="/ai/codex-connector">Codex 额度</Link> 配置 Linux 或 Windows 同步。仅服务器授权需要保存此账户。</div> : isManual ? <div className="notice">{editingAccount && editingOrigin?.hasCredential ? "切换后将归档旧账户并清除旧凭据，新建的手动账户无需凭据。" : "手动账户不配置访问凭据，可通过卡片手动录入额度。"}</div> : <div className="field"><label htmlFor="account-key">{activeAdapterGuide?.keyLabel || (isSub2Api ? "模型 API Key" : isPlan ? "API Key" : "账户访问凭据")}</label><input id="account-key" type="password" required={credentialRequired} autoComplete="new-password" value={accountForm.credential} onChange={(event) => { setAccountForm({ ...accountForm, credential: event.target.value }); }} placeholder={editingAccount ? (credentialRequired ? "更改站点或适配器后需重新填写凭据" : "留空保留原凭据") : activeAdapterGuide?.keyPlaceholder} /></div>}
       {probe.error && <p className="notice" role="alert">{probe.error}</p>}
       {!isCodex && !isManual && accountForm.credential.trim().length >= 4 && (
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
@@ -253,8 +277,9 @@ function AiPageInner() {
         {!isManual && <div className="field"><label htmlFor="account-credential-type">凭据类型</label><select id="account-credential-type" value={accountForm.credentialKind} onChange={(event) => setAccountForm({ ...accountForm, credentialKind: event.target.value as typeof accountForm.credentialKind })}><option value="account_token">账户访问凭据</option><option value="model_key">模型调用 Key</option></select></div>}
       </div></details>}
       {formError && <p className="notice" role="alert">{formError}</p>}
-      <div className="form-actions"><button type="button" className="button" disabled={saving} onClick={closeAccount}>取消</button><button className="button primary" disabled={saving || probe.busy}>{saving ? "保存中…" : "保存账户"}</button></div>
+      <div className="form-actions"><button type="button" className="button" disabled={saving} onClick={closeAccount}>取消</button><button className="button primary" disabled={saving || probe.busy}>{saving ? "处理中…" : targetChanged ? "核对更换影响" : "保存账户"}</button></div>
     </form></Modal>}
+    {dialog}
     {guideOpen && (
       <ConnectGuideModal
         onClose={closeGuide}

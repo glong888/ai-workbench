@@ -5,23 +5,29 @@ export function lastUsageScan(accountId: number): string | undefined {
   return getDb().prepare("SELECT scanned_on FROM usage_analytics_sync WHERE account_id = ?").get(accountId)?.scanned_on as string | undefined;
 }
 
-export function readRelayBillingDays(start: string, end: string) {
-  return getDb().prepare(`
-    SELECT account_id, usage_date, requests, total_tokens, actual_cost, currency
+// Both billing and analytics use the same fallback. A dated daily report always wins,
+// even if a later wallet snapshot is available. Never infer a foreign site's day.
+const relayDaysSql = `
+    SELECT account_id, usage_date, requests, total_tokens, actual_cost, currency,
+      sampled_at, models_sampled_at, models_checked_on, 0 AS provisional
     FROM usage_daily_sub2api WHERE usage_date BETWEEN ? AND ?
     UNION ALL
     SELECT snapshot.account_id, date(snapshot.sampled_at, '+8 hours'),
       json_extract(snapshot.snapshot_json, '$.today.requests'),
       json_extract(snapshot.snapshot_json, '$.today.tokens'),
       json_extract(snapshot.snapshot_json, '$.today.actualCost'),
-      json_extract(snapshot.snapshot_json, '$.currency')
+      json_extract(snapshot.snapshot_json, '$.currency'),
+      snapshot.sampled_at, NULL, NULL, 1
     FROM sub2api_usage snapshot JOIN accounts ON accounts.id = snapshot.account_id
     WHERE accounts.adapter = 'sub2api' AND accounts.site_timezone = 'Asia/Shanghai'
       AND json_type(snapshot.snapshot_json, '$.today') = 'object'
       AND date(snapshot.sampled_at, '+8 hours') BETWEEN ? AND ?
       AND NOT EXISTS (SELECT 1 FROM usage_daily_sub2api day WHERE day.account_id = snapshot.account_id
         AND day.usage_date = date(snapshot.sampled_at, '+8 hours'))
-  `).all(start, end, start, end);
+`;
+
+export function readRelayBillingDays(start: string, end: string) {
+  return getDb().prepare(relayDaysSql).all(start, end, start, end);
 }
 
 function transaction(write: () => void) {
@@ -95,7 +101,8 @@ export function listAnalyticsAccounts(): AnalyticsAccount[] {
         ELSE (SELECT MIN(usage_date) FROM usage_daily_sub2api WHERE account_id = a.id)
       END AS first_date
     FROM accounts a
-    WHERE (a.adapter = 'sub2api' AND a.archived_at IS NULL)
+    WHERE (a.adapter = 'sub2api' AND (a.archived_at IS NULL OR (a.site_timezone = 'Asia/Shanghai'
+      AND EXISTS (SELECT 1 FROM sub2api_usage s WHERE s.account_id = a.id AND json_type(s.snapshot_json, '$.today') = 'object'))))
        OR EXISTS (SELECT 1 FROM usage_daily_sub2api WHERE account_id = a.id)
        OR EXISTS (SELECT 1 FROM usage_daily_glm WHERE account_id = a.id)
     ORDER BY a.archived_at IS NOT NULL OR a.adapter NOT IN ('sub2api', 'glmcoding'), a.id
@@ -231,9 +238,9 @@ export function readAnalyticsDays(accountId: number, start: string, end: string)
   const rows = db.prepare(`
     SELECT d.*, m.model, m.requests AS model_requests, m.total_tokens AS model_tokens, m.actual_cost AS model_cost,
       m.currency AS model_currency, m.input_tokens, m.output_tokens, m.cache_creation_tokens, m.cache_read_tokens
-    FROM usage_daily_sub2api d LEFT JOIN usage_daily_model m USING(account_id, usage_date)
-    WHERE d.account_id = ? AND d.usage_date BETWEEN ? AND ? ORDER BY d.usage_date, m.model
-  `).all(accountId, start, end);
+    FROM (${relayDaysSql}) d LEFT JOIN usage_daily_model m USING(account_id, usage_date)
+    WHERE d.account_id = ? ORDER BY d.usage_date, m.model
+  `).all(start, end, start, end, accountId);
   const days = new Map<string, AnalyticsDay>();
   for (const row of rows) {
     const date = String(row.usage_date);
@@ -242,6 +249,7 @@ export function readAnalyticsDays(accountId: number, start: string, end: string)
       day = { date, requests: row.requests as number | null, tokens: row.total_tokens as number | null,
         actualCost: row.actual_cost as number | null, currency: row.currency as string | null, sampledAt: String(row.sampled_at),
         modelsCurrent: row.models_sampled_at !== null, modelsCheckedOn: row.models_checked_on as string | null, models: [] };
+      if (row.provisional) day.provisional = true;
       days.set(date, day);
     }
     if (row.model !== null) day.models.push({ model: String(row.model), requests: row.model_requests as number | null,

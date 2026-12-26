@@ -5,9 +5,12 @@
 .overlay {
   position: fixed;
   inset: 0;
-  /* Above the shell header (z-index 20) and mobile nav; toasts (9999) stay
-     on top so theme-switch failures are visible after the palette closes. */
-  z-index: 90;
+  margin: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  border: 0;
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -15,6 +18,8 @@
   background: rgb(10 12 28 / 45%);
   backdrop-filter: blur(3px);
 }
+
+.overlay::backdrop { background: transparent; }
 
 .dialog {
   width: min(560px, 100%);

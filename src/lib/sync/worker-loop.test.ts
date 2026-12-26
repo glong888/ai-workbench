@@ -19,6 +19,7 @@ import {
   recentSyncRuns,
   updateSettings,
 } from "@/db/repositories";
+import { recordWorkerHeartbeat, workerHeartbeat, workspaceSyncStatus } from "@/lib/sync/worker-status";
 import { createWorkerLoop } from "@/lib/sync/worker-loop";
 import { checkAndNotifyDailyChampion } from "@/lib/sync/daily-champion";
 import { saveUsageScan } from "@/db/usage-analytics";
@@ -494,5 +495,106 @@ describe("Worker loop reliability, ordering, recovery, and pruning", () => {
       expect(db.prepare("SELECT COUNT(*) AS n FROM usage_samples WHERE account_id = ?").get(account.id)?.n).toBe(1);
       expect(db.prepare("SELECT balance_quota FROM usage_samples WHERE account_id = ?").get(account.id)?.balance_quota).toBe(90);
     });
+  });
+
+  it("keeps manual slots available for new work while a previous manual task is blocked", async () => {
+    const enqueue = (workspace: number, host: string) => inWorkspace(workspace, () => {
+      const account = createAccount({ name: host, kind: "relay", adapter: "newapi", baseUrl: `https://${host}` });
+      return queueSyncRequest(account.id);
+    });
+    const first = enqueue(1, "a.example");
+    const barrier = Promise.withResolvers<void>();
+    const events: number[] = [];
+    const loop = createWorkerLoop({
+      sync: async () => {
+        const w = workspaceId();
+        events.push(w);
+        if (w === 1) await barrier.promise;
+        return { status: "ok", message: "ok" };
+      },
+    });
+    const initial = loop.drainRequests();
+    try {
+      expect(inWorkspace(1, () => latestSyncRequest(first)?.status)).toBe("running");
+      const second = enqueue(2, "b.example");
+      await Promise.all([loop.drainRequests(), loop.drainRequests()]);
+      expect(inWorkspace(2, () => latestSyncRequest(second)?.status)).toBe("done");
+      expect(events).toEqual([1, 2]);
+    } finally {
+      barrier.resolve();
+      await initial;
+      await loop.waitForManualRequests();
+    }
+    expect(inWorkspace(1, () => latestSyncRequest(first)?.status)).toBe("done");
+  });
+
+  it("shares manual slots fairly and limits concurrent work per site across all polls", async () => {
+    const barrier = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    const jobs = new Map<string, string>();
+    for (const [w, host] of [[1, "a"], [1, "a"], [1, "a"], [2, "b"], [2, "c"], [3, "d"]] as const) {
+      inWorkspace(w, () => {
+        const account = createAccount({ name: host, kind: "relay", adapter: "newapi", baseUrl: `https://${host}.example` });
+        jobs.set(`${w}:${account.id}`, host);
+        queueSyncRequest(account.id);
+      });
+    }
+    const loop = createWorkerLoop({
+      sync: async id => {
+        calls.push(jobs.get(`${workspaceId()}:${id}`)!);
+        await barrier.promise;
+        return { status: "ok", message: "ok" };
+      },
+    });
+    const draining = loop.drainRequests();
+    try {
+      await loop.drainRequests();
+      expect(calls).toEqual(["a", "b", "d", "a"]);
+    } finally { barrier.resolve(); await draining; }
+    expect(calls.sort()).toEqual(["a", "a", "a", "b", "c", "d"]);
+  });
+
+  it("distinguishes stopped and live workers and reports the current workspace queue only", () => {
+    expect(workerHeartbeat()).toEqual({ online: false, lastSeen: null });
+    recordWorkerHeartbeat();
+    const lastSeen = Date.parse(workerHeartbeat().lastSeen!);
+    expect(workerHeartbeat(lastSeen + 19_000).online).toBe(true);
+    expect(workerHeartbeat(lastSeen + 21_000).online).toBe(false);
+    inWorkspace(1, () => {
+      const account = createAccount({ name: "First", kind: "relay", adapter: "newapi" });
+      const request = queueSyncRequest(account.id);
+      const requestedAt = Date.parse(String(latestSyncRequest(request)?.requested_at));
+      expect(workspaceSyncStatus(requestedAt + 5_000)).toMatchObject({ queued: 1, running: 0, waitSeconds: 5, lastOk: null });
+      claimSyncRequest(request);
+      expect(workspaceSyncStatus()).toMatchObject({ queued: 0, running: 1 });
+    });
+    expect(inWorkspace(2, () => workspaceSyncStatus())).toMatchObject({ queued: 0, running: 0 });
+  });
+
+  it("serves manual refreshes while an automatic sync is still running", async () => {
+    const slow = inWorkspace(1, () => createAccount({ name: "Slow", kind: "relay", adapter: "newapi", baseUrl: "https://a.example", credential: "secret-a" }));
+    const wanted = inWorkspace(2, () => createAccount({ name: "Wanted", kind: "relay", adapter: "newapi", baseUrl: "https://b.example", credential: "secret-b" }));
+    let finishSlow = () => {};
+    const slowSync = new Promise<void>((resolve) => { finishSlow = resolve; });
+    const events: string[] = [];
+    const loop = createWorkerLoop({
+      sync: async (accountId, trigger) => {
+        events.push(`w${workspaceId()}:${accountId}:${trigger}`);
+        if (workspaceId() === 1 && trigger === "worker") await slowSync;
+        return { status: "ok", message: "ok" };
+      },
+      now: () => 1_700_000_000_000,
+    });
+
+    const tick = loop.tick();
+    await vi.waitFor(() => expect(events).toEqual([`w1:${slow.id}:worker`]));
+    const request = inWorkspace(2, () => queueSyncRequest(wanted.id));
+    await Promise.all([loop.drainRequests(), loop.drainRequests()]);
+    expect(inWorkspace(2, () => latestSyncRequest(request))).toMatchObject({ status: "done" });
+
+    finishSlow();
+    await tick;
+    // The refreshed account is not synced a second time by the tick that was already running.
+    expect(events).toEqual([`w1:${slow.id}:worker`, `w2:${wanted.id}:manual`]);
   });
 });

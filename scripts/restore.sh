@@ -6,8 +6,8 @@ caller_pwd="$PWD"
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 source_path="${1:-}"
 target_spec="${2:-workbench}"
-if [[ -z "$source_path" ]]; then
-  echo "usage: $0 /path/to/backup.db[.enc] [workbench|identity|workspace:<id>]" >&2
+if [[ -z "$source_path" || ( $# -ge 2 && -z "${2:-}" ) || $# -gt 3 || ( $# -eq 3 && "$3" != "--dry-run" ) ]]; then
+  echo "usage: $0 /path/to/backup.db[.enc] [workbench|identity|workspace:<id>] [--dry-run]" >&2
   exit 2
 fi
 case "$source_path" in
@@ -20,7 +20,7 @@ if [[ ! -f "$source_path" ]]; then
 fi
 
 cd "$repo_root"
-data_dir="${AIW_DATA_DIR:-./data}"
+data_dir="${AIW_DATA_DIR:-$(node --env-file-if-exists=.env.local -p 'process.env.AIW_DATA_DIR || "./data"')}"
 if [[ -n "${AIW_DATA_DIR:-}" && "$data_dir" != /* ]]; then data_dir="$caller_pwd/$data_dir"; fi
 
 case "$target_spec" in
@@ -43,17 +43,22 @@ case "$target_spec" in
     fi
     ;;
   *)
-    echo "usage: $0 /path/to/backup.db[.enc] [workbench|identity|workspace:<id>]" >&2
+    echo "usage: $0 /path/to/backup.db[.enc] [workbench|identity|workspace:<id>] [--dry-run]" >&2
     exit 2
     ;;
 esac
 
-tmp_decrypted=""
+target_id="$target_spec"
+if [[ "$target_id" == workbench ]]; then target_id=workspace:1; fi
+selection=implicit
+if (( $# >= 2 )); then selection=explicit; fi
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/aiw-restore.XXXXXXXX")"
 tmp_target=""
 tmp_pre_plain=""
 services=()
 cleanup() {
-  if [[ -n "$tmp_decrypted" && -f "$tmp_decrypted" ]]; then rm -f -- "$tmp_decrypted"; fi
+  rm -f -- "$scratch"/{decrypted,checked}.db{,-journal,-wal,-shm}
+  rmdir -- "$scratch" || echo "could not remove restore scratch directory" >&2
   if [[ -n "$tmp_target" && -f "$tmp_target" ]]; then rm -f -- "$tmp_target"; fi
   if [[ -n "$tmp_pre_plain" && -f "$tmp_pre_plain" ]]; then rm -f -- "$tmp_pre_plain"; fi
   if ((${#services[@]})); then systemctl --user start "${services[@]}"; fi
@@ -62,14 +67,19 @@ trap cleanup EXIT
 
 restore_source="$source_path"
 if node --import=tsx "$repo_root/scripts/backup-crypto.ts" is-encrypted "$source_path" 2>/dev/null; then
-  tmp_decrypted="$(mktemp "${TMPDIR:-/tmp}/aiw-restore-decrypted-XXXXXX.db")"
-  rm -f -- "$tmp_decrypted"
+  tmp_decrypted="$scratch/decrypted.db"
   node --env-file-if-exists="$repo_root/.env.local" --import=tsx "$repo_root/scripts/backup-crypto.ts" decrypt "$source_path" "$tmp_decrypted"
-  chmod 600 "$tmp_decrypted" 2>/dev/null || true
   restore_source="$tmp_decrypted"
 fi
 
-sqlite3 "$restore_source" 'PRAGMA integrity_check;' | grep -qx 'ok'
+# Validate the exact copy that will be installed, before touching services or live data.
+checked="$scratch/checked.db"
+escaped_checked="${checked//\'/\'\'}"
+sqlite3 -readonly "$restore_source" 'PRAGMA integrity_check;' | grep -qx 'ok'
+sqlite3 -readonly -cmd '.timeout 5000' "$restore_source" "VACUUM INTO '$escaped_checked'"
+node --import=tsx "$repo_root/scripts/backup-crypto.ts" validate "$checked" "$target_id" "$selection"
+echo "restore target: $database"
+if [[ "${3:-}" == "--dry-run" ]]; then exit 0; fi
 mkdir -p "$(dirname "$database")"
 chmod 700 "$(dirname "$database")" 2>/dev/null || true
 
@@ -89,19 +99,13 @@ if [[ -f "$database" ]]; then
   escaped_pre="${tmp_pre_plain//\'/\'\'}"
   sqlite3 -cmd '.timeout 5000' "$database" "VACUUM INTO '$escaped_pre'"
   chmod 600 "$tmp_pre_plain"
-  if node --env-file-if-exists="$repo_root/.env.local" --import=tsx "$repo_root/scripts/backup-crypto.ts" encrypt "$tmp_pre_plain" "$database.before-restore-$pre_stamp.db.enc" 2>/dev/null; then
-    chmod 600 "$database.before-restore-$pre_stamp.db.enc"
-    rm -f -- "$tmp_pre_plain"
-    tmp_pre_plain=""
-  else
-    mv -f -- "$tmp_pre_plain" "$database.before-restore-$pre_stamp"
-    chmod 600 "$database.before-restore-$pre_stamp"
-    tmp_pre_plain=""
-  fi
+  node --env-file-if-exists="$repo_root/.env.local" --import=tsx "$repo_root/scripts/backup-crypto.ts" encrypt "$tmp_pre_plain" "$database.before-restore-$pre_stamp.db.enc" "$target_id"
+  chmod 600 "$database.before-restore-$pre_stamp.db.enc"
+  rm -f -- "$tmp_pre_plain"
+  tmp_pre_plain=""
 fi
-tmp_target="$database.restoring-$$.tmp"
-escaped_tmp="${tmp_target//\'/\'\'}"
-sqlite3 -cmd '.timeout 5000' "$restore_source" "VACUUM INTO '$escaped_tmp'"
+tmp_target="$(mktemp "$database.restoring.XXXXXXXX")"
+cp -- "$checked" "$tmp_target"
 chmod 600 "$tmp_target"
 rm -f -- "$database-wal" "$database-shm"
 mv -f -- "$tmp_target" "$database"

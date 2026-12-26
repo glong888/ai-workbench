@@ -91,7 +91,6 @@ export function parseGlmCodingModelUsage(payload: unknown, startDate: string, en
     if (reqs !== null || toks !== null) byDate.set(startDate, { requests: reqs, tokens: toks });
   }
   return [...byDate.entries()]
-    .filter(([, row]) => (row.requests ?? 0) > 0 || (row.tokens ?? 0) > 0)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([date, row]) => ({ date, requests: row.requests, tokens: row.tokens }));
 }

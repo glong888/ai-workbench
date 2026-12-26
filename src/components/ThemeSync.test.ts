@@ -83,6 +83,27 @@ afterEach(() => {
 });
 
 describe("ThemeSettingsSection & CommandPalette theme sync (#41/#42)", () => {
+  it("contains keyboard focus, respects composition and closes from the list", async () => {
+    await act(async () => root.render(createElement(Harness)));
+    const trigger = document.getElementById("open-palette")!;
+    trigger.focus();
+    openPalette();
+    const input = document.querySelector<HTMLInputElement>('[aria-label="搜索指令"]')!;
+    const list = document.querySelector<HTMLElement>('[role="listbox"]')!;
+    expect(document.activeElement).toBe(input);
+    for (const shiftKey of [false, true]) {
+      const tab = new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
+      act(() => { list.dispatchEvent(tab); });
+      expect(tab.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(input);
+    }
+    act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true })); });
+    expect(pushMock).not.toHaveBeenCalled();
+    act(() => { list.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(document.querySelector("dialog[open]")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it("keeps settings cards and command palette synchronized across alternating switches for all three themes without refresh", async () => {
     const savedThemes: string[] = [];
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {

@@ -34,6 +34,9 @@ export interface WorkerLoopOptions {
   onError?: (message: string, error: unknown) => void;
 }
 
+const MANUAL_BATCH_SIZE = 10;
+const MANUAL_CONCURRENCY = 4;
+const MANUAL_PER_SITE = 2;
 const PRUNE_INTERVAL_MS = 24 * 60 * 60_000;
 
 function defaultNewsIntervalMs(): number {
@@ -73,6 +76,9 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
   let recoveredPendingChampion = false;
   const exhaustedChampionDates = new Set<string>();
   let tickRunning = false;
+  const manualSites = new Map<string, string>();
+  const manualBatches = new Set<Promise<void>>();
+  let lastWorkspace = 0;
 
   const syncKey = (accountId: number) => `${workspaceId()}:${accountId}`;
 
@@ -98,31 +104,26 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
     }));
   }
 
-  async function processRequests(): Promise<void> {
-    for (const request of pendingSyncRequests(10)) {
-      if (isShuttingDown()) return;
-      const id = Number(request.id);
-      const accountId = Number(request.account_id);
-      if (!claimSyncRequest(id)) continue;
+  async function processRequest(id: number, accountId: number): Promise<void> {
+    if (!claimSyncRequest(id)) return;
+    try {
+      const outcome = await sync(accountId, "manual");
+      if (outcome.status === "busy") {
+        requeueSyncRequest(id);
+        return;
+      }
+      const key = syncKey(accountId);
+      failures.set(key, 0);
+      backoffUntil.delete(key);
+      lastSyncAt.set(key, now());
+      finishSyncRequest(id, outcome.status === "error" ? "error" : "done", outcome.message);
+    } catch (error) {
+      onError(`worker request ${id} for account ${accountId} failed`, error);
+      backoffUntil.set(syncKey(accountId), now() + 5_000);
       try {
-        const outcome = await sync(accountId, "manual");
-        if (outcome.status === "busy") {
-          requeueSyncRequest(id);
-          continue;
-        }
-        const key = syncKey(accountId);
-        failures.set(key, 0);
-        backoffUntil.delete(key);
-        lastSyncAt.set(key, now());
-        finishSyncRequest(id, outcome.status === "error" ? "error" : "done", outcome.message);
-      } catch (error) {
-        onError(`worker request ${id} for account ${accountId} failed`, error);
-        backoffUntil.set(syncKey(accountId), now() + 5_000);
-        try {
-          finishSyncRequest(id, "error", "同步任务异常中断");
-        } catch (finishError) {
-          onError(`worker failed to finalize request ${id}`, finishError);
-        }
+        finishSyncRequest(id, "error", "同步任务异常中断");
+      } catch (finishError) {
+        onError(`worker failed to finalize request ${id}`, finishError);
       }
     }
   }
@@ -134,6 +135,7 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
       if (account.kind !== "relay" || account.adapter === "manual") continue;
       if (account.adapter === "codex" && !hasCodexLogin(account.id)) continue;
       const key = syncKey(account.id);
+      if (manualSites.has(key)) continue;
       const currentNow = now();
       const last = lastSyncAt.get(key);
       const dueAt = Math.max(backoffUntil.get(key) ?? 0, last === undefined ? 0 : last + interval);
@@ -166,32 +168,90 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
     return [...new Set([1, ...workspaceIds()])].filter((id) => inWorkspace(id, () => hasWorkspaceDb()));
   }
 
+  // Both passes can reach a workspace first, so recovery must run once before any sync there.
+  function recoverInterrupted(id: number): void {
+    if (initialized.has(id)) return;
+    requeueInterruptedSyncRequests();
+    failInterruptedSyncRuns();
+    initialized.add(id);
+  }
+
+  function syncSite(baseUrl: unknown, adapter: unknown) {
+    if (typeof baseUrl === "string") {
+      try { return new URL(baseUrl).hostname; } catch { /* The adapter reports the invalid address. */ }
+    }
+    return String(adapter);
+  }
+
+  // Interleave workspaces before filling the available slots. A later poll may use
+  // free slots while a slow manual request from an earlier poll is still running.
+  async function drainBatch(): Promise<void> {
+    if (isShuttingDown() || manualSites.size >= MANUAL_CONCURRENCY) return;
+    const ids = activeWorkspaceIds();
+    const offset = ids.indexOf(lastWorkspace) + 1;
+    const queues = [...ids.slice(offset), ...ids.slice(0, offset)].map(id => {
+      try {
+        return inWorkspace(id, () => {
+          recoverInterrupted(id);
+          return pendingSyncRequests(MANUAL_BATCH_SIZE).map(row => ({
+            workspace: id, id: Number(row.id), accountId: Number(row.account_id),
+            key: syncKey(Number(row.account_id)),
+            site: syncSite(row.base_url, row.adapter),
+          }));
+        });
+      } catch (error) {
+        onError(`worker workspace ${id} manual requests failed`, error);
+        return [];
+      }
+    });
+    const pending: (typeof queues)[number] = [];
+    for (let index = 0; index < MANUAL_BATCH_SIZE; index++) {
+      for (const queue of queues) if (queue[index]) pending.push(queue[index]);
+    }
+
+    async function runSlot() {
+      while (!isShuttingDown() && manualSites.size < MANUAL_CONCURRENCY) {
+        const sites = [...manualSites.values()];
+        const next = pending.findIndex(job => !manualSites.has(job.key)
+          && sites.filter(site => site === job.site).length < MANUAL_PER_SITE);
+        if (next < 0) return;
+        const [job] = pending.splice(next, 1);
+        lastWorkspace = job.workspace;
+        manualSites.set(job.key, job.site);
+        try {
+          await inWorkspace(job.workspace, () => processRequest(job.id, job.accountId));
+        } catch (error) {
+          onError(`worker workspace ${job.workspace} manual request failed`, error);
+        } finally {
+          manualSites.delete(job.key);
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(MANUAL_CONCURRENCY, pending.length) }, runSlot));
+  }
+
+  function drainRequests(): Promise<void> {
+    const batch = drainBatch().finally(() => manualBatches.delete(batch));
+    manualBatches.add(batch);
+    return batch;
+  }
+
+  async function waitForManualRequests(): Promise<void> {
+    await Promise.allSettled([...manualBatches]);
+  }
+
   async function tick(): Promise<void> {
     if (tickRunning || isShuttingDown()) return;
     tickRunning = true;
     try {
-      const ids = activeWorkspaceIds();
       // Pass 1: recover interrupted state and drain manual refresh queues across all workspaces first.
-      for (const id of ids) {
-        if (isShuttingDown()) break;
-        try {
-          await inWorkspace(id, async () => {
-            if (!initialized.has(id)) {
-              requeueInterruptedSyncRequests();
-              failInterruptedSyncRuns();
-              initialized.add(id);
-            }
-            await processRequests();
-          });
-        } catch (error) {
-          onError(`worker workspace ${id} manual requests failed`, error);
-        }
-      }
+      await drainRequests();
       // Pass 2: run periodic automatic syncs and daily history pruning.
-      for (const id of ids) {
+      for (const id of activeWorkspaceIds()) {
         if (isShuttingDown()) break;
         try {
           await inWorkspace(id, async () => {
+            recoverInterrupted(id);
             await processAutomaticSync();
             const currentNow = now();
             if (currentNow - (lastPrunedAt.get(id) ?? 0) >= PRUNE_INTERVAL_MS) {
@@ -311,5 +371,5 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
     }
   }
 
-  return { tick };
+  return { tick, drainRequests, waitForManualRequests };
 }

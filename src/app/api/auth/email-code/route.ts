@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { z } from "zod";
 import { issueEmailVerificationCode, normalizeEmail } from "@/db/identity";
 import { checkAuthOrigin } from "@/lib/auth";
@@ -49,17 +49,19 @@ export async function POST(request: Request) {
   }
 
   if (issued.shouldDeliver) {
-    try {
-      await sendVerificationCodeEmail({
-        to: parsedEmail,
-        code: issued.code,
-        purpose: "login",
-        expiresMinutes: issued.expiresMinutes,
-      });
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : "发送验证码邮件失败，请稍后重试";
-      return NextResponse.json({ error: message }, { status: 502, headers });
-    }
+    // Send after responding: a slower reply or a delivery error would reveal which emails are registered.
+    after(async () => {
+      try {
+        await sendVerificationCodeEmail({
+          to: parsedEmail,
+          code: issued.code,
+          purpose: "login",
+          expiresMinutes: issued.expiresMinutes,
+        });
+      } catch (cause) {
+        console.error("login code email failed:", cause instanceof Error ? cause.message : "unknown error");
+      }
+    });
   }
 
   return NextResponse.json(

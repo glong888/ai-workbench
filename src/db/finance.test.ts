@@ -6,7 +6,7 @@ import { closeDb, getDb } from "@/db/client";
 import { readMonthBill, saveCashEntry, setMonthlyBudget } from "@/db/finance";
 import { getAccount, recentUsageDays, saveManualAccountUsage, archiveAccount, archiveSubscription, createAccount, createSubscription, deleteSubscriptionPermanently, listSubscriptions, restoreSubscription, saveSub2ApiUsage, updateAccount, updateSubscription } from "@/db/repositories";
 import { readTeamUsage } from "@/db/team-usage";
-import { listOverviewUsageAccounts, readAnalyticsDays, saveUsageScan } from "@/db/usage-analytics";
+import { listOverviewUsageAccounts, readAnalyticsDays, saveGlmUsageDays, saveUsageScan } from "@/db/usage-analytics";
 import { effectiveBillCurrencies, estimateMonthlySubscriptionsCny, formatMoneyDisplay, minorToCost, parseMinor, resolveBudgetFor } from "@/lib/finance";
 import { dateInTimezone } from "@/lib/time";
 import { ANALYTICS_TIMEZONE, usageDates } from "@/lib/usage-analytics";
@@ -120,13 +120,31 @@ it("uses only the dated same-timezone relay snapshot when its daily record is mi
   const day = "2026-11-01";
   const snapshot = { currency: "USD", walletBalance: null, today: { requests: 4, tokens: 400, actualCost: cost(250) }, total: null, days: [] };
   for (const account of [relay, foreign]) saveSub2ApiUsage(account.id, snapshot, "ok", "2026-10-31T16:05:00Z");
+  expect(readAnalyticsDays(foreign.id, day, day)).toEqual([]);
+  expect(readAnalyticsDays(relay.id, "2026-10-31", "2026-10-31")).toEqual([]);
+  const days = readAnalyticsDays(relay.id, day, day);
+  expect(days).toMatchObject([{ date: day, requests: 4, tokens: 400, actualCost: cost(250), provisional: true, models: [], modelsCurrent: false }]);
+  const overview = summarizeUsage(day, [{ id: relay.id, name: relay.name, createdDate: day, days }]);
+  expect(overview.periods[0]).toMatchObject({ provisional: true, tokens: 400, requests: 4, costs: [["USD", cost(250)]], models: [] });
   expect(readTeamUsage("2026-10-31", "2026-10-31").requests).toBeNull();
   expect(readTeamUsage(day, day)).toMatchObject({ requests: 4, tokens: 400, requestDays: 1,
     costs: [{ currency: "CNY", apiCost: cost(250), knownTotal: cost(250) }] });
   expect(readMonthBill("2026-11", day).currencies).toMatchObject([{ currency: "CNY", api: cost(250) }]);
 
   saveUsageScan(relay.id, [{ date: day, currency: "USD", requests: 7, tokens: 560, actualCost: cost(400) }], day, "2026-11-01T02:00:00Z");
+  const finalDays = readAnalyticsDays(relay.id, day, day);
+  expect(finalDays).toMatchObject([{ date: day, requests: 7, tokens: 560, actualCost: cost(400) }]);
+  expect(finalDays[0].provisional).toBeUndefined();
   expect(readTeamUsage(day, day)).toMatchObject({ requests: 7, tokens: 560, costs: [{ apiCost: cost(400) }] });
+}));
+
+it("keeps missing GLM tokens separate from zero when combining team totals", () => inWorkspace(1, () => {
+  const glm = createAccount({ name: "GLM", kind: "relay", adapter: "glmcoding" });
+  const date = "2026-12-04";
+  saveGlmUsageDays(glm.id, [{ date, requests: 9, tokens: null }], new Date().toISOString());
+  expect(readTeamUsage(date, date)).toMatchObject({ requests: 9, tokens: null, tokenDays: 0, partialTokens: true });
+  saveGlmUsageDays(glm.id, [{ date, requests: 9, tokens: 0 }], new Date().toISOString());
+  expect(readTeamUsage(date, date)).toMatchObject({ requests: 9, tokens: 0, tokenDays: 1, partialTokens: false });
 }));
 
 it("marks team totals partial when one account has no daily row", () => inWorkspace(1, () => {

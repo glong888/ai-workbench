@@ -7,10 +7,9 @@ import type { z } from "zod";
 import {
   consumeSiteAiQuota,
   readSiteAiCache,
-  readTodaySiteAiSummary,
   readUserDailyAiCalls,
   readUserDailySkillCompareCalls,
-  recordSiteAiTokens,
+  finishSiteAiOperation,
   reserveSkillCompareQuota,
   resolveSiteAiConfig,
   SKILL_COMPARE_DAILY_LIMIT,
@@ -225,14 +224,23 @@ function isUnsupportedJsonModeError(status: number, detail: string): boolean {
   return /response_format|json_object|json mode|unsupported|invalid.*parameter|unknown.*field/i.test(detail);
 }
 
+function operationMeter() {
+  return { attempts: 0, inputTokens: 0, outputTokens: 0, receivedCompletion: false };
+}
+
+function reportedTokens(value: unknown) {
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+}
+
 async function requestChatCompletion(
   config: Pick<ResolvedSiteAiConfig, "baseUrl" | "apiKey" | "model">,
   messages: Array<{ role: "system" | "user"; content: string }>,
   maxTokens: number,
   temperature: number,
   fetchImpl: AiFetchLike = defaultSafeFetch,
-  options?: { jsonMode?: boolean },
-): Promise<{ content: string; finishReason: string; inputTokens: number; outputTokens: number }> {
+  options: { meter: ReturnType<typeof operationMeter>; jsonMode?: boolean },
+): Promise<{ content: string; finishReason: string }> {
   const endpoint = buildChatCompletionsUrl(config.baseUrl);
   const send = async (useJsonMode: boolean) => {
     const payload: Record<string, unknown> = {
@@ -244,6 +252,7 @@ async function requestChatCompletion(
     if (useJsonMode) {
       payload.response_format = { type: "json_object" };
     }
+    options.meter.attempts++;
     return fetchImpl(endpoint, {
       method: "POST",
       headers: {
@@ -256,9 +265,9 @@ async function requestChatCompletion(
     });
   };
 
-  let { status, text } = await send(Boolean(options?.jsonMode));
+  let { status, text } = await send(Boolean(options.jsonMode));
 
-  if (options?.jsonMode && (status === 400 || status === 422)) {
+  if (options.jsonMode && (status === 400 || status === 422)) {
     let errText = text;
     try {
       const errJson = JSON.parse(text) as RawChatCompletion;
@@ -284,17 +293,16 @@ async function requestChatCompletion(
   }
 
   const { content, finishReason } = readMessageContent(parsed);
+  // Empty and unparsable model replies still count as completed upstream work.
+  options.meter.receivedCompletion = true;
+  options.meter.inputTokens += reportedTokens(parsed.usage?.prompt_tokens);
+  options.meter.outputTokens += reportedTokens(parsed.usage?.completion_tokens);
   if (!content) {
     const hint = finishReason === "length" ? "AI 思考过程耗尽输出长度，正在重试" : "AI 接口未返回有效文本内容";
     throw new SiteAiError(hint, 502, "upstream");
   }
 
-  return {
-    content,
-    finishReason,
-    inputTokens: Number(parsed.usage?.prompt_tokens ?? 0),
-    outputTokens: Number(parsed.usage?.completion_tokens ?? 0),
-  };
+  return { content, finishReason };
 }
 
 export interface CallSiteAiJsonOptions<T> {
@@ -355,73 +363,68 @@ export async function callSiteAiJson<T>(options: CallSiteAiJsonOptions<T>): Prom
     }
   }
 
-  const usedBefore = isSystem
-    ? (readTodaySiteAiSummary().byFeature[options.feature]?.calls ?? 0)
-    : readUserDailyAiCalls(options.userId);
-  if (usedBefore >= dailyLimit) {
+  // Reserve before dispatching so parallel requests cannot all pass the same check.
+  const usageDate = todayInTimezone();
+  const quota = consumeSiteAiQuota(options.userId, options.feature, dailyLimit, usageDate);
+  if (!quota.allowed) {
     throw new SiteAiError(`今日站点 AI 使用次数已达上限（${dailyLimit} 次/天），请明天再试`, 429, "quota");
   }
 
   const baseMaxTokens = options.maxTokens ?? 1400;
   const baseTemp = options.temperature ?? 0.3;
   let validatedData: T | null = null;
-  let totalInputTokens = 0;
-  let totalOutputTokens = 0;
+  const meter = operationMeter();
   let lastError: unknown = null;
 
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const retryNote = attempt === 1
-      ? "\n\n【重要提醒】上一次输出未通过 JSON 校验或被截断。请不要输出任何思考过程、前缀说明或 Markdown 代码块，严格只输出一个简明完整的合法 JSON 对象。"
-      : "";
-    try {
-      const completion = await requestChatCompletion(
-        config,
-        [
-          { role: "system", content: `${options.systemPrompt}${retryNote}` },
-          { role: "user", content: options.userPrompt },
-        ],
-        attempt === 0 ? baseMaxTokens : Math.min(4000, Math.round(baseMaxTokens * 1.4)),
-        attempt === 0 ? baseTemp : Math.min(baseTemp, 0.15),
-        options.fetchImpl,
-        { jsonMode: attempt === 0 },
-      );
-
-      totalInputTokens += completion.inputTokens;
-      totalOutputTokens += completion.outputTokens;
-
-      let rawJson: unknown;
+  try {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const retryNote = attempt === 1
+        ? "\n\n【重要提醒】上一次输出未通过 JSON 校验或被截断。请不要输出任何思考过程、前缀说明或 Markdown 代码块，严格只输出一个简明完整的合法 JSON 对象。"
+        : "";
       try {
-        rawJson = extractJsonFromModelText(completion.content);
-      } catch {
-        throw new SiteAiError("AI 返回结果格式异常，请稍后重试", 502, "parse");
-      }
+        const completion = await requestChatCompletion(
+          config,
+          [
+            { role: "system", content: `${options.systemPrompt}${retryNote}` },
+            { role: "user", content: options.userPrompt },
+          ],
+          attempt === 0 ? baseMaxTokens : Math.min(4000, Math.round(baseMaxTokens * 1.4)),
+          attempt === 0 ? baseTemp : Math.min(baseTemp, 0.15),
+          options.fetchImpl,
+          { meter, jsonMode: attempt === 0 },
+        );
 
-      const candidate = options.normalize ? options.normalize(rawJson) : rawJson;
-      const validated = options.schema.safeParse(candidate);
-      if (!validated.success) {
-        throw new SiteAiError("AI 返回字段不完整，请稍后重试", 502, "parse");
-      }
+        let rawJson: unknown;
+        try {
+          rawJson = extractJsonFromModelText(completion.content);
+        } catch {
+          throw new SiteAiError("AI 返回结果格式异常，请稍后重试", 502, "parse");
+        }
 
-      validatedData = validated.data;
-      break;
-    } catch (error) {
-      lastError = error;
-      if (attempt === 0 && shouldRetrySiteAiError(error)) {
-        continue;
+        const candidate = options.normalize ? options.normalize(rawJson) : rawJson;
+        const validated = options.schema.safeParse(candidate);
+        if (!validated.success) {
+          throw new SiteAiError("AI 返回字段不完整，请稍后重试", 502, "parse");
+        }
+
+        validatedData = validated.data;
+        break;
+      } catch (error) {
+        lastError = error;
+        if (attempt === 0 && shouldRetrySiteAiError(error)) {
+          continue;
+        }
+        throw error;
       }
-      throw error;
     }
-  }
 
-  if (validatedData === null) {
-    throw lastError instanceof Error ? lastError : new SiteAiError("AI 返回结果异常，请稍后重试", 502, "parse");
+    if (validatedData === null) {
+      throw lastError instanceof Error ? lastError : new SiteAiError("AI 返回结果异常，请稍后重试", 502, "parse");
+    }
+  } finally {
+    // Unusable replies still cost money and keep the reservation. Outages do not.
+    finishSiteAiOperation(options.userId, options.feature, usageDate, meter, validatedData !== null, !meter.receivedCompletion);
   }
-
-  const quota = consumeSiteAiQuota(options.userId, options.feature, dailyLimit);
-  if (!quota.allowed) {
-    throw new SiteAiError(`今日站点 AI 使用次数已达上限（${dailyLimit} 次/天），请明天再试`, 429, "quota");
-  }
-  recordSiteAiTokens(options.userId, options.feature, totalInputTokens, totalOutputTokens);
 
   const createdAt = new Date(nowMs).toISOString();
   if (options.cacheKey && options.cacheTtlMs) {
@@ -580,6 +583,8 @@ export async function callSiteAiSkillCompare(
         "</skill_specification>",
       ].join("\n");
 
+  const meter = operationMeter();
+  let success = false;
   activeSkillCompareRequests += 1;
   try {
     const [baseRes, skillRes] = await Promise.allSettled([
@@ -592,7 +597,7 @@ export async function callSiteAiSkillCompare(
         maxTokens,
         0.5,
         options.fetchImpl,
-        { jsonMode: false },
+        { meter },
       ),
       requestChatCompletion(
         config,
@@ -603,17 +608,9 @@ export async function callSiteAiSkillCompare(
         maxTokens,
         0.4,
         options.fetchImpl,
-        { jsonMode: false },
+        { meter },
       ),
     ]);
-
-    const totalInputTokens =
-      (baseRes.status === "fulfilled" ? baseRes.value.inputTokens : 0)
-      + (skillRes.status === "fulfilled" ? skillRes.value.inputTokens : 0);
-    const totalOutputTokens =
-      (baseRes.status === "fulfilled" ? baseRes.value.outputTokens : 0)
-      + (skillRes.status === "fulfilled" ? skillRes.value.outputTokens : 0);
-    recordSiteAiTokens(options.userId, "skill_compare", totalInputTokens, totalOutputTokens, usageDate);
 
     if (baseRes.status === "rejected" || skillRes.status === "rejected") {
       const firstErr = baseRes.status === "rejected" ? baseRes.reason : (skillRes as PromiseRejectedResult).reason;
@@ -639,6 +636,7 @@ export async function callSiteAiSkillCompare(
       throw new SiteAiError("模型返回的对比内容为空，请调整输入后重试", 502, "parse");
     }
 
+    success = true;
     const createdAt = new Date(nowMs).toISOString();
     writeSiteAiCache("skill_compare", cacheKey, { baseline, outcome }, config.model, SKILL_COMPARE_CACHE_TTL_MS, nowMs);
 
@@ -653,6 +651,7 @@ export async function callSiteAiSkillCompare(
     };
   } finally {
     activeSkillCompareRequests = Math.max(0, activeSkillCompareRequests - 1);
+    finishSiteAiOperation(options.userId, "skill_compare", usageDate, meter, success);
   }
 }
 
@@ -668,21 +667,30 @@ export async function testSiteAiConnection(
     throw new SiteAiError("请先填写完整的接口地址、模型名称和 API Key", 400, "config");
   }
   const startedAt = Date.now();
-  const completion = await requestChatCompletion(
-    { baseUrl, apiKey, model },
-    [
-      { role: "system", content: "You are a connectivity test probe. Reply strictly with JSON: {\"ok\":true}" },
-      { role: "user", content: "ping" },
-    ],
-    32,
-    0,
-    fetchImpl,
-  );
-  const latencyMs = Date.now() - startedAt;
-  return {
-    ok: true,
-    latencyMs,
-    model,
-    message: `连接成功（${latencyMs} ms，回复：${completion.content.slice(0, 40)}）`,
-  };
+  const meter = operationMeter();
+  const date = todayInTimezone();
+  let success = false;
+  try {
+    const completion = await requestChatCompletion(
+      { baseUrl, apiKey, model },
+      [
+        { role: "system", content: "You are a connectivity test probe. Reply strictly with JSON: {\"ok\":true}" },
+        { role: "user", content: "ping" },
+      ],
+      32,
+      0,
+      fetchImpl,
+      { meter },
+    );
+    success = true;
+    const latencyMs = Date.now() - startedAt;
+    return {
+      ok: true,
+      latencyMs,
+      model,
+      message: `连接成功（${latencyMs} ms，回复：${completion.content.slice(0, 40)}）`,
+    };
+  } finally {
+    finishSiteAiOperation(0, "test", date, meter, success);
+  }
 }

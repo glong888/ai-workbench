@@ -168,6 +168,25 @@ describe("Login rate-limit isolation, proxy trust, lazy workspaces, adapters, an
     mkdirSync(backupDir, { recursive: true });
     mkdirSync(callerDir, { recursive: true });
 
+    // Stay isolated even on a developer machine running a real instance.
+    for (const executable of ["systemctl", "pgrep"]) {
+      writeFileSync(join(callerDir, executable), '#!/bin/sh\necho called >> "$AIW_DATA_DIR/service-calls"\nexit 1\n', { mode: 0o700 });
+    }
+    vi.stubEnv("AIW_DATA_DIR", dataDir);
+    const scriptEnv = {
+      ...process.env, PATH: callerDir + ":" + process.env.PATH,
+      AIW_BACKUP_DIR: backupDir,
+      AIW_ALLOW_PLAINTEXT_BACKUP: "false",
+    };
+    const script = (name: string, ...args: string[]) => execFileSync("bash", [join(repoRoot, "scripts", name), ...args], {
+      cwd: callerDir, env: scriptEnv, stdio: "pipe", encoding: "utf8",
+    });
+    expect(() => script("backup.sh")).toThrow(/no databases/);
+    await setLogin("owner", "test-fixture-password");
+    inWorkspace(1, getDb);
+    inWorkspace(2, () => getDb().exec("CREATE TABLE notes (v TEXT); INSERT INTO notes VALUES ('member');"));
+    closeIdentity();
+    closeDb();
     // Create a WAL-mode DB with an active uncheckpointed write.
     const liveDbPath = join(dataDir, "workbench.db");
     const liveDb = new DatabaseSync(liveDbPath);
@@ -178,17 +197,7 @@ describe("Login rate-limit isolation, proxy trust, lazy workspaces, adapters, an
     for (let i = 1; i <= 15; i++) {
       writeFileSync(join(backupDir, `workbench-202601${String(i).padStart(2, "0")}T030000Z-1.db`), "old");
     }
-    const scriptEnv = {
-      ...process.env,
-      AIW_DATA_DIR: dataDir,
-      AIW_BACKUP_DIR: backupDir,
-      AIW_MASTER_KEY: masterKey,
-      AIW_BACKUP_KEY: backupKey,
-    };
-    execFileSync("bash", [join(repoRoot, "scripts/backup.sh")], {
-      cwd: callerDir,
-      env: scriptEnv,
-    });
+    script("backup.sh");
     const retained = readdirSync(backupDir).filter((f) => f.startsWith("workbench-") && (f.endsWith(".db") || f.endsWith(".db.enc")));
     expect(retained).toHaveLength(14);
     const encName = retained.find((f) => f.endsWith(".db.enc"));
@@ -200,14 +209,31 @@ describe("Login rate-limit isolation, proxy trust, lazy workspaces, adapters, an
 
     // Create a clean backup file in callerDir to restore using a RELATIVE path.
     const restoreSource = join(callerDir, "snapshot.db");
+    liveDb.prepare("VACUUM INTO ?").run(restoreSource);
     const snap = new DatabaseSync(restoreSource);
-    snap.exec("CREATE TABLE notes (v TEXT); INSERT INTO notes VALUES ('restored-value');");
+    snap.exec("UPDATE notes SET v = 'restored-value'");
     snap.close();
 
-    execFileSync("bash", [join(repoRoot, "scripts/restore.sh"), "snapshot.db", "workbench"], {
-      cwd: callerDir,
-      env: scriptEnv,
-    });
+    writeFileSync(join(callerDir, "empty.db"), "");
+    expect(() => script("restore.sh", "empty.db", "workbench")).toThrow();
+    const bad = new DatabaseSync(join(callerDir, "broken-links.db"));
+    bad.exec("PRAGMA foreign_keys = OFF; CREATE TABLE notes (v TEXT);");
+    bad.close();
+    liveDb.prepare("VACUUM INTO ?").run(join(callerDir, "orphan.db"));
+    const orphan = new DatabaseSync(join(callerDir, "orphan.db"));
+    orphan.exec("PRAGMA foreign_keys = OFF; INSERT INTO usage_daily(account_id, usage_date, updated_at) VALUES (9876,'2026-12-01','2026-12-01')");
+    orphan.close();
+    expect(() => script("restore.sh", "orphan.db", "workbench")).toThrow(/外键/);
+    expect(() => script("restore.sh", "broken-links.db", "workbench")).toThrow(/不匹配/);
+    const identityPath = join(backupDir, readdirSync(backupDir).find(name => name.startsWith("identity-"))!);
+    expect(() => script("restore.sh", identityPath, "workbench")).toThrow(/不匹配/);
+    expect(() => script("restore.sh", encPath, "identity")).toThrow(/不匹配/);
+    expect(() => script("restore.sh", encPath, "workspace:2")).toThrow(/来源与恢复目标/);
+    expect(() => script("restore.sh", "snapshot.db")).toThrow(/明确指定/);
+    expect(script("restore.sh", identityPath, "identity", "--dry-run")).toContain("identity");
+    expect(existsSync(join(dataDir, "service-calls"))).toBe(false);
+    expect(liveDb.prepare("SELECT v FROM notes").get()?.v).toBe("from-wal");
+    script("restore.sh", "snapshot.db", "workbench");
     liveDb.close();
 
     // Verify encrypted pre-restore safety backup captured the WAL transaction ('from-wal') with 0600 permissions!
@@ -228,13 +254,13 @@ describe("Login rate-limit isolation, proxy trust, lazy workspaces, adapters, an
     expect(restored.prepare("SELECT v FROM notes").all()).toEqual([{ v: "restored-value" }]);
     restored.close();
 
-    // Verify restoring directly from the encrypted .db.enc snapshot into workspace:2 works!
-    execFileSync("bash", [join(repoRoot, "scripts/restore.sh"), encPath, "workspace:2"], {
-      cwd: callerDir,
-      env: scriptEnv,
-    });
+    // An encrypted member backup can be restored only to its own workspace.
+    const memberDir = join(backupDir, "workspaces", "2");
+    const memberPath = join(memberDir, readdirSync(memberDir).find(name => name.endsWith(".db.enc"))!);
+    script("restore.sh", memberPath, "workspace:2");
     const ws2 = new DatabaseSync(join(dataDir, "workspaces", "2", "workbench.db"), { readOnly: true });
-    expect(ws2.prepare("SELECT v FROM notes").all()).toEqual([{ v: "from-wal" }]);
+    expect(ws2.prepare("SELECT v FROM notes").all()).toEqual([{ v: "member" }]);
+    expect(ws2.prepare("SELECT name FROM sqlite_schema WHERE name = '_aiw_backup'").get()).toBeUndefined();
     ws2.close();
 
     // Corrupt backup must fail integrity check without creating a stray workspace directory.
@@ -245,7 +271,7 @@ describe("Login rate-limit isolation, proxy trust, lazy workspaces, adapters, an
       stdio: "pipe",
     })).toThrow();
     expect(existsSync(join(dataDir, "workspaces", "99"))).toBe(false);
-  });
+  }, 45_000);
 
   it("blocks SSRF private/loopback/link-local/CGNAT/IPv6 targets and scopes AIW_ALLOW_PRIVATE_HOSTS to workspace 1 only", async () => {
     vi.mocked(fetchJson).mockRestore();

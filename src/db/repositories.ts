@@ -78,7 +78,7 @@ function mapAccount(row: Row): Account {
   };
 }
 
-export function listAccounts(): Account[] {
+function readAccounts(id?: number): Account[] {
   const today = todayInTimezone();
   const rows = db().prepare(`
     SELECT a.*, c.kind AS credential_kind, c.hint AS credential_hint,
@@ -98,9 +98,9 @@ export function listAccounts(): Account[] {
     LEFT JOIN sub2api_usage s ON s.account_id = a.id AND a.adapter = 'sub2api'
     LEFT JOIN glm_coding_usage g ON g.account_id = a.id AND a.adapter = 'glmcoding'
     LEFT JOIN codex_usage x ON x.account_id = a.id AND a.adapter = 'codex'
-    WHERE a.archived_at IS NULL
+    WHERE a.archived_at IS NULL ${id === undefined ? "" : "AND a.id = ?"}
     ORDER BY a.kind, a.id
-  `).all(today, today) as Row[];
+  `).all(today, today, ...(id === undefined ? [] : [id])) as Row[];
   return rows.map((row) => {
     const account = mapAccount(row);
     if (account.adapter === "manual" && account.usage && account.usage.usageDate !== today) {
@@ -111,8 +111,24 @@ export function listAccounts(): Account[] {
   });
 }
 
+export function listAccounts(): Account[] {
+  return readAccounts();
+}
+
 export function getAccount(id: number): Account | null {
-  return listAccounts().find((account) => account.id === id) ?? null;
+  return Number.isSafeInteger(id) && id > 0 ? readAccounts(id)[0] ?? null : null;
+}
+
+export function accountChangeImpact(id: number) {
+  return db().prepare(`
+    SELECT COUNT(*) AS days, MIN(usage_date) AS firstDate, MAX(usage_date) AS lastDate,
+      (SELECT COUNT(*) FROM subscriptions WHERE archived_at IS NULL AND (account_id = ? OR included_account_id = ?)) AS subscriptions
+    FROM (
+      SELECT usage_date FROM usage_daily WHERE account_id = ?
+      UNION SELECT usage_date FROM usage_daily_sub2api WHERE account_id = ?
+      UNION SELECT usage_date FROM usage_daily_glm WHERE account_id = ?
+    )
+  `).get(id, id, id, id, id);
 }
 
 export interface AccountInput {
@@ -130,6 +146,7 @@ export function createAccount(input: AccountInput, options: {
   subscription?: SubscriptionInput;
   sync?: boolean;
   requestId?: string;
+  replaceId?: number;
 } = {}): Account {
   const createdAt = nowIso();
   const encrypted = input.credential ? encryptSecret(input.credential) : null;
@@ -143,6 +160,13 @@ export function createAccount(input: AccountInput, options: {
       if (!existing) throw new Error("本次登记的账户已归档");
       connection.exec("COMMIT");
       return existing;
+    }
+    if (options.replaceId !== undefined) {
+      const oldId = options.replaceId;
+      const archived = connection.prepare("UPDATE accounts SET archived_at = ? WHERE id = ? AND archived_at IS NULL").run(createdAt, oldId);
+      if (!archived.changes) throw new Error("原账户已变更，请重新读取账户列表");
+      connection.prepare("DELETE FROM credentials WHERE account_id = ?").run(oldId);
+      connection.prepare("UPDATE sync_requests SET status = 'done', finished_at = ?, result_message = '原账户已归档' WHERE account_id = ? AND status = 'queued'").run(createdAt, oldId);
     }
     const result = connection.prepare(`
       INSERT INTO accounts(name, kind, adapter, base_url, currency, site_timezone, created_at, creation_request)
@@ -168,7 +192,7 @@ export function createAccount(input: AccountInput, options: {
 export function updateAccount(
   id: number,
   input: Partial<AccountInput>,
-  options: { clearCredentials?: boolean; clearSub2ApiHistory?: boolean } = {},
+  options: { clearCredentials?: boolean } = {},
 ): Account | null {
   const current = getAccount(id);
   if (!current) return null;
@@ -199,15 +223,12 @@ export function updateAccount(
         connection.prepare("DELETE FROM sub2api_usage WHERE account_id = ?").run(id);
         connection.prepare("DELETE FROM usage_analytics_sync WHERE account_id = ?").run(id);
       }
-      if (options.clearSub2ApiHistory) {
-        connection.prepare("DELETE FROM usage_daily_sub2api WHERE account_id = ?").run(id);
-      }
       if (current.adapter === "glmcoding" || nextAdapter === "glmcoding") {
         connection.prepare("DELETE FROM glm_coding_usage WHERE account_id = ?").run(id);
       }
       if (["newapi", "oneapi", "opencodego", "deepseek"].includes(current.adapter) || ["newapi", "oneapi", "opencodego", "deepseek"].includes(nextAdapter)) {
         connection.prepare("DELETE FROM usage_samples WHERE account_id = ?").run(id);
-        connection.prepare("DELETE FROM usage_daily WHERE account_id = ?").run(id);
+        // Credential rotation invalidates the estimation baseline, not recorded daily history.
         if (targetChanged) connection.prepare("UPDATE accounts SET quota_per_unit = NULL WHERE id = ?").run(id);
       }
     }
@@ -220,7 +241,7 @@ export function updateAccount(
 }
 
 export function archiveAccount(id: number): void {
-  db().prepare("UPDATE accounts SET archived_at = ? WHERE id = ?").run(nowIso(), id);
+  db().prepare("UPDATE accounts SET archived_at = ? WHERE id = ? AND archived_at IS NULL").run(nowIso(), id);
 }
 
 export function setCredential(accountId: number, secret: string, kind: "account_token" | "model_key"): void {
@@ -334,9 +355,16 @@ export function clearCodexUsage(accountId: number): void {
   db().prepare("DELETE FROM codex_usage WHERE account_id = ?").run(accountId);
 }
 
+// A sample from before a long sync gap would charge several days of usage to today.
+const BASELINE_GRACE_MS = 6 * 60 * 60_000;
+
 export function dailyUsageBaseline(accountId: number, date: string): { balanceQuota: number | null; usedQuota: number | null } | null {
-  const start = new Date(localDayStartUnix(date) * 1000).toISOString();
-  const row = db().prepare("SELECT balance_quota, used_quota FROM usage_samples WHERE account_id = ? AND sampled_at < ? ORDER BY sampled_at DESC, id DESC LIMIT 1").get(accountId, start) as Row | undefined;
+  const startMs = localDayStartUnix(date) * 1000;
+  const start = new Date(startMs).toISOString();
+  const oldest = new Date(startMs - getSyncIntervalMinutes() * 60_000 - BASELINE_GRACE_MS).toISOString();
+  const row = (db().prepare("SELECT balance_quota, used_quota FROM usage_samples WHERE account_id = ? AND sampled_at < ? AND sampled_at >= ? ORDER BY sampled_at DESC, id DESC LIMIT 1").get(accountId, start, oldest)
+    // After a gap, count from today's first sample instead.
+    ?? db().prepare("SELECT balance_quota, used_quota FROM usage_samples WHERE account_id = ? AND sampled_at >= ? ORDER BY sampled_at, id LIMIT 1").get(accountId, start)) as Row | undefined;
   return row ? {
     balanceQuota: row.balance_quota == null ? null : Number(row.balance_quota),
     usedQuota: row.used_quota == null ? null : Number(row.used_quota),
@@ -428,7 +456,11 @@ export function latestSyncRequest(id: number): Row | undefined {
 }
 
 export function pendingSyncRequests(limit = 5): Row[] {
-  return db().prepare("SELECT * FROM sync_requests WHERE status = 'queued' ORDER BY requested_at LIMIT ?").all(limit) as Row[];
+  return db().prepare(`
+    SELECT r.*, a.base_url, a.adapter FROM sync_requests r
+    JOIN accounts a ON a.id = r.account_id
+    WHERE r.status = 'queued' ORDER BY r.requested_at, r.id LIMIT ?
+  `).all(limit) as Row[];
 }
 
 export function finishSyncRequest(id: number, status: string, resultMessage: string | null): void {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { workspaces } from "@/lib/navigation";
 import { useRouter } from "next/navigation";
 import {
@@ -36,6 +36,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   );
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = `command-palette-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
@@ -52,11 +53,16 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     }
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
-    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialog = dialogRef.current!;
+    const opener = document.activeElement;
+    dialog.showModal();
     inputRef.current?.focus();
-    return () => previouslyFocused?.focus();
+    return () => {
+      dialog.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+    };
   }, [open]);
 
   const commands = useMemo<Command[]>(() => {
@@ -80,6 +86,9 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       { id: "nav-models", label: "模型调用榜", keywords: "models 模型 榜单 调用", hint: "/team/models", Icon: Trophy, run: go("/team/models") },
       { id: "nav-skills", label: "Skill 仓库", keywords: "skill 仓库 技能", hint: "/discover/skills", Icon: Blocks, run: go("/discover/skills") },
       { id: "nav-settings", label: "个人设置", keywords: "settings 设置 资料 账号", hint: "/settings", Icon: Settings2, run: go("/settings") },
+      { id: "nav-security", label: "登录与安全", keywords: "账号 用户名 修改密码 password security", hint: "/settings#security", Icon: Settings2, run: go("/settings#security") },
+      { id: "nav-email", label: "邮件通知", keywords: "绑定 邮箱 验证 email", hint: "/settings#email", Icon: Settings2, run: go("/settings#email") },
+      { id: "nav-sync", label: "同步与备份", keywords: "刷新 心跳 队列 Worker backup", hint: "/settings/system", Icon: Settings2, run: go("/settings/system") },
       { id: "nav-appearance", label: "外观与主题", keywords: "appearance 主题 外观 皮肤 theme", hint: "/settings#appearance", Icon: Palette, run: go("/settings#appearance") },
       { id: "nav-team-rank", label: "团队排行", keywords: "team 团队 排行 排名 ranking", hint: "/team", Icon: Trophy, run: go("/team") },
       {
@@ -130,7 +139,14 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 
   if (!open) return null;
 
-  function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+  function onKeyDown(event: KeyboardEvent<HTMLDialogElement>) {
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (event.key === "Tab") {
+      // The combobox owns the list via aria-activedescendant. It is the only tab stop.
+      event.preventDefault();
+      inputRef.current?.focus();
+      return;
+    }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (!filtered.length) return;
@@ -146,13 +162,18 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   }
 
   return (
-    <div
+    <dialog
+      ref={dialogRef}
+      data-command-palette=""
+      aria-label="指令面板"
+      onKeyDown={onKeyDown}
+      onCancel={event => { event.preventDefault(); onClose(); }}
       className={styles.overlay}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className={styles.dialog} role="dialog" aria-modal="true" aria-label="指令面板">
+      <div className={styles.dialog}>
         <div className={styles.searchRow}>
           <Search size={18} aria-hidden="true" />
           <input
@@ -171,7 +192,6 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
               setQuery(event.target.value);
               setActiveIndex(0);
             }}
-            onKeyDown={onKeyDown}
           />
           <kbd className={styles.kbd}>Esc</kbd>
         </div>
@@ -202,6 +222,6 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
           <span><kbd className={styles.kbd}>Esc</kbd> 关闭</span>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

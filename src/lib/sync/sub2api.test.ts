@@ -90,10 +90,12 @@ describe("Sub2API sync and account routes", () => {
     expect(blocked.status).toBe(400);
     expect(getAccount(id)?.baseUrl).toBe("https://relay.example");
 
-    const changed = await editAccount(request("PATCH", { baseUrl: "https://second.example/v1", credential: "sk-fixture-5678" }), context);
+    const changed = await editAccount(request("PATCH", { baseUrl: "https://second.example/v1", credential: "sk-fixture-5678", replaceSource: true }), context);
     expect(changed.status).toBe(200);
-    expect(getAccount(id)).toMatchObject({ baseUrl: "https://second.example", sub2apiUsage: null });
-    expect(getCredential(id)?.secret).toBe("sk-fixture-5678");
+    const newId = (await changed.json()).account.id;
+    expect(getAccount(id)).toBeNull();
+    expect(getAccount(newId)).toMatchObject({ baseUrl: "https://second.example", sub2apiUsage: null });
+    expect(getCredential(newId)?.secret).toBe("sk-fixture-5678");
   });
 
   it("backfills daily totals and verified single-day models, then retains history and isolates accounts", async () => {

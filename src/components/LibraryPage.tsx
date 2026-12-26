@@ -18,7 +18,8 @@ export function LibraryPage() {
   const scope = params.get("scope") === "mine" ? "mine" : "team";
   const filter = libraryFilter(params.get("kind"));
   const channel = params.get("channel") ?? "";
-  const query = useApi<LibraryResponse>(`/api/library?mode=all&scope=${scope}`, { scope, entries: [] });
+  const selection = filter === "updates" ? "mode=information" : filter ? `mode=all&kind=${filter}` : "mode=all";
+  const query = useApi<LibraryResponse>(`/api/library?${selection}&scope=${scope}`, { scope, entries: [] });
   const [search, setSearch] = useState("");
   const [field, setField] = useState<SearchField>("all");
   const [editor, setEditor] = useState<LibraryEntry | "new" | null>(null);
@@ -29,7 +30,10 @@ export function LibraryPage() {
   const editSeqRef = useRef(0);
   const editing = editor === "new" ? null : editor;
   const matches = query.data.entries.filter((entry) => (!channel || isChannelExperience(entry, channel)) && entryMatches(entry, filter, search, field));
-  const channels = [...new Set(query.data.entries.filter((entry) => entry.kind === "channel").map((entry) => entry.title))].sort();
+  const needsChannels = Boolean(editor && filter && filter !== "channel");
+  const suggestions = useApi<LibraryResponse>(needsChannels ? `/api/library?mode=resources&kind=channel&scope=${scope}` : null, { scope, entries: [] }, 0);
+  const channelEntries = needsChannels ? suggestions.data.entries : query.data.entries.filter(entry => entry.kind === "channel");
+  const channels = [...new Set(channelEntries.map(entry => entry.title))].sort();
   const filtered = Boolean(search.trim() || filter || channel);
 
   function navigate(nextFilter: LibraryFilter, nextScope: Scope, nextChannel = "") {

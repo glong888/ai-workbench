@@ -492,6 +492,12 @@ it("shares structured cases, guides and channels only while published by their a
   const list = async (cookie: string, query: string) => (await (await library(request(`${path}?${query}`, { cookie }))).json()).entries;
   const mine = await list(owner, "scope=mine");
   expect(mine).toHaveLength(3);
+  expect(await list(owner, "scope=mine&kind=channel")).toMatchObject([{ kind: "channel", body: source.body }]);
+  expect(await list(guest, "scope=mine&kind=channel")).toEqual([]);
+  expect(await list(guest, "scope=team&kind=channel")).toEqual([]);
+  for (const invalid of ["mode=resources&kind=notice", "mode=information&kind=channel", "kind=constructor"]) {
+    expect((await library(request(`${path}?${invalid}`, { cookie: owner }))).status).toBe(400);
+  }
   expect(await list(guest, "scope=team")).toEqual([]);
   for (const entry of mine) {
     const { id, kind } = entry;
@@ -500,6 +506,7 @@ it("shares structured cases, guides and channels only while published by their a
     expect((await post(guest, { action: "publish", id })).status).toBe(404);
     expect((await post(owner, { action: "publish", id })).status).toBe(200);
     expect(readLink()).toMatchObject({ id, kind, editable: false, author: "成员 01", task: source.task, model: source.model });
+    expect(await list(guest, "scope=team&kind=channel")).toEqual(kind === "channel" ? [expect.objectContaining({ id, kind, editable: false })] : []);
     expect(await list(guest, "mode=information&scope=team")).toEqual([]);
     expect((await post(guest, { action: "withdraw", id })).status).toBe(404);
     if (kind === "case") {
@@ -508,6 +515,7 @@ it("shares structured cases, guides and channels only while published by their a
     }
     expect((await post(owner, { action: "withdraw", id })).status).toBe(200);
     expect(readLink()).toBeNull();
+    expect(await list(guest, "scope=team&kind=channel")).toEqual([]);
     expect((await post(owner, { action: "publish", id })).status).toBe(200);
     expect((await post(owner, { action: "delete", id })).status).toBe(200);
     expect(readLink()).toBeNull();
@@ -621,7 +629,10 @@ it("lets members manage their own avatar and notification email without exposing
   expect((await upload(owner, image, "https://example.test")).status).toBe(403);
   expect((await upload(owner, "data:image/svg+xml;base64,PHN2Zy8+")).status).toBe(400);
   expect((await upload(owner, "data:image/png;base64,aW52YWxpZA==")).status).toBe(400);
-  expect((await upload(owner, image)).status).toBe(200);
+  const uploaded = await upload(owner, image);
+  expect(uploaded.status).toBe(200);
+  const stored = (await uploaded.json()).avatarData as string;
+  expect(stored).toMatch(/^data:image\/webp;base64,/);
   expect((await patch(owner, { notificationEmail: ` ${email} `, userId: guestId })).status).toBe(200);
   expect((await patch(owner, { teamAlias: "星河" })).status).toBe(200);
   expect(getNotificationEmail(1)).toBe(email);
@@ -629,7 +640,7 @@ it("lets members manage their own avatar and notification email without exposing
 
   const own = await profile(request("/api/profile", { cookie: owner }));
   expect(own.headers.get("cache-control")).toBe("private, no-store");
-  expect(await own.json()).toMatchObject({ profile: { username: "owner", teamAlias: "星河", avatarData: image, notificationEmail: email } });
+  expect(await own.json()).toMatchObject({ profile: { username: "owner", teamAlias: "星河", avatarData: stored, notificationEmail: email } });
   expect(await (await profile(request("/api/profile", { cookie: guest }))).json()).toMatchObject({ profile: { avatarData: null, notificationEmail: "" } });
   const team = await (await teamUsage(request("/api/team-usage", { cookie: guest }))).json();
   expect(team.users[0]).toMatchObject({ userId: 1, avatarUrl: expect.stringMatching(/^\/api\/users\/1\/avatar\?v=[a-f0-9]{24}$/) });
@@ -638,14 +649,14 @@ it("lets members manage their own avatar and notification email without exposing
   const context = { params: Promise.resolve({ id: "1" }) };
   const avatar = await readAvatar(request(imageUrl, { cookie: guest }), context);
   expect(avatar.headers.get("cache-control")).toBe("private, no-cache");
-  expect(avatar.headers.get("content-type")).toBe("image/png");
-  expect(Buffer.from(await avatar.arrayBuffer()).toString("base64")).toBe(image.split(",")[1]);
+  expect(avatar.headers.get("content-type")).toBe("image/webp");
+  expect(Buffer.from(await avatar.arrayBuffer()).toString("base64")).toBe(stored.split(",")[1]);
   const revalidate = request(imageUrl, { cookie: guest });
   revalidate.headers.set("if-none-match", avatar.headers.get("etag")!);
   expect((await readAvatar(revalidate, context)).status).toBe(304);
   expect((await readAvatar(request(imageUrl), context)).status).toBe(401);
   expect(team.users[0]).not.toHaveProperty("notificationEmail");
-  expect(await (await readAvatar(request("/api/users/1/avatar", { cookie: guest }), { params: Promise.resolve({ id: "1" }) })).json()).toEqual({ avatarData: image, isDefault: false });
+  expect(await (await readAvatar(request("/api/users/1/avatar", { cookie: guest }), { params: Promise.resolve({ id: "1" }) })).json()).toEqual({ avatarData: stored, isDefault: false });
 
   expect((await upload(owner, null)).status).toBe(200);
   expect((await readAvatar(revalidate, context)).status).toBe(404);
@@ -807,7 +818,10 @@ it("isolates encrypted manual backups from other workspaces and scheduled retent
     const decryptedPath = join(directory, `decrypted-${randomUUID()}.db`);
     await decryptBackupFile(file, decryptedPath);
     const copy = new DatabaseSync(decryptedPath, { readOnly: true });
-    try { expect(copy.prepare("SELECT name FROM accounts").all()).toEqual([{ name }]); } finally { copy.close(); }
+    try {
+      expect(copy.prepare("SELECT name FROM accounts").all()).toEqual([{ name }]);
+      expect(copy.prepare("SELECT target FROM _aiw_backup").get()?.target).toBe(folder === root ? "workspace:1" : `workspace:${guestId}`);
+    } finally { copy.close(); }
   }
   for (let i = 0; i < 15; i++) expect((await run(owner)).status).toBe(200);
   expect(readdirSync(join(root, "manual")).filter((file) => file.endsWith(".db.enc"))).toHaveLength(14);
