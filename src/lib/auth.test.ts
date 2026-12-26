@@ -492,6 +492,12 @@ it("shares structured cases, guides and channels only while published by their a
   const list = async (cookie: string, query: string) => (await (await library(request(`${path}?${query}`, { cookie }))).json()).entries;
   const mine = await list(owner, "scope=mine");
   expect(mine).toHaveLength(3);
+  expect(await list(owner, "scope=mine&kind=channel")).toMatchObject([{ kind: "channel", body: source.body }]);
+  expect(await list(guest, "scope=mine&kind=channel")).toEqual([]);
+  expect(await list(guest, "scope=team&kind=channel")).toEqual([]);
+  for (const invalid of ["mode=resources&kind=notice", "mode=information&kind=channel", "kind=constructor"]) {
+    expect((await library(request(`${path}?${invalid}`, { cookie: owner }))).status).toBe(400);
+  }
   expect(await list(guest, "scope=team")).toEqual([]);
   for (const entry of mine) {
     const { id, kind } = entry;
@@ -500,6 +506,7 @@ it("shares structured cases, guides and channels only while published by their a
     expect((await post(guest, { action: "publish", id })).status).toBe(404);
     expect((await post(owner, { action: "publish", id })).status).toBe(200);
     expect(readLink()).toMatchObject({ id, kind, editable: false, author: "成员 01", task: source.task, model: source.model });
+    expect(await list(guest, "scope=team&kind=channel")).toEqual(kind === "channel" ? [expect.objectContaining({ id, kind, editable: false })] : []);
     expect(await list(guest, "mode=information&scope=team")).toEqual([]);
     expect((await post(guest, { action: "withdraw", id })).status).toBe(404);
     if (kind === "case") {
@@ -508,6 +515,7 @@ it("shares structured cases, guides and channels only while published by their a
     }
     expect((await post(owner, { action: "withdraw", id })).status).toBe(200);
     expect(readLink()).toBeNull();
+    expect(await list(guest, "scope=team&kind=channel")).toEqual([]);
     expect((await post(owner, { action: "publish", id })).status).toBe(200);
     expect((await post(owner, { action: "delete", id })).status).toBe(200);
     expect(readLink()).toBeNull();

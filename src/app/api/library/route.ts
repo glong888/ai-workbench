@@ -10,6 +10,7 @@ import {
   DEMO_RENDER_MODES,
   effectiveSkillDistribution,
   isKnowledgeKind,
+  kindsFor,
   libraryKinds,
   SKILL_CATEGORIES,
   SKILL_DEMO_MAX_CHARS,
@@ -58,7 +59,11 @@ export const GET = withWorkspace((request) => {
   if ((mode !== "resources" && mode !== "information" && mode !== "all") || (scope !== "team" && scope !== "mine")) {
     return Response.json({ error: "资源类别无效" }, { status: 400 });
   }
-  return Response.json({ mode, scope, entries: readLibrary(mode, scope) });
+  const kind = params.get("kind");
+  if (kind !== null && !Object.hasOwn(kindsFor(mode), kind)) {
+    return Response.json({ error: "资源类型不属于所选类别" }, { status: 400 });
+  }
+  return Response.json({ mode, scope, entries: readLibrary(mode, scope, kind) });
 });
 
 export const POST = withWorkspace(async (request) => {

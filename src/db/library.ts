@@ -160,9 +160,10 @@ function ensurePublishedSharesBackfilled(): void {
   markSharesBackfilled();
 }
 
-export function readLibrary(mode: LibraryMode | "all", scope: "mine" | "team"): LibraryEntry[] {
+export function readLibrary(mode: LibraryMode | "all", scope: "mine" | "team", kind?: string | null): LibraryEntry[] {
   const owner = workspaceId();
-  const kinds = Object.keys(kindsFor(mode));
+  const kinds = Object.keys(kindsFor(mode)).filter(key => kind == null || key === kind);
+  if (!kinds.length) return [];
   return listWorkspaceUsers().filter(({ id }) => scope === "team" || id === owner).flatMap(({ id, teamAlias }) => inWorkspace(id, () => {
     if (!hasWorkspaceDb()) return [];
     const rows = getDb().prepare(`SELECT ${listColumns} FROM library_entries

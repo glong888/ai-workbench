@@ -46,7 +46,7 @@ const emptyQuota: SkillCompareQuotaStatus = {
 
 export function SkillCatalog() {
   const [scope, setScope] = useState<Scope>("team");
-  const query = useApi<LibraryResponse>(`/api/library?mode=resources&scope=${scope}`, { scope, entries: [] });
+  const query = useApi<LibraryResponse>(`/api/library?mode=resources&kind=skill&scope=${scope}`, { scope, entries: [] });
   const compareStatus = useApi<SkillCompareQuotaStatus>("/api/ai/skill-compare", emptyQuota);
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<"all" | SkillCategory>("all");
@@ -65,14 +65,9 @@ export function SkillCatalog() {
 
   const effectiveQuota: SkillCompareQuotaStatus = compareStatus.data;
 
-  const skills = useMemo(
-    () => query.data.entries.filter((entry) => entry.kind === "skill"),
-    [query.data.entries],
-  );
-  const channels = useMemo(
-    () => [...new Set(query.data.entries.filter((entry) => entry.kind === "channel").map((entry) => entry.title))].sort(),
-    [query.data.entries],
-  );
+  const skills = query.data.entries;
+  const suggestions = useApi<LibraryResponse>(editor ? `/api/library?mode=resources&kind=channel&scope=${scope}` : null, { scope, entries: [] }, 0);
+  const channels = [...new Set(suggestions.data.entries.map(entry => entry.title))].sort();
 
   const categoryCounts = useMemo(() => {
     const counts: Record<SkillCategory, number> = {

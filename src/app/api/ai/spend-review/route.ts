@@ -89,8 +89,7 @@ export const POST = withWorkspace(async (request) => {
       .sort((a, b) => b.cost - a.cost)
       .slice(0, 8);
 
-    const channels = readLibrary("resources", "team")
-      .filter((e) => e.kind === "channel" && e.publishedAt)
+    const channels = readLibrary("resources", "team", "channel")
       .slice(0, 10)
       .map((c) => ({ title: c.title, pricing: c.pricing || "未知", region: c.region || "未知" }));
 

@@ -91,7 +91,7 @@ export function NewsAndChannels() {
     aiEnabled: false,
     stats: { totalSources: 0, failedSources: 0, lastOkAt: null },
   }, 900_000);
-  const libQuery = useApi<LibraryResponse>(`/api/library?mode=resources&scope=${channelScope}`, {
+  const libQuery = useApi<LibraryResponse>(tab === "channels" ? `/api/library?mode=resources&kind=channel&scope=${channelScope}` : null, {
     scope: channelScope,
     entries: [],
   });
@@ -151,7 +151,7 @@ export function NewsAndChannels() {
       .includes(q);
   });
 
-  const allChannels = libQuery.data.entries.filter((e) => e.kind === "channel");
+  const allChannels = libQuery.data.entries;
   const filteredChannels = allChannels.filter((entry) => {
     const hay = [entry.title, entry.task, entry.model, entry.pricing, entry.region, entry.tags, entry.body, entry.author]
       .join(" ")
