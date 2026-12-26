@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { changeLibrary, readLibrary, saveLibrary } from "@/db/library";
+import { channelTitles, changeLibrary, readLibrary, readLibraryPage, saveLibrary } from "@/db/library";
 import { sessionUser } from "@/db/identity";
 import { isSiteAdmin } from "@/db/site-ai";
 import { requestToken, withWorkspace } from "@/lib/auth";
@@ -11,7 +11,7 @@ import {
   effectiveSkillDistribution,
   isKnowledgeKind,
   kindsFor,
-  libraryKinds,
+  libraryKinds, searchFields, type SearchField,
   SKILL_CATEGORIES,
   SKILL_DEMO_MAX_CHARS,
   SKILL_DISTRIBUTIONS,
@@ -62,6 +62,20 @@ export const GET = withWorkspace((request) => {
   const kind = params.get("kind");
   if (kind !== null && !Object.hasOwn(kindsFor(mode), kind)) {
     return Response.json({ error: "资源类型不属于所选类别" }, { status: 400 });
+  }
+  if (kind === "channel" && params.get("titles") === "1") {
+    return Response.json({ mode, scope, entries: channelTitles(scope) });
+  }
+  if (params.has("page")) {
+    const page = Number(params.get("page"));
+    const field = params.get("field") ?? "all";
+    const query = params.get("q")?.trim() ?? "";
+    const channel = params.get("channel") ?? "";
+    if (!Number.isSafeInteger(page) || page < 1 || page > 100000 || !Object.hasOwn(searchFields, field)
+        || query.length > 256 || channel.length > 160) {
+      return Response.json({ error: "请检查页码和搜索条件" }, { status: 400 });
+    }
+    return Response.json({ mode, scope, ...readLibraryPage(mode, scope, kind, page, query, field as SearchField, channel) });
   }
   return Response.json({ mode, scope, entries: readLibrary(mode, scope, kind) });
 });
