@@ -185,7 +185,10 @@ export function readLibraryPage(mode: LibraryMode | "all", scope: "mine" | "team
   const entries: LibrarySummary[] = [];
   const size = 20;
   let total = 0;
-  const columns = query ? commonColumns : "id, kind, title, url, tags, task, channel, updated_at AS updatedAt, published_at AS publishedAt";
+  // Only an all-fields search needs the potentially 60k-character body.
+  const columns = query && field === "all"
+    ? commonColumns
+    : "id, kind, title, url, tags, task, tool, model, channel, updated_at AS updatedAt, published_at AS publishedAt";
   const where = `kind IN (${kinds.map(() => "?").join(",")}) ${scope === "team" ? "AND published_at IS NOT NULL" : ""}`;
   const filtered = Boolean(query || channel);
   for (const member of listWorkspaceUsers()) {
@@ -195,7 +198,7 @@ export function readLibraryPage(mode: LibraryMode | "all", scope: "mine" | "team
       const db = getDb();
       const author = member.teamAlias || `成员 ${String(member.id).padStart(2, "0")}`;
       if (!filtered) total += Number(db.prepare(`SELECT COUNT(*) AS n FROM library_entries WHERE ${where}`).get(...kinds)?.n);
-      const rows = db.prepare(`SELECT ${columns}, body <> '' AS hasBody FROM library_entries WHERE ${where}
+      const rows = db.prepare(`SELECT ${columns}, length(CAST(body AS BLOB)) > 0 AS hasBody FROM library_entries WHERE ${where}
         ${filtered ? "" : "ORDER BY updated_at DESC, id ASC LIMIT ?"}`).iterate(...kinds, ...(filtered ? [] : [page * size]));
       for (const row of rows) {
         const entry = { ...row, author } as unknown as LibraryEntry;

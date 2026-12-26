@@ -483,7 +483,7 @@ it("pages summaries before loading bodies, searches all pages and checks access 
   inWorkspace(owner, () => {
     const insert = getDb().prepare(`INSERT INTO library_entries
       (id,kind,title,body,url,tags,tool,version,license,published_at,updated_at)
-      VALUES (?, 'prompt', ?, ?, '', '', '', '', '', ?, ?)`);
+      VALUES (?, 'prompt', ?, ?, '', '', '工具A', '', '', ?, ?)`);
     const date = "2026-11-01T12:00:00Z";
     for (let i = 0; i < 1000; i++) {
       insert.run(i === 999 ? id : randomUUID(), "条目" + i, i === 999 ? "查找全文 ABC" : "示例正文".repeat(600),
@@ -499,6 +499,10 @@ it("pages summaries before loading bodies, searches all pages and checks access 
   expect((await get("&page=50")).entries).toHaveLength(19);
   expect((await get("&page=1&q=全文%20ＡＢＣ")).entries).toMatchObject([{ id }]);
   expect((await get("&page=1&field=task&q=全文")).total).toBe(0);
+  const byTool = await get("&page=50&field=tool&q=工具Ａ");
+  expect(byTool.total).toBe(999);
+  expect(byTool.entries.at(-1)).toMatchObject({ id, hasBody: true });
+  expect(byTool.entries[0]).not.toHaveProperty("body");
   const detail = () => libraryDetail(request("/api/library/" + id, { cookie }), { params: Promise.resolve({ id }) });
   expect((await (await detail()).json()).body).toBe("查找全文 ABC");
   inWorkspace(owner, () => getDb().prepare("UPDATE library_entries SET published_at = NULL WHERE id = ?").run(id));
