@@ -243,6 +243,7 @@ export default function FinancePage() {
     {!bill && !query.error && <p className="empty" role="status">正在读取账单…</p>}
     {bill && (
       <FinanceSummary
+        onRateSaved={query.refresh}
         bill={bill}
         subscriptions={query.lastData?.catalog.subscriptions}
         onBudget={(currency) => openEditor({ type: "budget", currency })}

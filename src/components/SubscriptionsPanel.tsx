@@ -27,10 +27,10 @@ import { shiftUsageDate } from "@/lib/usage-analytics";
 import type { Subscription } from "@/lib/types";
 import discoverStyles from "@/app/(workbench)/discover/discover.module.css";
 
-function approxCnyText(priceMinor: number, currency: string): string | null {
+function approxCnyText(priceMinor: number, currency: string, usdRate = DEFAULT_USD_TO_CNY): string | null {
   const code = currency.trim().toUpperCase();
   if (!code || code === "CNY") return null;
-  const rate = toCnyRate(code, DEFAULT_USD_TO_CNY);
+  const rate = toCnyRate(code, usdRate);
   if (rate === null) return null;
   return `≈ ¥${((priceMinor / 100) * rate).toFixed(0)}`;
 }
@@ -90,7 +90,7 @@ export function SubscriptionsPanel({ catalog, today, month, bill, loading, onCha
   };
   const dueList = unarchived.filter(isDue);
   const list = scope === "archived" ? archived : scope === "due" ? dueList : [...unarchived, ...archived];
-  const monthlyEstimate = today ? estimateMonthlySubscriptionsCny(unarchived, today) : null;
+  const monthlyEstimate = today ? estimateMonthlySubscriptionsCny(unarchived, today, bill?.usdRate) : null;
   const subscriptionIds = new Set(subscriptions.map((item) => item.id));
   const otherPayments = bill?.cash.filter((entry) => entry.subscriptionId == null || !subscriptionIds.has(entry.subscriptionId)) ?? [];
   const otherCosts = bill?.rows.filter((row) => row.subscriptionId === undefined || !subscriptionIds.has(row.subscriptionId)) ?? [];
@@ -199,7 +199,7 @@ export function SubscriptionsPanel({ catalog, today, month, bill, loading, onCha
 
     {list.map((item) => {
       const account = accounts.find((entry) => entry.id === item.accountId);
-      const approx = item.priceMinor !== null && item.currency ? approxCnyText(item.priceMinor, item.currency) : null;
+      const approx = item.priceMinor !== null && item.currency ? approxCnyText(item.priceMinor, item.currency, bill?.usdRate) : null;
       const cycleText = item.billingCycle === "monthly" ? "月" : item.billingCycle === "yearly" ? "年" : "次";
       const payments = bill?.cash.filter((entry) => entry.subscriptionId === item.id) ?? [];
       const costs = bill?.rows.filter((row) => row.subscriptionId === item.id) ?? [];

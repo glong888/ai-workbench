@@ -121,6 +121,7 @@ export interface BillCurrency {
   partial: boolean;
 }
 export interface MonthBill {
+  usdRate?: number;
   month: string; today: string; start: string; end: string; rows: CostRow[]; currencies: BillCurrency[]; cash: CashEntry[];
   inheritedBudgets?: InheritedBudget[];
 }
@@ -138,7 +139,7 @@ export function resolveBudgetFor(bill: MonthBill, currency: string) {
 }
 
 // The dashboard indicators and the default bill view must agree on exchange rates and inherited budgets.
-export function buildUnifiedCnySummary(bill: MonthBill, usdRate = DEFAULT_USD_TO_CNY) {
+export function buildUnifiedCnySummary(bill: MonthBill, usdRate = bill.usdRate ?? DEFAULT_USD_TO_CNY) {
   let api: number | null = null;
   let subscriptions: number | null = null;
   let cash: number | null = null;
@@ -195,9 +196,8 @@ export function budgetMetrics(cost: number | null, budgetMinor: number | null, p
   if (limit !== null) {
     if (cost === null) state = "unknown";
     else if (cost > limit) state = "over";
-    else if (partial) state = "unknown";
     else if (cost === limit) state = "limit";
-    else state = cost >= limit * 0.8 ? "near" : "ok";
+    else state = cost >= limit * 0.8 ? "near" : partial ? "unknown" : "ok";
   }
   return { remaining, ratio, state };
 }

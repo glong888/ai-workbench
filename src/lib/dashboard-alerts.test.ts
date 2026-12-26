@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { dashboardAlerts, upcomingRenewals } from "./dashboard-alerts";
-import { nextRenewal, minorToCost, summarizeBill, type MonthBill } from "./finance";
+import { budgetMetrics, nextRenewal, minorToCost, summarizeBill, type MonthBill } from "./finance";
 import { emptyResources } from "./resources";
 import { STALE_MEMBER_MS, type HomeSharedQuotaSummary } from "./shared-quota";
 import type { Account, Subscription } from "./types";
@@ -59,11 +59,14 @@ it("respects inherited budgets, converted subscriptions and unknown costs in das
     return dashboardAlerts(emptyResources, now, { ...bill, rows, currencies: summarizeBill(rows, [], []) }, []);
   };
   expect(check(null, "未同步")).toEqual([]);
+  const rows: MonthBill["rows"] = [{ key: "fx", title: "Plan", dates: [], currency: "USD", kind: "subscription", amount: minorToCost(999), gap: "" }];
+  expect(dashboardAlerts(emptyResources, now, { ...bill, usdRate: 8, rows, currencies: summarizeBill(rows, [], []) }, []))
+    .toMatchObject([{ id: "budget", severity: "warning" }]);
   expect(check(999)).toEqual([]);
   expect(check(1000)).toMatchObject([{ id: "budget", severity: "warning" }]);
-  expect(check(1000, "缺失日期")).toEqual([]);
+  expect(check(1000, "缺失日期")[0].detail).toContain("至少 80%");
   expect(check(1250)[0].detail).toBe("已达预算");
-  expect(check(1251, "缺失日期")[0].detail).toBe("已记录花费已超出预算");
+  expect(check(1251, "缺失日期")[0].detail).toContain("已记录花费已超出预算");
 });
 
 it("orders the next fourteen days across years and only alerts within three days", () => {
@@ -83,4 +86,12 @@ it("projects successive renewal dates from the original monthly or yearly anchor
   expect(nextRenewal({ ...plan, billingCycle: "yearly", renewDate: "2024-02-29" }, "2027-03-01")).toBe("2028-02-29");
   expect(nextRenewal({ ...plan, autoRenew: false }, "2026-02-10")).toBe(plan.renewDate);
   expect(nextRenewal({ ...plan, billingCycle: "custom" }, "2026-02-10")).toBe(plan.renewDate);
+});
+
+it.each([79, 80, 95, 100, 101])("uses known costs at %i percent without inventing remaining budget", percent => {
+  for (const partial of [true, false]) {
+    const result = budgetMetrics(minorToCost(percent * 100), 10000, partial);
+    expect(result.state).toBe(percent > 100 ? "over" : percent === 100 ? "limit" : percent >= 80 ? "near" : partial ? "unknown" : "ok");
+    expect(result.remaining).toBe(partial ? null : minorToCost((100 - percent) * 100));
+  }
 });

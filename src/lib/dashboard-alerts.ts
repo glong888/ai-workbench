@@ -103,7 +103,7 @@ export function dashboardAlerts(data: Resources, now: number, bill: MonthBill | 
     const { state } = budgetMetrics(cost, budgetMinor, partial);
     if (state === "over" || state === "limit" || state === "near") {
       const detail = state === "over" ? "已超出预算" : state === "limit" ? "已达预算" : "已用至少 80%";
-      alerts.push({ id: "budget", title: "本月预算", severity: state === "near" ? "warning" : "urgent", detail: partial ? `已记录花费${detail}` : detail, href: "#monthly-bill" });
+      alerts.push({ id: "budget", title: "本月预算", severity: state === "near" ? "warning" : "urgent", detail: partial ? `数据待补齐 · ${state === "near" ? detail : state === "limit" ? "已记录花费至少达到预算" : "已记录花费已超出预算"}` : detail, href: "#monthly-bill" });
     }
     for (const item of dueSoon) {
       const days = (Date.parse(item.renewDate!) - Date.parse(bill.today)) / 86_400_000;

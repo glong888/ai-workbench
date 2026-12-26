@@ -724,7 +724,7 @@ select.analytics-input { max-width: min(100%, 280px); }
 .sub-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .fx-pill { border: 1px dashed var(--control-line); background: var(--panel-soft); color: var(--muted); border-radius: 99px; padding: 4px 10px; font-size: 12.5px; font-weight: 500; transition: border-color 0.15s ease, color 0.15s ease; }
 .fx-pill:hover { border-color: var(--cyan); color: var(--cyan); }
-.finance-fx-edit { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--muted); }
+.finance-fx-edit { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 13px; color: var(--muted); }
 .finance-fx-edit input { width: 66px; padding: 4px 7px; border: 1px solid var(--cyan); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); font-size: 13px; font-variant-numeric: tabular-nums; }
 .budget-presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .advanced-fields { border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--panel-soft); padding: 10px 14px; }
