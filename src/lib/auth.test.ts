@@ -15,6 +15,7 @@ import { PATCH as saveSettings } from "@/app/api/settings/route";
 import { POST as backup } from "@/app/api/backup/route";
 import { GET as configTemplate } from "@/app/api/settings/template/route";
 import { GET as finance, POST as editFinance } from "@/app/api/finance/route";
+import { GET as libraryDetail } from "@/app/api/library/[id]/route";
 import { GET as library, POST as editLibrary } from "@/app/api/library/route";
 import { GET as usage } from "@/app/api/usage-analytics/route";
 import { GET as teamUsage } from "@/app/api/team-usage/route";
@@ -26,7 +27,7 @@ import { POST as postQuota } from "@/app/api/codex-connector/snapshots/route";
 import { GET as downloadConnector } from "@/app/api/codex-connector/download/route";
 import { closeDb, getDb } from "@/db/client";
 import { readSharedEntry } from "@/db/library";
-import { closeIdentity, getNotificationEmail, getTodayChampion, getUserProfile, sessionUser, setLogin, setTodayChampion, updateTeamAlias } from "@/db/identity";
+import { getBoardProfiles, setUserAvatar, setUserDisabled, closeIdentity, getNotificationEmail, getTodayChampion, getUserProfile, sessionUser, setLogin, setTodayChampion, updateTeamAlias } from "@/db/identity";
 import { createAccount, createSubscription, listSubscriptions, queueSyncRequest, updateSettings, updateSubscription } from "@/db/repositories";
 import { saveUsageScan } from "@/db/usage-analytics";
 import { todayInTimezone } from "@/lib/time";
@@ -136,6 +137,8 @@ it("persists one resource order for home and accounts without changing sync freq
   const save = (body: object) => saveSettings(request("/api/settings", { cookie, body, method: "PATCH" }));
   const read = async (cookie: string) => (await (await overview(request("/api/overview?section=core", { cookie }))).json()).resourceOrder;
   const order = ["account:2", "account:1"];
+  expect((await save({ usdRate: 15 })).status).toBe(400);
+  expect((await (await save({ usdRate: 7.45 })).json()).settings.usdRate).toBe("7.45");
   expect((await save({ syncIntervalMinutes: 25 })).status).toBe(200);
   expect((await (await save({ resourceOrder: order })).json()).settings.syncIntervalMinutes).toBe("25");
   expect((await save({ resourceOrder: ["account:1", "account:1"] })).status).toBe(400);
@@ -266,8 +269,8 @@ it("keeps existing data for the first login and isolates same-numbered records i
   expect((await syncRequest(request(`/api/sync-requests/${job}`, { cookie: guestCookie }), { params: Promise.resolve({ id: String(job) }) })).status).toBe(404);
 });
 
-it("lets a champion finish after midnight and edit the same award after another member wins", async () => {
-  vi.stubEnv("AIW_TIMEZONE", "Asia/Shanghai");
+it.each(["Asia/Shanghai", "America/Los_Angeles", "UTC"])("keeps Beijing award dates after midnight under %s", async zone => {
+  vi.stubEnv("AIW_TIMEZONE", zone);
   vi.setSystemTime(new Date("2026-12-12T15:55:00Z"));
   const winner = await setLogin("star", password);
   const next = await setLogin("next", password);
@@ -443,6 +446,64 @@ it("keeps payments and budgets private and only shares deliberately published en
   expect((await post(owner, { action: "publish", id: saved.id })).status).toBe(200);
   expect(await entries(`${team}&mode=all`, guest)).toHaveLength(2);
 }, 15_000);
+
+it("keeps exchange rates across sessions but separate between workspaces", async () => {
+  await setLogin("owner", password);
+  await setLogin("guest", password);
+  const cookie = await cookieFor("owner");
+  const response = await saveSettings(request("/api/settings", { cookie, method: "PATCH", body: { usdRate: 8.25 } }));
+  expect(response.status).toBe(200);
+  for (const user of ["owner", "guest"]) {
+    const session = await cookieFor(user);
+    const rate = user === "owner" ? 8.25 : undefined;
+    expect((await (await finance(request("/api/finance", { cookie: session }))).json()).usdRate).toBe(rate);
+    expect((await (await overview(request("/api/overview?section=billing", { cookie: session }))).json()).bill.usdRate).toBe(rate);
+  }
+});
+
+it("reuses avatar versions until an avatar or membership changes", async () => {
+  await setLogin("owner", password);
+  const id = await setLogin("guest", password);
+  setUserAvatar(id, "first");
+  const first = getBoardProfiles();
+  expect(getBoardProfiles()).toBe(first);
+  setUserAvatar(id, "second");
+  expect(getBoardProfiles().get(id)?.avatarUrl).not.toBe(first.get(id)?.avatarUrl);
+  setUserAvatar(id, null);
+  expect(getBoardProfiles().get(id)?.avatarUrl).toBeUndefined();
+  setUserDisabled(id, true);
+  expect(getBoardProfiles().has(id)).toBe(false);
+});
+
+it("pages summaries before loading bodies, searches all pages and checks access after withdrawal", async () => {
+  const owner = await setLogin("owner", password);
+  await setLogin("guest", password);
+  const cookie = await cookieFor("guest");
+  const id = randomUUID();
+  inWorkspace(owner, () => {
+    const insert = getDb().prepare(`INSERT INTO library_entries
+      (id,kind,title,body,url,tags,tool,version,license,published_at,updated_at)
+      VALUES (?, 'prompt', ?, ?, '', '', '', '', '', ?, ?)`);
+    const date = "2026-11-01T12:00:00Z";
+    for (let i = 0; i < 1000; i++) {
+      insert.run(i === 999 ? id : randomUUID(), "条目" + i, i === 999 ? "查找全文 ABC" : "示例正文".repeat(600),
+        i === 998 ? null : date, i === 999 ? "2026-10-01T12:00:00Z" : date);
+    }
+  });
+  const get = async (suffix: string) => (await library(request("/api/library?mode=all" + suffix, { cookie }))).json();
+  const summary = await get("&page=1");
+  expect(summary.total).toBe(999);
+  expect(summary.entries).toHaveLength(20);
+  expect(summary.entries[0]).not.toHaveProperty("body");
+  expect(JSON.stringify(summary).length).toBeLessThan(JSON.stringify(await get("")).length / 10);
+  expect((await get("&page=50")).entries).toHaveLength(19);
+  expect((await get("&page=1&q=全文%20ＡＢＣ")).entries).toMatchObject([{ id }]);
+  expect((await get("&page=1&field=task&q=全文")).total).toBe(0);
+  const detail = () => libraryDetail(request("/api/library/" + id, { cookie }), { params: Promise.resolve({ id }) });
+  expect((await (await detail()).json()).body).toBe("查找全文 ABC");
+  inWorkspace(owner, () => getDb().prepare("UPDATE library_entries SET published_at = NULL WHERE id = ?").run(id));
+  expect((await detail()).status).toBe(404);
+}, 15000);
 
 const credentialsPath = "/api/auth/credentials";
 
