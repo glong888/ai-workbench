@@ -810,7 +810,10 @@ it("isolates encrypted manual backups from other workspaces and scheduled retent
     const decryptedPath = join(directory, `decrypted-${randomUUID()}.db`);
     await decryptBackupFile(file, decryptedPath);
     const copy = new DatabaseSync(decryptedPath, { readOnly: true });
-    try { expect(copy.prepare("SELECT name FROM accounts").all()).toEqual([{ name }]); } finally { copy.close(); }
+    try {
+      expect(copy.prepare("SELECT name FROM accounts").all()).toEqual([{ name }]);
+      expect(copy.prepare("SELECT target FROM _aiw_backup").get()?.target).toBe(folder === root ? "workspace:1" : `workspace:${guestId}`);
+    } finally { copy.close(); }
   }
   for (let i = 0; i < 15; i++) expect((await run(owner)).status).toBe(200);
   expect(readdirSync(join(root, "manual")).filter((file) => file.endsWith(".db.enc"))).toHaveLength(14);

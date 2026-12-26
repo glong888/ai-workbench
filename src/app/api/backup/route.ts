@@ -5,6 +5,8 @@ import { backup } from "node:sqlite";
 import { getDb } from "@/db/client";
 import { withWorkspace } from "@/lib/auth";
 import { encryptBackupFile } from "@/lib/backup-crypto";
+import { stampBackup } from "@/lib/backup-metadata";
+import { workspaceId } from "@/lib/workspace";
 import { backupDirectory } from "@/lib/paths";
 import { assertSameOrigin } from "@/lib/validation";
 
@@ -23,6 +25,7 @@ async function backupWorkspace(directory: string) {
   try {
     await handle.close();
     await backup(getDb(), tempPlain);
+    stampBackup(tempPlain, `workspace:${workspaceId()}`);
     await encryptBackupFile(tempPlain, tempEnc);
     await rename(tempEnc, join(directory, name));
   } finally {
