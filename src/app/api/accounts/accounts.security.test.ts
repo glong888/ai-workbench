@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as createAccount } from "@/app/api/accounts/route";
-import { PATCH as editAccount, DELETE as deleteAccount } from "@/app/api/accounts/[id]/route";
+import { GET as getAccountRoute, PATCH as editAccount, DELETE as deleteAccount } from "@/app/api/accounts/[id]/route";
 import { POST as probeAccount } from "@/app/api/accounts/[id]/probe/route";
 import { POST as probeDraftAccount } from "@/app/api/accounts/probe-draft/route";
 import { POST as refreshAccount } from "@/app/api/accounts/[id]/refresh/route";
@@ -15,13 +15,18 @@ import { closeIdentity, login, setLogin } from "@/db/identity";
 import {
   acquireSyncLock,
   addUsageSample,
+  createSubscription,
+  listAccounts,
+  listSubscriptions,
+  saveManualAccountUsage,
   getAccount,
   getCredential,
   pendingSyncRequests,
   releaseSyncLock,
   upsertDailyUsage,
 } from "@/db/repositories";
-import { lastUsageScan, readAnalyticsDays, saveUsageScan } from "@/db/usage-analytics";
+import { readMonthBill } from "@/db/finance";
+import { lastUsageScan, readAnalyticsDays, saveUsageScan, saveUsageModels } from "@/db/usage-analytics";
 import { fetchJson } from "@/lib/adapters/http";
 import { sanitizeAdapterError } from "@/lib/adapters/newapi";
 import { syncAccount } from "@/lib/sync/runner";
@@ -79,7 +84,7 @@ describe("Account credential boundaries, switching, locks, and API hardening", (
     expect(badZodJson.error).not.toContain('"code"');
   });
 
-  it("requires fresh credentials on newapi/oneapi baseUrl change, clears samples/usage, and purges credentials when switching to manual", async () => {
+  it("requires fresh credentials on newapi/oneapi baseUrl change, isolates samples/usage, and purges credentials when switching to manual", async () => {
     const created = await createAccount(req("/api/accounts", "POST", {
       name: "NewAPI Relay",
       kind: "relay",
@@ -105,32 +110,35 @@ describe("Account credential boundaries, switching, locks, and API hardening", (
     expect(kindChange.status).toBe(200);
     expect(inWorkspace(1, () => getCredential(id)?.kind)).toBe("model_key");
 
-    // Changing baseUrl WITHOUT a new credential MUST be rejected (prevents key exfiltration).
-    const exfilAttempt = await editAccount(req(`/api/accounts/${id}`, "PATCH", { baseUrl: "https://attacker.example" }), ctx);
-    expect(exfilAttempt.status).toBe(400);
+    const move = { baseUrl: "https://new.example", credential: "newapi-secret-new" };
+    expect((await editAccount(req(`/api/accounts/${id}`, "PATCH", move), ctx)).status).toBe(409);
     expect(inWorkspace(1, () => getAccount(id)?.baseUrl)).toBe("https://old.example");
-    expect(inWorkspace(1, () => getCredential(id)?.secret)).toBe("newapi-secret-old");
-
-    // Changing baseUrl WITH a new credential succeeds and wipes old baseline samples/daily usage.
-    const moved = await editAccount(req(`/api/accounts/${id}`, "PATCH", { baseUrl: "https://new.example", credential: "newapi-secret-new" }), ctx);
+    const moved = await editAccount(req(`/api/accounts/${id}`, "PATCH", { ...move, replaceSource: true }), ctx);
     expect(moved.status).toBe(200);
-    expect(inWorkspace(1, () => getAccount(id)?.baseUrl)).toBe("https://new.example");
-    expect(inWorkspace(1, () => getCredential(id)?.secret)).toBe("newapi-secret-new");
-    expect(inWorkspace(1, () => getDb().prepare("SELECT COUNT(*) AS n FROM usage_samples WHERE account_id = ?").get(id)?.n)).toBe(0);
-    expect(inWorkspace(1, () => getDb().prepare("SELECT COUNT(*) AS n FROM usage_daily WHERE account_id = ?").get(id)?.n)).toBe(0);
-
-    // Switching to glmcoding with a stale baseUrl is rejected; without baseUrl succeeds and clears baseUrl.
-    expect((await editAccount(req(`/api/accounts/${id}`, "PATCH", { adapter: "glmcoding", baseUrl: "https://evil.example", credential: "glm-secret-1111" }), ctx)).status).toBe(400);
-    const toGlm = await editAccount(req(`/api/accounts/${id}`, "PATCH", { adapter: "glmcoding", credential: "glm-secret-1111" }), ctx);
+    const movedId = (await moved.json()).account.id;
+    const movedCtx = { params: Promise.resolve({ id: String(movedId) }) };
+    inWorkspace(1, () => {
+      expect(getAccount(id)).toBeNull();
+      expect(getCredential(id)).toBeNull();
+      expect(getAccount(movedId)?.baseUrl).toBe("https://new.example");
+      expect(getCredential(movedId)?.secret).toBe("newapi-secret-new");
+      for (const table of ["usage_samples", "usage_daily"]) {
+        const count = getDb().prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE account_id = ?`);
+        expect(count.get(id)?.n).toBe(1);
+        expect(count.get(movedId)?.n).toBe(0);
+      }
+    });
+    const glm = { adapter: "glmcoding", credential: "glm-secret-1111", replaceSource: true };
+    expect((await editAccount(req(`/api/accounts/${movedId}`, "PATCH", { ...glm, baseUrl: "https://evil.example" }), movedCtx)).status).toBe(400);
+    const toGlm = await editAccount(req(`/api/accounts/${movedId}`, "PATCH", glm), movedCtx);
     expect(toGlm.status).toBe(200);
-    expect(inWorkspace(1, () => getAccount(id))).toMatchObject({ adapter: "glmcoding", baseUrl: null, credentialHint: "1111" });
-
-    // Switching glmcoding -> manual succeeds and purges encrypted credentials!
-    const toManual = await editAccount(req(`/api/accounts/${id}`, "PATCH", { adapter: "manual" }), ctx);
+    const glmId = (await toGlm.json()).account.id;
+    expect(inWorkspace(1, () => getAccount(glmId))).toMatchObject({ adapter: "glmcoding", baseUrl: null, credentialHint: "1111" });
+    const toManual = await editAccount(req(`/api/accounts/${glmId}`, "PATCH", { adapter: "manual", replaceSource: true }), { params: Promise.resolve({ id: String(glmId) }) });
     expect(toManual.status).toBe(200);
-    expect(inWorkspace(1, () => getAccount(id))).toMatchObject({ adapter: "manual", baseUrl: null, credentialHint: null });
-    expect(inWorkspace(1, () => getCredential(id))).toBeNull();
-    expect(inWorkspace(1, () => getDb().prepare("SELECT COUNT(*) AS n FROM credentials WHERE account_id = ?").get(id)?.n)).toBe(0);
+    expect((await toManual.json()).account).toMatchObject({ adapter: "manual", baseUrl: null, credentialHint: null });
+    expect(inWorkspace(1, () => getCredential(glmId))).toBeNull();
+    expect(inWorkspace(1, () => getDb().prepare("SELECT COUNT(*) AS n FROM credentials").get()?.n)).toBe(0);
   });
 
   it("resets Sub2API sync cursor on key rotation, isolates history on baseUrl change, and allows switching Sub2API to manual", async () => {
@@ -158,22 +166,42 @@ describe("Account credential boundaries, switching, locks, and API hardening", (
       expect(readAnalyticsDays(id, "2026-11-01", "2026-11-30")).toHaveLength(1);
     });
 
-    // Changing baseUrl to a different Sub2API site clears old site history so sites don't mix.
+    const bill = () => inWorkspace(1, () => readMonthBill("2026-11", "2026-11-30").currencies);
     inWorkspace(1, () => {
-      saveUsageScan(id, [{ date: "2026-11-19", requests: 5, tokens: 100, actualCost: 500, currency: "USD" }], "2026-11-20", "2026-11-20T00:00:00Z");
+      const day = { date: "2026-11-19", requests: 5, tokens: 100, actualCost: 500, currency: "USD" };
+      saveUsageModels(id, day.date, day, [{ ...day, model: "original", inputTokens: 80, outputTokens: 20, cacheCreationTokens: 0, cacheReadTokens: 0 }], day.date, "2026-11-20T00:00:00Z");
     });
-    const switchedSite = await editAccount(req(`/api/accounts/${id}`, "PATCH", { baseUrl: "https://site-b.example/v1", credential: "sk-site-b-9999" }), ctx);
+    inWorkspace(1, () => {
+      createSubscription({ name: "Linked", accountId: id, autoRenew: true, priceMinor: 100, currency: "USD", billingCycle: "monthly", renewDate: null, manualUsed: "", notes: "" });
+      expect(getAccount(id)).toEqual(listAccounts()[0]);
+    });
+    const original = bill();
+    const { impact } = await (await getAccountRoute(req(`/api/accounts/${id}?impact=1`, "GET"), ctx)).json();
+    expect(impact).toMatchObject({ subscriptions: 1, days: 1, firstDate: "2026-11-19", lastDate: "2026-11-19" });
+    const move = () => editAccount(req(`/api/accounts/${id}`, "PATCH", { baseUrl: "https://site-b.example/v1", credential: "sk-site-b-9999", replaceSource: true }), ctx);
+    inWorkspace(1, () => getDb().exec("CREATE TRIGGER simulate_failure BEFORE INSERT ON accounts BEGIN SELECT RAISE(ABORT, 'failed'); END;"));
+    expect((await move()).status).toBe(400);
+    expect(inWorkspace(1, () => getCredential(id)?.secret)).toBe("sk-site-a-5678");
+    expect(inWorkspace(1, () => getAccount(id))).not.toBeNull();
+    inWorkspace(1, () => getDb().exec("DROP TRIGGER simulate_failure"));
+    const switchedSite = await move();
     expect(switchedSite.status).toBe(200);
+    const newId = (await switchedSite.json()).account.id;
+    expect(newId).not.toBe(id);
+    expect((await move()).status).toBe(404);
+    expect(bill()).toEqual(original);
     inWorkspace(1, () => {
-      expect(lastUsageScan(id)).toBeUndefined();
-      expect(readAnalyticsDays(id, "2026-11-01", "2026-11-30")).toEqual([]);
+      expect(getCredential(id)).toBeNull();
+      expect(lastUsageScan(newId)).toBeUndefined();
+      expect(listSubscriptions()).toMatchObject([{ name: "Linked", accountId: id }]);
+      expect(readAnalyticsDays(newId, "2026-11-01", "2026-11-30")).toEqual([]);
+      expect(readAnalyticsDays(id, "2026-11-01", "2026-11-30")).toMatchObject([{ models: [{ model: "original" }] }]);
+      expect(pendingSyncRequests()).toMatchObject([{ account_id: newId }]);
     });
-
-    // Switching Sub2API -> manual succeeds (was previously rejected with 400) and purges secret.
-    const toManual = await editAccount(req(`/api/accounts/${id}`, "PATCH", { adapter: "manual" }), ctx);
+    const toManual = await editAccount(req(`/api/accounts/${newId}`, "PATCH", { adapter: "manual", replaceSource: true }), { params: Promise.resolve({ id: String(newId) }) });
     expect(toManual.status).toBe(200);
-    expect(inWorkspace(1, () => getAccount(id))).toMatchObject({ adapter: "manual", baseUrl: null, credentialHint: null });
-    expect(inWorkspace(1, () => getCredential(id))).toBeNull();
+    expect((await toManual.json()).account).toMatchObject({ adapter: "manual", baseUrl: null, credentialHint: null });
+    expect(inWorkspace(1, () => getCredential(newId))).toBeNull();
   });
 
   it("protects sync locks by owner token, redacts secrets on probe errors, deduplicates refreshes, and blocks manual refresh", async () => {
@@ -250,11 +278,8 @@ describe("Account credential boundaries, switching, locks, and API hardening", (
     const ctx = { params: Promise.resolve({ id: String(id) }) };
     expect(inWorkspace(1, () => pendingSyncRequests(10)).filter((r) => Number(r.account_id) === id)).toHaveLength(1);
 
-    // Switch to manual: pending sync request is cancelled.
-    expect((await editAccount(req(`/api/accounts/${id}`, "PATCH", { adapter: "manual" }), ctx)).status).toBe(200);
-    expect(inWorkspace(1, () => pendingSyncRequests(10)).filter((r) => Number(r.account_id) === id)).toHaveLength(0);
-
-    // Record manual usage, then invoke syncAccount directly: must refuse without marking usage_daily as error!
+    // A same-site credential rotation resets the estimation baseline but retains manual history.
+    inWorkspace(1, () => addUsageSample(id, 900, 100));
     inWorkspace(1, () => {
       upsertDailyUsage({
         accountId: id, usageDate: new Date().toISOString().slice(0, 10), consumedQuota: 100, balanceQuota: 900,
@@ -262,9 +287,17 @@ describe("Account credential boundaries, switching, locks, and API hardening", (
         weeklyPercent: null, weeklyResetAt: null, planTier: null, source: "manual", status: "ok",
       });
     });
-    const outcome = await inWorkspace(1, () => syncAccount(id, "manual"));
+    expect((await editAccount(req(`/api/accounts/${id}`, "PATCH", { credential: "fixture-rotated" }), ctx)).status).toBe(200);
+    expect(inWorkspace(1, () => getDb().prepare("SELECT COUNT(*) AS n FROM usage_samples").get()?.n)).toBe(0);
+    expect(inWorkspace(1, () => getDb().prepare("SELECT consumed_quota FROM usage_daily WHERE account_id=?").get(id)?.consumed_quota)).toBe(100);
+    const manual = await editAccount(req(`/api/accounts/${id}`, "PATCH", { adapter: "manual", replaceSource: true }), ctx);
+    expect(manual.status).toBe(200);
+    const manualId = (await manual.json()).account.id;
+    expect(inWorkspace(1, () => pendingSyncRequests(10))).toHaveLength(0);
+    inWorkspace(1, () => saveManualAccountUsage(manualId, { consumedQuota: 100, balanceQuota: 900, remainingQuota: null }));
+    const outcome = await inWorkspace(1, () => syncAccount(manualId, "manual"));
     expect(outcome.status).toBe("error");
-    expect(inWorkspace(1, () => getAccount(id)?.usage?.status)).not.toBe("error");
+    expect(inWorkspace(1, () => getAccount(manualId)?.usage?.status)).not.toBe("error");
 
     // Secret straddling the 300-char truncation boundary must be fully redacted before truncation.
     const longSecret = "zhipu-secret-part1.part2-9999999999";

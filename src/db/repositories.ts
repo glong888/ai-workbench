@@ -78,7 +78,7 @@ function mapAccount(row: Row): Account {
   };
 }
 
-export function listAccounts(): Account[] {
+function readAccounts(id?: number): Account[] {
   const today = todayInTimezone();
   const rows = db().prepare(`
     SELECT a.*, c.kind AS credential_kind, c.hint AS credential_hint,
@@ -98,9 +98,9 @@ export function listAccounts(): Account[] {
     LEFT JOIN sub2api_usage s ON s.account_id = a.id AND a.adapter = 'sub2api'
     LEFT JOIN glm_coding_usage g ON g.account_id = a.id AND a.adapter = 'glmcoding'
     LEFT JOIN codex_usage x ON x.account_id = a.id AND a.adapter = 'codex'
-    WHERE a.archived_at IS NULL
+    WHERE a.archived_at IS NULL ${id === undefined ? "" : "AND a.id = ?"}
     ORDER BY a.kind, a.id
-  `).all(today, today) as Row[];
+  `).all(today, today, ...(id === undefined ? [] : [id])) as Row[];
   return rows.map((row) => {
     const account = mapAccount(row);
     if (account.adapter === "manual" && account.usage && account.usage.usageDate !== today) {
@@ -111,8 +111,24 @@ export function listAccounts(): Account[] {
   });
 }
 
+export function listAccounts(): Account[] {
+  return readAccounts();
+}
+
 export function getAccount(id: number): Account | null {
-  return listAccounts().find((account) => account.id === id) ?? null;
+  return Number.isSafeInteger(id) && id > 0 ? readAccounts(id)[0] ?? null : null;
+}
+
+export function accountChangeImpact(id: number) {
+  return db().prepare(`
+    SELECT COUNT(*) AS days, MIN(usage_date) AS firstDate, MAX(usage_date) AS lastDate,
+      (SELECT COUNT(*) FROM subscriptions WHERE archived_at IS NULL AND (account_id = ? OR included_account_id = ?)) AS subscriptions
+    FROM (
+      SELECT usage_date FROM usage_daily WHERE account_id = ?
+      UNION SELECT usage_date FROM usage_daily_sub2api WHERE account_id = ?
+      UNION SELECT usage_date FROM usage_daily_glm WHERE account_id = ?
+    )
+  `).get(id, id, id, id, id);
 }
 
 export interface AccountInput {
@@ -130,6 +146,7 @@ export function createAccount(input: AccountInput, options: {
   subscription?: SubscriptionInput;
   sync?: boolean;
   requestId?: string;
+  replaceId?: number;
 } = {}): Account {
   const createdAt = nowIso();
   const encrypted = input.credential ? encryptSecret(input.credential) : null;
@@ -143,6 +160,13 @@ export function createAccount(input: AccountInput, options: {
       if (!existing) throw new Error("本次登记的账户已归档");
       connection.exec("COMMIT");
       return existing;
+    }
+    if (options.replaceId !== undefined) {
+      const oldId = options.replaceId;
+      const archived = connection.prepare("UPDATE accounts SET archived_at = ? WHERE id = ? AND archived_at IS NULL").run(createdAt, oldId);
+      if (!archived.changes) throw new Error("原账户已变更，请重新读取账户列表");
+      connection.prepare("DELETE FROM credentials WHERE account_id = ?").run(oldId);
+      connection.prepare("UPDATE sync_requests SET status = 'done', finished_at = ?, result_message = '原账户已归档' WHERE account_id = ? AND status = 'queued'").run(createdAt, oldId);
     }
     const result = connection.prepare(`
       INSERT INTO accounts(name, kind, adapter, base_url, currency, site_timezone, created_at, creation_request)
@@ -168,7 +192,7 @@ export function createAccount(input: AccountInput, options: {
 export function updateAccount(
   id: number,
   input: Partial<AccountInput>,
-  options: { clearCredentials?: boolean; clearSub2ApiHistory?: boolean } = {},
+  options: { clearCredentials?: boolean } = {},
 ): Account | null {
   const current = getAccount(id);
   if (!current) return null;
@@ -199,15 +223,12 @@ export function updateAccount(
         connection.prepare("DELETE FROM sub2api_usage WHERE account_id = ?").run(id);
         connection.prepare("DELETE FROM usage_analytics_sync WHERE account_id = ?").run(id);
       }
-      if (options.clearSub2ApiHistory) {
-        connection.prepare("DELETE FROM usage_daily_sub2api WHERE account_id = ?").run(id);
-      }
       if (current.adapter === "glmcoding" || nextAdapter === "glmcoding") {
         connection.prepare("DELETE FROM glm_coding_usage WHERE account_id = ?").run(id);
       }
       if (["newapi", "oneapi", "opencodego", "deepseek"].includes(current.adapter) || ["newapi", "oneapi", "opencodego", "deepseek"].includes(nextAdapter)) {
         connection.prepare("DELETE FROM usage_samples WHERE account_id = ?").run(id);
-        connection.prepare("DELETE FROM usage_daily WHERE account_id = ?").run(id);
+        // Credential rotation invalidates the estimation baseline, not recorded daily history.
         if (targetChanged) connection.prepare("UPDATE accounts SET quota_per_unit = NULL WHERE id = ?").run(id);
       }
     }
@@ -220,7 +241,7 @@ export function updateAccount(
 }
 
 export function archiveAccount(id: number): void {
-  db().prepare("UPDATE accounts SET archived_at = ? WHERE id = ?").run(nowIso(), id);
+  db().prepare("UPDATE accounts SET archived_at = ? WHERE id = ? AND archived_at IS NULL").run(nowIso(), id);
 }
 
 export function setCredential(accountId: number, secret: string, kind: "account_token" | "model_key"): void {
