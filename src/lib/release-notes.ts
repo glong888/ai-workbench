@@ -8,6 +8,19 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    id: 44,
+    version: "0.1.44",
+    publishedAt: "2026-12-26T11:29:23+08:00",
+    title: "预算提醒更及时，团队排行和资料检索更方便",
+    changes: [
+      { title: "账单待补齐时也有提醒", description: "即使部分账户尚未同步，首页也会根据已知花费提醒你预算已用到 80%、已用完或已超支。数据补齐前，剩余预算暂不显示。" },
+      { title: "个人汇率跟随账号", description: "在「订阅与账单」保存参考汇率后，首页预算提醒、个人账单和订阅折算会同步使用。团队排行仍采用统一汇率。" },
+      { title: "看清 Pi Agent 估算费用", description: "明确上报的零费用与未知定价分开展示。只有部分记录有价格时，会标明已知金额的下限。" },
+      { title: "保留团队排行筛选", description: "刷新或重新登录后，链接会保留统计周期、日期、指标和币种。每日冠军评选和名言日期统一使用北京时间。" },
+      { title: "更快查找团队资料", description: "「资料与动态」每页展示 20 条摘要，展开时再读取正文。搜索会覆盖所有页面，也可以限定任务、工具、模型或渠道。" },
+    ],
+  },
+  {
     id: 43,
     version: "0.1.43",
     publishedAt: "2026-12-26T10:28:07+08:00",
