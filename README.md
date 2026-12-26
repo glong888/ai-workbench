@@ -197,7 +197,7 @@ npm run user -- reset alice
 
 ### 保存账户后一直显示等待同步
 
-确认 Worker 已启动。systemd 部署可用 `journalctl --user -u ai-workbench-worker.service -n 50` 查看最近日志。
+在「设置 → 同步与备份」查看 Worker 心跳、当前工作区排队数量和最长等待时间。连续 20 秒没有新心跳会提示检查同步服务。Web 与 Worker 需要共享同一个数据目录。手动刷新在工作区间轮流调度，最多同时处理 4 个任务，同站点最多 2 个。systemd 部署可用 `journalctl --user -u ai-workbench-worker.service -n 50` 查看最近日志。
 
 ### 有账户实扣，但部分日期没有模型明细
 

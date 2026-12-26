@@ -96,7 +96,7 @@ export async function syncAccount(accountId: number, trigger: "manual" | "worker
 
     const status = source === "plan_window" || (account.adapter === "deepseek" && result.balanceQuota !== null)
       ? "ok"
-      : (result.consumedToday === null ? "partial" : "ok");
+      : (result.consumedToday === null || result.unavailable?.length ? "partial" : "ok");
 
     upsertDailyUsage({
       accountId,
@@ -126,7 +126,7 @@ export async function syncAccount(accountId: number, trigger: "manual" | "worker
       ? "DeepSeek 官方余额已同步"
       : status === "ok"
         ? "同步完成"
-        : "余额已更新，今日统计接口不可用";
+        : `账户已更新，${result.unavailable?.join("、") || "今日统计"}暂不可用`;
     return { status, message };
   } catch (error) {
     const message = sanitizeAdapterError(error, secret);

@@ -9,6 +9,7 @@ export interface AdapterCapabilities {
 
 export interface AdapterResult {
   capabilities: AdapterCapabilities;
+  unavailable?: string[];
   quotaPerUnit: number | null;
   balanceQuota: number | null;
   usedQuota: number | null;

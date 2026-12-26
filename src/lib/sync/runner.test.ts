@@ -50,6 +50,28 @@ async function syncedUsage(id: number) {
 }
 
 describe("estimated daily usage", () => {
+  it.each(["newapi", "oneapi"] as const)("keeps %s balance and statistics when optional endpoints fail", (adapter) => inWorkspace(1, async () => {
+    const { id } = createAccount({ name: "Relay", kind: "relay", adapter, baseUrl: "http://127.0.0.1:9", credential: "fixture-key" });
+    let fail = "";
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (fail && url.includes(fail)) throw new DOMException("timeout", "AbortError");
+      const data = url.includes("/api/status") ? { quota_per_unit: 100 } :
+        url.includes("/api/user/self") ? { quota: fail ? 70 : 100, used_quota: 30 } :
+        url.includes("/api/log/self/stat") ? { quota: fail ? 30 : 0 } : { remaining_quota: 150 };
+      return Response.json({ success: true, data });
+    });
+    expect((await syncAccount(id)).status).toBe("ok");
+    fail = "/api/subscription/self";
+    expect(await syncAccount(id)).toMatchObject({ status: "partial", message: expect.stringContaining("套餐") });
+    expect(getAccount(id)?.usage).toMatchObject({ balanceQuota: 70, consumedQuota: 30, planRemainingQuota: null });
+    fail = "/api/status";
+    expect((await syncAccount(id)).status).toBe("partial");
+    expect(getAccount(id)).toMatchObject({ quotaPerUnit: 100, usage: { balanceQuota: 70, consumedQuota: 30 } });
+    fail = "/api/user/self";
+    expect((await syncAccount(id)).status).toBe("error");
+    expect(getAccount(id)?.usage?.balanceQuota).toBe(70);
+  }));
+
   it("uses the cumulative counter so a same-day top-up does not hide spending", () => inWorkspace(1, async () => {
     const id = accountWithSample("2026-12-09T23:55:00+08:00");
     relayReports(70, 1080); // spent 80, topped up 50

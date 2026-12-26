@@ -55,6 +55,12 @@ function subscriptionQuota(data: Record<string, unknown>): { remaining: number |
   };
 }
 
+// A transport failure on an optional endpoint must not discard a valid account balance.
+async function optionalJson(url: string, init?: RequestInit) {
+  try { return await fetchJson(url, init); }
+  catch { return { status: 0, data: null }; }
+}
+
 export class NewApiAdapter implements Adapter {
   async probe(account: Account, secret: string): Promise<{ capabilities: AdapterCapabilities; quotaPerUnit: number | null }> {
     const capabilities = emptyCapabilities();
@@ -78,9 +84,9 @@ export class NewApiAdapter implements Adapter {
     if (!account.baseUrl) throw new Error("中转站缺少地址");
     const headers = bearer(secret);
     const capabilities = emptyCapabilities();
-    const status = await fetchJson(apiUrl(account.baseUrl, "/api/status"));
+    const status = await optionalJson(apiUrl(account.baseUrl, "/api/status"));
     capabilities.status = status.status >= 200 && status.status < 300 && responseSucceeded(status.data);
-    const quotaPerUnit = numberOf(value(dataOf(status.data), "quota_per_unit", "quotaPerUnit"));
+    const quotaPerUnit = capabilities.status ? numberOf(value(dataOf(status.data), "quota_per_unit", "quotaPerUnit")) : null;
     const self = await fetchJson(apiUrl(account.baseUrl, "/api/user/self"), { headers });
     if (self.status < 200 || self.status >= 300 || !responseSucceeded(self.data)) throw new Error(self.status < 200 || self.status >= 300 ? `账户接口返回 HTTP ${self.status}` : responseMessage(self.data));
     const selfData = dataOf(self.data);
@@ -88,11 +94,11 @@ export class NewApiAdapter implements Adapter {
     const balanceQuota = numberOf(value(selfData, "quota", "remain_quota", "remainQuota", "balance"));
     const usedQuota = numberOf(value(selfData, "used_quota", "usedQuota"));
     const start = localDayStartUnix(todayInTimezone());
-    const stat = await fetchJson(apiUrl(account.baseUrl, `/api/log/self/stat?type=2&start_timestamp=${start}&end_timestamp=${Math.floor(Date.now() / 1000)}`), { headers });
+    const stat = await optionalJson(apiUrl(account.baseUrl, `/api/log/self/stat?type=2&start_timestamp=${start}&end_timestamp=${Math.floor(Date.now() / 1000)}`), { headers });
     const statData = dataOf(stat.data);
     const consumedToday = stat.status >= 200 && stat.status < 300 && responseSucceeded(stat.data) ? numberOf(value(statData, "quota", "used_quota")) : null;
     capabilities.todayUsage = consumedToday !== null;
-    const planResponse = await fetchJson(apiUrl(account.baseUrl, "/api/subscription/self"), { headers });
+    const planResponse = await optionalJson(apiUrl(account.baseUrl, "/api/subscription/self"), { headers });
     const planData = dataOf(planResponse.data);
     capabilities.plan = planResponse.status >= 200 && planResponse.status < 300 && responseSucceeded(planResponse.data);
     const directRemaining = numberOf(value(planData, "remaining_quota", "remainingQuota", "remain_quota"));
@@ -102,7 +108,13 @@ export class NewApiAdapter implements Adapter {
     const planRemainingQuota = capabilities.plan ? directRemaining ?? (planTotal !== null && planUsed !== null ? Math.max(0, planTotal - planUsed) : subscription.remaining) : null;
     const planResetAt = capabilities.plan ? parseResetAt(planData) ?? subscription.resetAt : null;
     if (!capabilities.account) throw new Error(responseMessage(self.data));
-    return { capabilities, quotaPerUnit, balanceQuota, usedQuota, consumedToday, planRemainingQuota, planResetAt };
+    const unavailable: string[] = [];
+    if (!capabilities.status) unavailable.push("站点信息");
+    if (!capabilities.todayUsage) unavailable.push("今日统计");
+    // Some sites have no subscription endpoint at all. Do not warn forever for them.
+    if ((!capabilities.plan && (planResponse.status !== 404 || account.capabilities?.plan))
+      || (account.usage?.planRemainingQuota != null && planRemainingQuota === null)) unavailable.push("套餐");
+    return { capabilities, quotaPerUnit, balanceQuota, usedQuota, consumedToday, planRemainingQuota, planResetAt, unavailable };
   }
 }
 

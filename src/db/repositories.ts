@@ -456,7 +456,11 @@ export function latestSyncRequest(id: number): Row | undefined {
 }
 
 export function pendingSyncRequests(limit = 5): Row[] {
-  return db().prepare("SELECT * FROM sync_requests WHERE status = 'queued' ORDER BY requested_at LIMIT ?").all(limit) as Row[];
+  return db().prepare(`
+    SELECT r.*, a.base_url, a.adapter FROM sync_requests r
+    JOIN accounts a ON a.id = r.account_id
+    WHERE r.status = 'queued' ORDER BY r.requested_at, r.id LIMIT ?
+  `).all(limit) as Row[];
 }
 
 export function finishSyncRequest(id: number, status: string, resultMessage: string | null): void {

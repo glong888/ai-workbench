@@ -3,10 +3,10 @@ import { closeIdentity } from "@/db/identity";
 import { syncAiRadar } from "@/lib/ai-radar-sync";
 import { syncNewsFeeds } from "@/lib/news-sync";
 import { createWorkerLoop } from "@/lib/sync/worker-loop";
+import { recordWorkerHeartbeat, WORKER_POLL_MS } from "@/lib/sync/worker-status";
 
 let shuttingDown = false;
 let inFlight: Promise<void> | null = null;
-let manualInFlight: Promise<void> | null = null;
 const loop = createWorkerLoop({
   isShuttingDown: () => shuttingDown,
   syncNews: () => syncNewsFeeds(),
@@ -25,28 +25,31 @@ function runTick(): Promise<void> {
 }
 
 // Automatic syncs and feeds can keep a tick busy for minutes; manual refreshes must not wait for them.
+function heartbeat() {
+  try { recordWorkerHeartbeat(); }
+  catch (error) { console.error("worker heartbeat failed", error); }
+}
+
 function poll(): void {
+  if (shuttingDown) return;
+  heartbeat();
   if (!inFlight) return void runTick();
-  if (shuttingDown || manualInFlight) return;
-  manualInFlight = loop.drainRequests()
-    .catch((error) => console.error("worker manual requests failed", error))
-    .finally(() => { manualInFlight = null; });
+  void loop.drainRequests().catch((error) => console.error("worker manual requests failed", error));
 }
 
 console.log("AI Workbench worker started; request poll interval: 5s");
-const timer = setInterval(poll, 5_000);
+heartbeat();
+const timer = setInterval(poll, WORKER_POLL_MS);
 
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   clearInterval(timer);
   console.log(`AI Workbench worker shutting down (${signal})...`);
-  if (inFlight || manualInFlight) {
-    await Promise.race([
-      Promise.all([inFlight, manualInFlight]),
-      new Promise<void>((resolve) => setTimeout(resolve, 10_000)),
-    ]);
-  }
+  await Promise.race([
+    Promise.all([inFlight, loop.waitForManualRequests()]),
+    new Promise<void>((resolve) => setTimeout(resolve, 10_000)),
+  ]);
   closeDb();
   closeIdentity();
   process.exit(0);
