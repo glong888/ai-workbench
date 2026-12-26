@@ -302,9 +302,15 @@ export default function SettingsPage() {
 
   return <ClientPage>
     <WorkspaceHeader area="settings" />
+    <nav className="profile-jumps" aria-label="设置页内导航">
+      <a href="#profile">团队资料</a>
+      <a href="#security">登录与安全</a>
+      <a href="#email">邮件通知</a>
+      <a href="#appearance">外观与主题</a>
+    </nav>
     {error && <div className="notice page-error" role="alert">{error} <button className="button small" onClick={() => void refresh()}>重新读取</button></div>}
     <div className="profile-layout">
-      <section className="panel" aria-labelledby="profile-heading">
+      <section id="profile" className="panel" aria-labelledby="profile-heading">
         <div className="panel-header"><div><h2 id="profile-heading">团队资料</h2><p>团队榜使用代号展示，不公开账户名称和登录用户名。</p></div><UserRound size={21} aria-hidden="true" /></div>
         {data.profile.userId > 0 && <ProfileAvatar profile={data.profile} refresh={refresh} />}
         <form className="form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
@@ -330,7 +336,16 @@ export default function SettingsPage() {
           </label>
         )}
       </section>
-      <section className="panel" aria-labelledby="notifications-heading">
+      <section id="security" className="panel" aria-labelledby="security-heading">
+        <div className="panel-header"><h2 id="security-heading">登录与安全</h2><LockKeyhole size={21} aria-hidden="true" /></div>
+        {data.profile.username && <CredentialsForm key={data.profile.username} username={data.profile.username} />}
+        <div className="form">
+          <div className="profile-security-row"><span>会话策略</span><strong>7 天，退出即撤销</strong></div>
+          <div className="notice">可在顶栏点击「切换账号」退出并登录其他用户。忘记密码时联系管理员重设；重设会立即撤销旧会话。</div>
+          <div className="notice">团队榜会展示你的团队代号和周期用量。你可以在「团队资料」中对其他成员隐藏花费。团队榜不会显示你的账户名称、余额或凭据。</div>
+        </div>
+      </section>
+      <section id="email" className="panel" aria-labelledby="notifications-heading">
         <div className="panel-header"><h2 id="notifications-heading">邮件通知</h2><Mail size={21} aria-hidden="true" /></div>
         {data.profile.userId > 0 && <NotificationEmailForm email={data.profile.notificationEmail} verifiedAt={data.profile.emailVerifiedAt} refresh={refresh} />}
       </section>
@@ -342,17 +357,11 @@ export default function SettingsPage() {
         </dl>
       </section>
       <ThemeSettingsSection />
-      <WallpaperSettingsSection />
-      <AntigravityCursorSettingsSection />
-      <section className="panel" aria-labelledby="security-heading">
-        <div className="panel-header"><h2 id="security-heading">登录与安全</h2><LockKeyhole size={21} aria-hidden="true" /></div>
-        {data.profile.username && <CredentialsForm key={data.profile.username} username={data.profile.username} />}
-        <div className="form">
-          <div className="profile-security-row"><span>会话策略</span><strong>7 天，退出即撤销</strong></div>
-          <div className="notice">可在顶栏点击「切换账号」退出并登录其他用户。忘记密码时联系管理员重设；重设会立即撤销旧会话。</div>
-          <div className="notice">团队榜会展示你的团队代号和周期用量。你可以在「团队资料」中对其他成员隐藏花费。团队榜不会显示你的账户名称、余额或凭据。</div>
-        </div>
-      </section>
+      <details className="panel profile-advanced">
+        <summary>高级外观 · 壁纸与光标交互</summary>
+        <WallpaperSettingsSection />
+        <AntigravityCursorSettingsSection />
+      </details>
     </div>
   </ClientPage>;
 }

@@ -73,6 +73,17 @@ export function activeWorkspace(pathname: string): Workspace | undefined {
   }
 }
 
+export function workbenchTitle(destination: string): string {
+  const { pathname, searchParams } = new URL(workbenchDestination(destination), "https://workbench.invalid");
+  const key = activeWorkspace(pathname);
+  if (!key) return "爱之家 · AI 工作台";
+  const area = workspaces[key];
+  const tab = searchParams.get("tab");
+  const active = tab && area.views.find(view => view.href === `${pathname}?tab=${tab}`);
+  const label = (active || area.views.find(view => view.href === pathname))?.label ?? area.label;
+  return `${label} · 爱之家`;
+}
+
 const destinations = new Set<string>(["/subscriptions", "/information", "/team/quota"]);
 for (const area of Object.values(workspaces)) {
   destinations.add(area.href);

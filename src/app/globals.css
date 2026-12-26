@@ -405,7 +405,7 @@ tbody tr:hover { background: var(--panel-soft); }
 tbody tr:last-child td { border-bottom: 0; }
 .secondary { color: var(--muted); }
 
-html:has(.modal[open]) { overflow: hidden; }
+html:has(.modal[open], dialog[data-command-palette][open]) { overflow: hidden; }
 .modal::backdrop { background: rgb(18 32 34 / 42%); backdrop-filter: blur(2px); }
 .modal { width: min(580px, calc(100% - 32px)); max-height: min(780px, 90dvh); overflow: auto; overscroll-behavior: contain; padding: 0; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); }
 .modal.modal-wide { width: min(740px, calc(100% - 28px)); max-height: min(820px, 92dvh); }
@@ -603,6 +603,15 @@ select.analytics-input { max-width: min(100%, 280px); }
 .password-input .icon-button { position: absolute; inset-inline-end: 4px; top: 50%; transform: translateY(-50%); }
 .login-card .login-invite { margin-top: 18px; font-size: 14.5px; }
 
+.profile-jumps { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-bottom: 16px; }
+.profile-jumps a { display: inline-flex; align-items: center; min-height: 44px; color: var(--cyan); font-size: 14px; }
+.profile-jumps a:hover { text-decoration: underline; }
+.profile-layout > [id] { scroll-margin-top: 80px; }
+.profile-layout .panel-header > div:first-child { flex: 1 1 0; min-width: 0; }
+.profile-layout .panel-header > svg { flex-shrink: 0; }
+.profile-advanced { grid-column: 1 / -1; }
+.profile-advanced > summary { padding: 18px 22px; cursor: pointer; font-weight: 600; }
+.profile-advanced > section { border-top: 1px solid var(--line); }
 .profile-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 18px; }
 .profile-layout > .panel { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--panel); box-shadow: var(--card-shadow); overflow: hidden; }
 .profile-layout > .panel:first-child { grid-column: 1 / -1; }
@@ -1017,7 +1026,9 @@ select.analytics-input { max-width: min(100%, 280px); }
   margin-bottom: 16px;
 }
 .confirm-message {
-  margin: 0 0 16px;
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
   line-height: 1.6;
   color: var(--text);
 }

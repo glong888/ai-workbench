@@ -124,7 +124,11 @@ function AiPageInner() {
           const linked = impact.subscriptions ? `${impact.subscriptions} 个关联订阅仍绑定旧账户，如需调整请前往订阅与账单。` : "";
           if (!await confirm({
             title: "更换账户来源",
-            message: `将归档原账户，清除旧凭据，并独立登记新账户。${history}${linked}如果只是更新同一站点的密钥，请取消并保留原地址和适配器。`,
+            message: [
+              "将归档原账户、清除旧凭据，并独立登记新账户。",
+              history + linked,
+              "只想更新密钥？请取消并保留原地址和适配器。",
+            ].join("\n\n"),
             confirmText: "归档并新建",
           })) return;
         }

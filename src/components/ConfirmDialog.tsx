@@ -62,7 +62,7 @@ export function ConfirmDialog({
 
   return (
     <Modal title={title} onClose={onCancel}>
-      <form onSubmit={handleSubmit}>
+      <form className="form" onSubmit={handleSubmit}>
         <div className="modal-body">
           {dangerous && (
             <div className="confirm-warning">

@@ -121,7 +121,7 @@ export function AppShell({ children, username, teamAlias, userId, isAdmin = fals
     function onKeyDown(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        if (document.querySelector("dialog[open]")) return;
+        if (document.querySelector("dialog[open]:not([data-command-palette])")) return;
         setMoreOpen(false);
         setPaletteOpen((value) => !value);
       }

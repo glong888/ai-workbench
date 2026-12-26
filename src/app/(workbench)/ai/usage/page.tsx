@@ -8,6 +8,8 @@ import { ClientPage, useApi } from "@/components/ClientPage";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
 import { ModelEfficiency } from "@/components/ModelEfficiency";
 import { amountMask, useAmountsHidden } from "@/components/HomePrivacy";
+import { usageDestination, usageSelection } from "@/lib/report-navigation";
+import { todayInTimezone } from "@/lib/time";
 import { useAccountRefresh } from "@/components/useAccountRefresh";
 import { CODEX_ANALYTICS_ACCOUNT_ID, DSH_ANALYTICS_ACCOUNT_ID, GEMINI_ANALYTICS_ACCOUNT_ID, PI_ANALYTICS_ACCOUNT_ID, WORKBUDDY_ANALYTICS_ACCOUNT_ID, groupCosts, stepUsagePeriod, sumReported, usageDates, usagePeriods, type AnalyticsAccount, type AnalyticsDay, type UsageMetric, type UsagePeriod } from "@/lib/usage-analytics";
 import { formatUsageCost, formatUsageCount } from "@/lib/usage-format";
@@ -60,10 +62,9 @@ function UsageTrend({ dates, days, metric, metricLabel, currency, selected, onSe
 
 export default function UsageAnalyticsPage() {
   const hidden = useAmountsHidden();
-  const [period, setPeriod] = useState<UsagePeriod>("week");
   const params = useSearchParams();
   const accountId = params.get("account") ?? "";
-  const [date, setDate] = useState("");
+  const { period, date } = usageSelection(params, todayInTimezone("Asia/Shanghai"));
   const [preferredMetric, setMetric] = useState<UsageMetric>("tokens");
   const metric = hidden && preferredMetric === "actualCost" ? "tokens" : preferredMetric;
   const [currencyChoice, setCurrencyChoice] = useState("");
@@ -85,7 +86,12 @@ export default function UsageAnalyticsPage() {
   const selectedDay = data?.days.find(({ date }) => date === selected);
   const previous = data && stepUsagePeriod(period, data.start, -1);
   const next = data && stepUsagePeriod(period, data.start, 1);
-  const navigate = (target: string) => { setDate(target === today ? "" : target); setSelection(null); };
+  function navigate(target: string, nextPeriod: UsagePeriod = period, nextAccount = accountId) {
+    const first = meta?.accounts.find(item => String(item.id) === nextAccount)?.firstDate;
+    const href = usageDestination(nextAccount, nextPeriod, target, today, first);
+    if (href !== location.pathname + location.search) window.history.pushState(null, "", href);
+    setSelection(null);
+  }
   const isGeminiSource = account?.id === GEMINI_ANALYTICS_ACCOUNT_ID;
   const isCodexSource = account?.id === CODEX_ANALYTICS_ACCOUNT_ID;
   const isWorkbuddySource = account?.id === WORKBUDDY_ANALYTICS_ACCOUNT_ID;
@@ -123,13 +129,13 @@ export default function UsageAnalyticsPage() {
       <div className="analytics-controls">
         <div className="analytics-control-group">
           <select className="analytics-input" aria-label="用量账户" value={account?.id ?? ""} disabled={!meta?.accounts.length} onChange={(event) => {
-            window.history.pushState(null, "", `/ai/usage?account=${encodeURIComponent(event.target.value)}`); setSelection(null);
+            navigate(date, period, event.target.value);
           }}>
             {!meta?.accounts.length && <option value="">{meta ? "暂无可分析的账户" : error ? "无法读取账户" : "读取账户…"}</option>}
             {meta?.accounts.map((item) => <option key={item.id} value={item.id}>{item.name}{item.archived ? "（已归档）" : ""}</option>)}
           </select>
           <div className="filters" role="group" aria-label="统计周期">{entries(usagePeriods).map(([key, label]) => <button key={key} type="button" className={`filter${period === key ? " active" : ""}`} aria-pressed={period === key}
-            onClick={() => { setPeriod(key); navigate(""); }}>{label}</button>)}</div>
+            onClick={() => navigate("", key)}>{label}</button>)}</div>
         </div>
         <div className="analytics-control-group analytics-navigation">
           <button className="icon-button" title="上一周期" aria-label="上一周期" disabled={!previous || !data || data.start <= (account?.firstDate ?? "2000-01-01")}
@@ -139,7 +145,7 @@ export default function UsageAnalyticsPage() {
           <button className="icon-button" title="下一周期" aria-label="下一周期" disabled={!next || !today || next > today} onClick={() => next && navigate(next)}><ChevronRight size={17} /></button>
         </div>
       </div>
-      {error && <div className="notice page-error" role="alert">{error} <button className="button small" onClick={() => void refresh()}>重新读取</button>{accountId && <button className="button small" onClick={() => { window.history.pushState(null, "", "/ai/usage"); setSelection(null); }}>返回默认账户</button>}</div>}
+      {error && <div className="notice page-error" role="alert">{error} <button className="button small" onClick={() => void refresh()}>重新读取</button>{accountId && <button className="button small" onClick={() => navigate("", period, "")}>返回默认账户</button>}</div>}
       {!data ? !error && <div className="empty" role="status">正在读取用量…</div> : <>
         {isLocalSynced && !account?.firstDate && !data.days.length && (
           <p className="notice" role="status">{account?.name} 暂无上报记录，请先在对应的本机同步页完成配对和首次同步。</p>

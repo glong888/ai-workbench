@@ -63,7 +63,7 @@ export default function SystemSettingsPage() {
               {!status.online && <p>{isAdmin ? "请检查 Worker 是否运行，以及数据目录是否与 Web 一致。" : "已提交的任务会保留，请联系管理员检查同步服务。"}</p>}
             </div>
             <p className="profile-hint">本工作区手动刷新 · {status.queued} 个排队，{status.running} 个处理中
-              {status.queued > 0 && `，最长已等待 ${status.waitSeconds} 秒`}。最近成功或部分同步时间为{status.lastOk ? new Date(status.lastOk).toLocaleString("zh-CN") : "暂无记录"}。</p>
+              {status.queued > 0 && `，最长已等待 ${status.waitSeconds} 秒`}。{status.lastOk ? `最近一次成功或部分同步于 ${new Date(status.lastOk).toLocaleString("zh-CN")}。` : "暂无成功同步记录。"}</p>
           </div>}
         <form className="form" onSubmit={save}><div className="form-row">
           <label className="field">工作台时区<input value={data.settings.timezone ?? ""} placeholder="读取中…" readOnly /></label>
