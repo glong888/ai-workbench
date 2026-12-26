@@ -86,6 +86,10 @@ describe("skill warehouse migrations and helpers", () => {
          VALUES (1, '2026-12-08', 'skill_compare', 1, 100, 50, '2026-12-08T01:05:00Z')`,
       ).run();
 
+      db.exec(readFileSync("src/db/identity-migrations/026_site_ai_attempts.sql", "utf8"));
+      expect(db.prepare("SELECT * FROM site_ai_usage WHERE feature = 'advisor'").get()).toMatchObject({
+        calls: 3, input_tokens: 1200, output_tokens: 400, attempts: 0, retries: 0, failed_operations: 0,
+      });
       const rows = db.prepare("SELECT feature, calls FROM site_ai_usage ORDER BY feature").all();
       expect(rows).toEqual([
         { feature: "advisor", calls: 3 },
@@ -165,7 +169,9 @@ describe("callSiteAiSkillCompare", () => {
     expect(readUserDailyAiCalls(2)).toBe(0);
     expect(readUserDailySkillCompareCalls(2)).toBe(1);
     expect(readAllUsersTodayAiCalls()[2]).toBe(1);
-    expect(readTodaySiteAiSummary().byFeature.skill_compare?.calls).toBe(1);
+    expect(readTodaySiteAiSummary().byFeature.skill_compare).toEqual({
+      calls: 1, attempts: 2, retries: 0, failedOperations: 0, inputTokens: 600, outputTokens: 240,
+    });
 
     // Same user, same prompt -> cache hit (0 extra requests, quota unchanged)
     const cached = await callSiteAiSkillCompare({
@@ -265,6 +271,9 @@ describe("callSiteAiSkillCompare", () => {
       }),
     ).rejects.toThrow(/失败/);
 
+    expect(readTodaySiteAiSummary().byFeature.skill_compare).toMatchObject({
+      calls: 1, attempts: 2, retries: 0, failedOperations: 1, inputTokens: 10, outputTokens: 10,
+    });
     // Subsequent call must NOT hit a partial cache (invokes upstream again)
     let okCalls = 0;
     const okFetch: AiFetchLike = async () => {

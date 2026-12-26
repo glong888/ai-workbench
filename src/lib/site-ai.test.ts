@@ -181,6 +181,7 @@ describe("site-ai config, quota, and cache", () => {
     expect(second.cached).toBe(true);
     expect(second.data.headline).toBe("plan-1");
     expect(fetchCount).toBe(1);
+    expect(readTodaySiteAiSummary()).toMatchObject({ totalCalls: 1, attempts: 1, retries: 0, failedOperations: 0 });
     expect(readUserDailyAiCalls(2)).toBe(1);
 
     // Second uncached call consumes last slot.
@@ -214,6 +215,10 @@ describe("site-ai config, quota, and cache", () => {
       text: JSON.stringify({ choices: [{ message: { content: "{\"ok\":true}" } }] }),
     }));
     expect(probe.ok).toBe(true);
+    expect(readTodaySiteAiSummary()).toMatchObject({
+      totalCalls: 2, attempts: 3, retries: 0, failedOperations: 0,
+      byFeature: { test: { calls: 0, attempts: 1 } },
+    });
 
     // Cache pruning removes expired entries.
     pruneSiteAiCache(Date.now() + 120_000);
@@ -322,6 +327,9 @@ describe("site-ai config, quota, and cache", () => {
     ).rejects.toMatchObject({ status: 502, code: "upstream" });
     expect(readUserDailyAiCalls(2)).toBe(2);
 
+    expect(readTodaySiteAiSummary()).toMatchObject({
+      totalCalls: 2, attempts: 6, retries: 3, failedOperations: 1,
+    });
     // Case 4: bypassCache forces fresh generation instead of returning stale cache.
     let freshCalls = 0;
     const r3 = await callSiteAiJson({
@@ -386,6 +394,6 @@ describe("site-ai config, quota, and cache", () => {
       expect(paid).toBe(4);
       expect(readUserDailyAiCalls(userId)).toBe(2);
     }
-    expect(readTodaySiteAiSummary()).toMatchObject({ totalCalls: 6, inputTokens: 1000, outputTokens: 100 });
+    expect(readTodaySiteAiSummary()).toMatchObject({ totalCalls: 6, attempts: 10, retries: 4, failedOperations: 4, inputTokens: 1000, outputTokens: 100 });
   });
 });

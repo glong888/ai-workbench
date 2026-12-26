@@ -265,18 +265,25 @@ export function reserveSkillCompareQuota(
   }
 }
 
-export interface SiteAiTodaySummary {
+interface AiAttempts {
+  attempts: number;
+  retries: number;
+  failedOperations: number;
+}
+
+export interface SiteAiTodaySummary extends AiAttempts {
   date: string;
   totalCalls: number;
   inputTokens: number;
   outputTokens: number;
-  byFeature: Record<string, { calls: number; inputTokens: number; outputTokens: number }>;
+  byFeature: Record<string, AiAttempts & { calls: number; inputTokens: number; outputTokens: number }>;
 }
 
 export function readTodaySiteAiSummary(date = todayInTimezone()): SiteAiTodaySummary {
   const rows = getIdentityDb()
     .prepare(`
       SELECT feature,
+             SUM(attempts) AS attempts, SUM(retries) AS retries, SUM(failed_operations) AS failedOperations,
              COALESCE(SUM(calls), 0) AS calls,
              COALESCE(SUM(input_tokens), 0) AS input_tokens,
              COALESCE(SUM(output_tokens), 0) AS output_tokens
@@ -284,8 +291,9 @@ export function readTodaySiteAiSummary(date = todayInTimezone()): SiteAiTodaySum
       WHERE usage_date = ?
       GROUP BY feature
     `)
-    .all(date) as Array<{ feature: string; calls: number; input_tokens: number; output_tokens: number }>;
+    .all(date);
 
+  const totals = { attempts: 0, retries: 0, failedOperations: 0 };
   let totalCalls = 0;
   let inputTokens = 0;
   let outputTokens = 0;
@@ -297,9 +305,15 @@ export function readTodaySiteAiSummary(date = todayInTimezone()): SiteAiTodaySum
     totalCalls += c;
     inputTokens += inp;
     outputTokens += out;
-    byFeature[row.feature] = { calls: c, inputTokens: inp, outputTokens: out };
+    const attempts = Number(row.attempts);
+    const retries = Number(row.retries);
+    const failedOperations = Number(row.failedOperations);
+    totals.attempts += attempts;
+    totals.retries += retries;
+    totals.failedOperations += failedOperations;
+    byFeature[String(row.feature)] = { calls: c, inputTokens: inp, outputTokens: out, attempts, retries, failedOperations };
   }
-  return { date, totalCalls, inputTokens, outputTokens, byFeature };
+  return { date, totalCalls, inputTokens, outputTokens, byFeature, ...totals };
 }
 
 export function readAllUsersTodayAiCalls(date = todayInTimezone()): Record<number, number> {
@@ -367,31 +381,32 @@ export function consumeSiteAiQuota(
   }
 }
 
-/** Returns a reserved call when the upstream never delivered a billable completion. */
-export function releaseSiteAiQuota(userId: number, feature: SiteAiFeature, date: string): void {
-  const targetUser = feature === "news_summary" ? 0 : userId;
-  getIdentityDb().prepare(`
-    UPDATE site_ai_usage SET calls = MAX(0, calls - 1), updated_at = ?
-    WHERE user_id = ? AND usage_date = ? AND feature = ?
-  `).run(nowIso(), targetUser, date, feature);
-}
-
-export function recordSiteAiTokens(
+/** Persist completed operation metrics and any refund together on the reservation date. */
+export function finishSiteAiOperation(
   userId: number,
   feature: SiteAiFeature,
-  inputTokens: number,
-  outputTokens: number,
-  date = todayInTimezone(),
-): void {
-  const safeIn = Math.max(0, Math.round(inputTokens || 0));
-  const safeOut = Math.max(0, Math.round(outputTokens || 0));
-  if (!safeIn && !safeOut) return;
+  date: string,
+  meter: { attempts: number; inputTokens: number; outputTokens: number },
+  success: boolean,
+  refund = false,
+) {
+  const db = getIdentityDb();
   const targetUser = feature === "news_summary" ? 0 : userId;
-  getIdentityDb().prepare(`
-    UPDATE site_ai_usage
-    SET input_tokens = input_tokens + ?, output_tokens = output_tokens + ?, updated_at = ?
+  const now = nowIso();
+  if (feature === "test") {
+    // Admin connection probes have no quota reservation.
+    db.prepare("INSERT OR IGNORE INTO site_ai_usage(user_id, usage_date, feature, updated_at) VALUES (?, ?, 'test', ?)")
+      .run(targetUser, date, now);
+  }
+  // Skill comparison dispatches two distinct requests by design.
+  const retries = Math.max(0, meter.attempts - (feature === "skill_compare" ? 2 : 1));
+  db.prepare(`
+    UPDATE site_ai_usage SET calls = MAX(0, calls - ?),
+      attempts = attempts + ?, retries = retries + ?, failed_operations = failed_operations + ?,
+      input_tokens = input_tokens + ?, output_tokens = output_tokens + ?, updated_at = ?
     WHERE user_id = ? AND usage_date = ? AND feature = ?
-  `).run(safeIn, safeOut, nowIso(), targetUser, date, feature);
+  `).run(Number(refund), meter.attempts, retries, Number(!success),
+    meter.inputTokens, meter.outputTokens, now, targetUser, date, feature);
 }
 
 type CacheFeature = SiteAiFeature | "modeldial";

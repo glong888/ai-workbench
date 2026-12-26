@@ -27,6 +27,7 @@ import { AdminSurveySection } from "@/components/AdminSurveySection";
 import { apiRequest, useApi } from "@/components/ClientPage";
 import { Modal } from "@/components/Modal";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
+import type { SiteAiTodaySummary } from "@/db/site-ai";
 import type { NewsSource } from "@/db/news";
 import { LEADERBOARD_CATEGORIES, LEADERBOARD_CATEGORY_META, type BoardStatus, type RadarScope, type RadarSyncStatus } from "@/lib/ai-radar";
 import { BoardDetails } from "@/components/RadarDetails";
@@ -87,13 +88,7 @@ interface SiteAiAdminResponse {
     updatedAt: string | null;
   };
   importableAccounts?: ImportableAccount[];
-  todayStats?: {
-    date: string;
-    totalCalls: number;
-    inputTokens: number;
-    outputTokens: number;
-    byFeature: Record<string, { calls: number; inputTokens: number; outputTokens: number }>;
-  };
+  todayStats?: SiteAiTodaySummary;
 }
 
 interface ProvisionedCredential {
@@ -130,6 +125,7 @@ const featureLabels: Record<string, string> = {
   spend_review: "账单体检",
   news_summary: "资讯精读",
   test: "连通测试",
+  skill_compare: "Skill 对比",
 };
 
 function SiteAiConfigCard({
@@ -225,6 +221,7 @@ function SiteAiConfigCard({
       setErr(cause instanceof Error ? cause.message : "连通性测试失败");
     } finally {
       setTesting(false);
+      await onSaved();
     }
   }
 
@@ -359,7 +356,7 @@ function SiteAiConfigCard({
             />
           </label>
           <label className="field">
-            单用户每日调用上限（次/天）
+            单用户每日操作额度（不含 Skill 对比）
             <input
               type="number"
               min="1"
@@ -391,16 +388,20 @@ function SiteAiConfigCard({
       {today && (
         <div style={{ marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--line)", display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", justifyContent: "space-between" }}>
           <div className={styles.metaRow}>
-            <span className="secondary-text"><strong>今日全站调用（{today.date}）：</strong></span>
-            <span className="tag cyan" title={today.totalCalls.toLocaleString("zh-CN")}>{formatUsageCount(today.totalCalls)} 次</span>
+            <span className="secondary-text"><strong>全站用量 · {today.date}</strong></span>
+            <span className="tag cyan" title={today.totalCalls.toLocaleString("zh-CN")}>已用额度 {formatUsageCount(today.totalCalls)} 次</span>
+            <span className="tag">上游尝试 {formatUsageCount(today.attempts)} 次</span>
+            <span className="tag">其中重试 {formatUsageCount(today.retries)} 次</span>
+            <span className="tag">失败操作 {formatUsageCount(today.failedOperations)} 次</span>
             <span className="tag" title={`输入 ${today.inputTokens.toLocaleString("zh-CN")} / 输出 ${today.outputTokens.toLocaleString("zh-CN")} Tokens`}>
               输入 {formatUsageCount(today.inputTokens)} / 输出 {formatUsageCount(today.outputTokens)} Tokens
             </span>
           </div>
           <div className={styles.metaRow}>
+            <span className="secondary-text">上游尝试含连通测试和格式降级，Skill 对比每组发两次。失败按最终未完成的操作计。新增统计从升级后开始，实际费用以服务商账单为准。</span>
             {Object.entries(today.byFeature).map(([key, stat]) => (
               <span className="tag" key={key} title={stat.calls.toLocaleString("zh-CN")}>
-                {featureLabels[key] ?? key} {formatUsageCount(stat.calls)} 次
+                {featureLabels[key] ?? key} · 额度 {formatUsageCount(stat.calls)} / 上游 {formatUsageCount(stat.attempts)}
               </span>
             ))}
           </div>
