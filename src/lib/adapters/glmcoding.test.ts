@@ -57,6 +57,7 @@ describe("BigModel Coding Plan quota", () => {
       },
     }, "2026-12-04", "2026-12-06");
     expect(parsed).toEqual([
+      { date: "2026-12-04", requests: 0, tokens: 0 },
       { date: "2026-12-05", requests: 12, tokens: 350_000 },
       { date: "2026-12-06", requests: 3, tokens: 50_000 },
     ]);
@@ -68,6 +69,10 @@ describe("BigModel Coding Plan quota", () => {
     }, "2026-12-06", "2026-12-06")).toEqual([
       { date: "2026-12-06", requests: 9, tokens: 88_000 },
     ]);
+
+    expect(parseGlmCodingModelUsage({
+      code: 200, success: true, data: { x_time: ["2026-12-06"], modelCallCount: [9] },
+    }, "2026-12-06", "2026-12-06")).toEqual([{ date: "2026-12-06", requests: 9, tokens: null }]);
 
     expect(parseGlmCodingModelUsage({ code: 500, success: false }, "2026-12-05", "2026-12-06")).toBeNull();
   });

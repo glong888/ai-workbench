@@ -79,11 +79,13 @@ export function readTeamUsage(start: string, end: string): TeamUsageSummary & { 
   }
   for (const row of readGlmTeamUsageDays(start, end)) {
     const date = String(row.usage_date);
-    if (row.requests !== null) {
+    if (row.requests === null) partialRequests = true;
+    else {
       requests = (requests ?? 0) + Number(row.requests);
       requestDates.add(date);
     }
-    if (row.total_tokens !== null) {
+    if (row.total_tokens === null) partialTokens = true;
+    else {
       tokens = (tokens ?? 0) + Number(row.total_tokens);
       tokenDates.add(date);
     }

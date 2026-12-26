@@ -146,6 +146,7 @@ export default function UsageAnalyticsPage() {
         )}
         <div className="analytics-context">
           <span>{data.start}{data.end !== data.start && ` 至 ${data.end}`} · 北京时间{isGeminiSource ? " · 来自你的 Gemini 共享/独享同步（等效官方价仅供参考，不计入 API 实扣）" : isCodexSource ? " · 来自你的 Codex 本机定时同步（仅统计请求数与 Tokens，不计入 API 实扣）" : isWorkbuddySource ? " · 来自你的 WorkBuddy 本机定时同步（仅统计请求数与 Tokens，不计入 API 实扣）" : isDshSource ? " · 来自你的 DeepSeek Harness 本机定时同步（默认仅统计 deepseek-official 官方渠道，按官方峰谷单价估算 CNY 花费，不计入中转站 API 实扣）" : isPiSource ? " · 来自你的 Pi Agent 本机定时同步（默认统计全部 provider，按 pi 本地定价估算 USD 花费，不计入中转站 API 实扣）" : ""}</span>
+          {data.days.some(day => day.provisional) && <span>含站点当日快照，待历史同步后核对，暂无对应模型明细。</span>}
           <span>有记录：{data.days.length} / {dates.length} 天</span>
         </div>
         <dl className="analytics-summary">
@@ -179,7 +180,7 @@ export default function UsageAnalyticsPage() {
       </>}
       <p className="analytics-note">{isCodexSource
         ? "Codex 用量按北京时间自然日汇总，每周从周一开始。官方周额度按重置时间计算，两者的起止时间可能不同。"
-        : "数据来源：Sub2API · 自然周从周一开始 · 不含 GLM Coding Plan 额度快照"}</p>
+        : "按北京时间自然日汇总，自然周从周一开始。未报告的指标不计作零用量。"}</p>
     </>}
     {message && <button className="toast" role="status" onClick={() => setMessage("")}>{message}</button>}
   </ClientPage>;
