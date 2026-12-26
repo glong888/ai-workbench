@@ -6,7 +6,7 @@ import { CopyLibraryText } from "@/components/CopyLibraryText";
 const dateFormat = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", dateStyle: "medium", timeStyle: "short" });
 const dayFormat = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", dateStyle: "medium" });
 
-export function EntryByline({ entry, mine = false, compact = false }: { entry: LibraryEntry; mine?: boolean; compact?: boolean }) {
+export function EntryByline({ entry, mine = false, compact = false }: { entry: Pick<LibraryEntry, "updatedAt" | "kind" | "author" | "publishedAt">; mine?: boolean; compact?: boolean }) {
   const updated = dateFormat.format(new Date(entry.updatedAt));
   return <div className="library-meta"><span className="tag">{libraryKinds[entry.kind]}</span>
     <span className="entry-author" title={entry.author}>{entry.author}</span><time dateTime={entry.updatedAt} title={`${updated}（北京时间）`}>更新于 {compact ? dayFormat.format(new Date(entry.updatedAt)) : `${updated}（北京时间）`}</time>
@@ -14,7 +14,7 @@ export function EntryByline({ entry, mine = false, compact = false }: { entry: L
   </div>;
 }
 
-export function EntrySource({ entry }: { entry: LibraryEntry }) {
+export function EntrySource({ entry }: { entry: Pick<LibraryEntry, "url" | "kind"> }) {
   const safeHref = sanitizeExternalHref(entry.url);
   if (!safeHref) return null;
   const label = entry.kind === "channel" ? "打开服务入口" : entry.kind === "skill" ? "打开源码" : "打开来源链接";

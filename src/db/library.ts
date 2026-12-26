@@ -11,6 +11,7 @@ import {
   removePublishedShare,
 } from "@/db/identity";
 import {
+  entryMatches, isChannelExperience, type SearchField, type LibrarySummary,
   effectiveSkillDistribution,
   isDemoRenderMode,
   isSkillCategory,
@@ -158,6 +159,61 @@ function ensurePublishedSharesBackfilled(): void {
     });
   }
   markSharesBackfilled();
+}
+
+export function channelTitles(scope: "mine" | "team") {
+  const owner = workspaceId();
+  const titles = new Set<string>();
+  for (const { id } of listWorkspaceUsers()) {
+    if (scope === "mine" && id !== owner) continue;
+    inWorkspace(id, () => {
+      if (!hasWorkspaceDb()) return;
+      const rows = getDb().prepare(`SELECT title FROM library_entries WHERE kind = 'channel'
+        ${scope === "team" ? "AND published_at IS NOT NULL" : ""}`).iterate();
+      for (const row of rows) titles.add(String(row.title));
+    });
+  }
+  return [...titles].sort().map(title => ({ title }));
+}
+
+// Keep long bodies out of the default SELECT. Full text searches stream rows
+// through the same Unicode matching rules as the other library views.
+export function readLibraryPage(mode: LibraryMode | "all", scope: "mine" | "team", kind: string | null,
+  page: number, query: string, field: SearchField, channel: string) {
+  const owner = workspaceId();
+  const kinds = Object.keys(kindsFor(mode)).filter(key => kind == null || key === kind);
+  const entries: LibrarySummary[] = [];
+  const size = 20;
+  let total = 0;
+  // Only an all-fields search needs the potentially 60k-character body.
+  const columns = query && field === "all"
+    ? commonColumns
+    : "id, kind, title, url, tags, task, tool, model, channel, updated_at AS updatedAt, published_at AS publishedAt";
+  const where = `kind IN (${kinds.map(() => "?").join(",")}) ${scope === "team" ? "AND published_at IS NOT NULL" : ""}`;
+  const filtered = Boolean(query || channel);
+  for (const member of listWorkspaceUsers()) {
+    if (scope === "mine" && member.id !== owner) continue;
+    inWorkspace(member.id, () => {
+      if (!hasWorkspaceDb()) return;
+      const db = getDb();
+      const author = member.teamAlias || `成员 ${String(member.id).padStart(2, "0")}`;
+      if (!filtered) total += Number(db.prepare(`SELECT COUNT(*) AS n FROM library_entries WHERE ${where}`).get(...kinds)?.n);
+      const rows = db.prepare(`SELECT ${columns}, length(CAST(body AS BLOB)) > 0 AS hasBody FROM library_entries WHERE ${where}
+        ${filtered ? "" : "ORDER BY updated_at DESC, id ASC LIMIT ?"}`).iterate(...kinds, ...(filtered ? [] : [page * size]));
+      for (const row of rows) {
+        const entry = { ...row, author } as unknown as LibraryEntry;
+        if (channel && !isChannelExperience(entry, channel)) continue;
+        if (query && !entryMatches(entry, "", query, field)) continue;
+        if (filtered) total++;
+        const { id, kind, title, url, tags, task, publishedAt, updatedAt } = entry;
+        entries.push({ id, kind, title, url, tags, task, publishedAt, updatedAt, author,
+          editable: member.id === owner, hasBody: Boolean(row.hasBody) });
+      }
+    });
+  }
+  entries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
+  const current = Math.min(page, Math.max(1, Math.ceil(total / size)));
+  return { entries: entries.slice((current - 1) * size, current * size), total, page: current, pageSize: size };
 }
 
 export function readLibrary(mode: LibraryMode | "all", scope: "mine" | "team", kind?: string | null): LibraryEntry[] {

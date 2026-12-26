@@ -1,3 +1,4 @@
+import { ANALYTICS_TIMEZONE } from "@/lib/usage-analytics";
 import { NextResponse } from "next/server";
 import { listChampionQuotes, updateChampionQuote } from "@/db/identity";
 import { withWorkspace } from "@/lib/auth";
@@ -16,13 +17,13 @@ const quoteSchema = z.strictObject({
 });
 
 export const GET = withWorkspace(() => NextResponse.json({
-  awards: listChampionQuotes(workspaceId(), todayInTimezone()),
+  awards: listChampionQuotes(workspaceId(), todayInTimezone(ANALYTICS_TIMEZONE)),
 }));
 
 export const POST = withWorkspace(async (request) => {
   try {
     assertSameOrigin(request);
-    const today = todayInTimezone();
+    const today = todayInTimezone(ANALYTICS_TIMEZONE);
     const body = quoteSchema.parse(await readAuthBody(request, 1024));
     const { date = today, quote } = body;
     if (date > today) {

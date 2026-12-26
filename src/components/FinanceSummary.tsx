@@ -1,5 +1,6 @@
 "use client";
 
+import { apiRequest } from "@/components/ClientPage";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { WalletCards, SlidersHorizontal } from "lucide-react";
@@ -20,8 +21,9 @@ const budgetStatus = { unset: "未设预算", unknown: "待同步", ok: "预算�
 const percentage = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 1 });
 const CNY_TOTAL_VIEW = "__CNY_TOTAL__";
 
-export function FinanceSummary({ bill, subscriptions, home = false, onBudget, children }: {
+export function FinanceSummary({ bill, subscriptions, home = false, onBudget, onRateSaved, children }: {
   bill: MonthBill;
+  onRateSaved?: () => Promise<void>;
   subscriptions?: Subscription[];
   home?: boolean;
   onBudget?: (currency: string) => void;
@@ -29,8 +31,27 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
 }) {
   const [view, setView] = useState("");
   const hidden = useAmountsHidden();
-  const [usdRate, setUsdRate] = useState(DEFAULT_USD_TO_CNY);
-  const [editingRate, setEditingRate] = useState(false);
+  const usdRate = bill.usdRate ?? DEFAULT_USD_TO_CNY;
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [rateError, setRateError] = useState("");
+
+  async function saveRate(rate: number) {
+    if (saving || !onRateSaved) return;
+    if (!Number.isFinite(rate) || rate < 4 || rate > 12) {
+      setRateError("汇率范围为 4 到 12");
+      return;
+    }
+    setSaving(true);
+    setRateError("");
+    try {
+      await apiRequest("/api/settings", { method: "PATCH", body: JSON.stringify({ usdRate: rate }) });
+      await onRateSaved();
+      setDraft(null);
+    } catch {
+      setRateError("汇率保存失败，请重试");
+    } finally { setSaving(false); }
+  }
 
   const allCurrencyCodes = [...new Set([
     ...bill.currencies.map((row) => row.currency),
@@ -108,25 +129,17 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
             <h3>{hidden ? "人民币口径" : home && hasForeign ? `折合人民币（参考汇率 1 USD ≈ ¥${usdRate}）` : "人民币（CNY ¥）"}</h3>
           )}
           {!home && hasForeign && isUnifiedCny && (
-            editingRate ? (
-              <label className="finance-fx-edit">
-                <span>1 USD =</span>
-                <input
-                  type="number"
-                  step="0.05"
-                  min="4"
-                  max="12"
-                  value={usdRate}
-                  onChange={(e) => {
-                    const next = Number(e.target.value);
-                    if (Number.isFinite(next) && next >= 4 && next <= 12) setUsdRate(next);
-                  }}
-                  onBlur={() => setEditingRate(false)}
-                />
-                <span>CNY</span>
-              </label>
+            draft !== null ? (
+              <div className="finance-fx-edit">
+                <label>1 USD = <input type="number" min="4" max="12" step="any" aria-label="个人参考汇率"
+                  value={draft} disabled={saving} onChange={e => setDraft(e.target.value)} /> CNY</label>
+                <button type="button" className="button small" disabled={saving} onClick={() => void saveRate(Number(draft))}>保存</button>
+                <button type="button" className="button small" disabled={saving} onClick={() => void saveRate(DEFAULT_USD_TO_CNY)}>恢复默认</button>
+                <button type="button" className="button small" disabled={saving} onClick={() => setDraft(null)}>取消</button>
+                {rateError && <span role="alert">{rateError}</span>}
+              </div>
             ) : (
-              <button type="button" className="fx-pill" onClick={() => setEditingRate(true)} title="点击调整折算参考汇率">
+              <button type="button" className="fx-pill" onClick={() => { setDraft(String(usdRate)); setRateError(""); }} title="修改个人账单和首页预算参考汇率">
                 参考汇率 1 USD ≈ ¥{usdRate}
               </button>
             )
@@ -144,7 +157,7 @@ export function FinanceSummary({ bill, subscriptions, home = false, onBudget, ch
             </span>
           )}
           <span className={`tag ${state === "over" ? "danger" : state === "near" || state === "limit" ? "warn" : state === "ok" ? "cyan" : ""}`}>
-            {budgetStatus[state]}
+            {isPartial && state === "limit" ? "至少已达预算" : budgetStatus[state]}
           </span>
         </div>
       </div>

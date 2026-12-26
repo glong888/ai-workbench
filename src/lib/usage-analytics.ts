@@ -11,6 +11,7 @@ export type UsagePeriod = keyof typeof usagePeriods;
 export type UsageMetric = keyof Sub2ApiCounters;
 
 export interface UsageModel extends Sub2ApiCounters {
+  costIncomplete?: boolean;
   model: string;
   inputTokens: number | null;
   outputTokens: number | null;
@@ -19,6 +20,7 @@ export interface UsageModel extends Sub2ApiCounters {
 }
 
 export interface UsageDay extends Sub2ApiCounters {
+  costIncomplete?: boolean;
   date: string;
   currency: string | null;
 }

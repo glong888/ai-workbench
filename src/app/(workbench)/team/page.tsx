@@ -18,7 +18,8 @@ import { DEFAULT_USD_TO_CNY, formatMoneyDisplay, toCnyRate } from "@/lib/finance
 import { podiumScopeKey, type PodiumCommentRecord, type PodiumCommentScope, type PodiumCommentsResponse } from "@/lib/podium-comments";
 import { DEFAULT_CNY_RATE } from "@/lib/shared-quota";
 import type { TeamMember, TeamReport } from "@/lib/team-spend";
-import { usagePeriods, type UsagePeriod } from "@/lib/usage-analytics";
+import { todayInTimezone } from "@/lib/time";
+import { ANALYTICS_TIMEZONE, usagePeriods, type UsagePeriod } from "@/lib/usage-analytics";
 import { formatUsageCount } from "@/lib/usage-format";
 import styles from "./team.module.css";
 
@@ -223,7 +224,7 @@ function UsageRanking({
     {remaining.length > 0 && <ol className={styles.ranking} role="list" start={podium.length + 1}>{remaining.map(({ member, value }, index) => {
     const actualRank = index + podium.length + 1;
     const partial = metric === "requests" ? member.partialRequests : member.partialTokens;
-    return <li className={styles.row} key={member.label}>
+    return <li className={styles.row} key={member.userId}>
       <span className={styles.rank} aria-hidden="true">{value !== null ? actualRank : "—"}</span>
       <div className={styles.nameWrap}>
         <div className={styles.memberName}><AvatarDisplay userId={member.userId} avatarUrl={member.avatarUrl} size="small" /><span className={styles.name}>{member.label}</span></div>
@@ -317,7 +318,7 @@ function CostRanking({ users, currency, periodDays }: { users: TeamMember[]; cur
           {cost?.knownTotal != null && cost.isPartial && <small>部分金额</small>}
         </span>
       </>;
-      return <li key={member.label}>
+      return <li key={member.userId}>
         {canExpand ? <details className={styles.costDetails}>
           <summary className={styles.row}>{row}<ChevronDown size={16} aria-hidden="true" /><span className={styles.srOnly}>费用明细</span></summary>
           <dl className={styles.breakdown}>
@@ -348,11 +349,11 @@ function CostRanking({ users, currency, periodDays }: { users: TeamMember[]; cur
               <div>
                 <dt>Pi Agent 本地估算</dt>
                 <dd>
-                  {member.spendHidden ? "已隐藏" : pi.costUsd > 0 ? cnyFromUsd(pi.costUsd) : "未知"}
+                  {member.spendHidden ? "已隐藏" : pi.costUsd != null ? <>{!hidden && pi.costIncomplete && "至少 "}{cnyFromUsd(pi.costUsd)}</> : "未知"}
                   <small>
-                    {!member.spendHidden && !hidden && pi.costUsd > 0 ? `$${pi.costUsd.toFixed(2)} · ` : ""}
+                    {!member.spendHidden && !hidden && pi.costUsd != null ? `$${pi.costUsd.toFixed(2)} · ` : ""}
                     {formatUsageCount(pi.tokens)} Tokens · {formatUsageCount(pi.requests)} 次
-                    {member.spendHidden ? "" : pi.costUsd > 0 ? "（pi 本地定价，按 1 USD ≈ ¥6.7 折算）" : "（缺少本地定价）"}
+                    {member.spendHidden ? "" : pi.costUsd != null ? "（pi 本地定价，按 1 USD ≈ ¥6.7 折算）" : "（缺少本地定价）"}
                   </small>
                 </dd>
               </div>
@@ -439,11 +440,26 @@ function TeamRankings({ report, date, metric, setMetric, currencyChoice, setCurr
 }
 
 function TeamContent() {
-  const editDate = useSearchParams().get("quote");
-  const [period, setPeriod] = useState<UsagePeriod>("day");
-  const [date, setDate] = useState("");
-  const [metric, setMetric] = useState<Metric>("tokens");
-  const [currencyChoice, setCurrencyChoice] = useState("");
+  const params = useSearchParams();
+  const editDate = params.get("quote");
+  const rawPeriod = params.get("period");
+  const period = rawPeriod === "week" || rawPeriod === "month" ? rawPeriod : "day";
+  const rawDate = params.get("date") ?? "";
+  const parsed = new Date(rawDate);
+  const date = /^[1-9]\d{3}-\d{2}-\d{2}$/.test(rawDate) && Number.isFinite(parsed.getTime())
+    && parsed.toISOString().startsWith(rawDate) && rawDate <= todayInTimezone(ANALYTICS_TIMEZONE) ? rawDate : "";
+  const metric = params.get("metric") === "requests" ? "requests" : "tokens";
+  const currencyChoice = params.get("currency") ?? "";
+  function setFilter(key: string, value: string) {
+    const url = new URL(window.location.href);
+    if (value) url.searchParams.set(key, value);
+    else url.searchParams.delete(key);
+    if (url.href !== window.location.href) window.history.pushState(null, "", url);
+  }
+  const setPeriod = (value: UsagePeriod) => setFilter("period", value);
+  const setDate = (value: string) => setFilter("date", value);
+  const setMetric = (value: Metric) => setFilter("metric", value);
+  const setCurrencyChoice = (value: string) => setFilter("currency", value);
   const report = useApi<TeamReport | null>(`/api/team-usage?period=${period}${date ? `&date=${encodeURIComponent(date)}` : ""}`, null, 60_000);
   const champion = useApi<ChampionStatus | null>(`/api/me/champion-status${date ? `?date=${encodeURIComponent(date)}` : ""}`, null);
   const today = champion.data?.today ?? report.lastData?.today ?? "";

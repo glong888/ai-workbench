@@ -37,7 +37,7 @@ function ModelRow({ model, verifiedDays, showBreakdown, costMetricLabel }: { mod
       <div><dt>请求数</dt><dd title={model.requests === null ? undefined : counts.format(model.requests)}>{model.requests === null ? "无完整数据" : formatUsageCount(model.requests)}</dd></div>
       <div><dt>总 Tokens</dt><dd title={model.tokens === null ? undefined : counts.format(model.tokens)}>{model.tokens === null ? "无完整数据" : formatUsageCount(model.tokens)}</dd></div>
       <div><dt>模型{costMetricLabel}</dt><dd>{model.costs.length ? model.costs.map(([currency, amount]) =>
-        <span key={currency} title={hidden ? undefined : `${currency} ${preciseCost.format(amount / SUB2API_MONEY_SCALE)}`}>{hidden ? amountMask : `${currency} ${formatUsageCost(amount)}`}</span>) : "无数据"}</dd></div>
+        <span key={currency} title={hidden ? undefined : `${currency} ${preciseCost.format(amount / SUB2API_MONEY_SCALE)}`}>{hidden ? amountMask : `${model.costIncomplete ? "至少 " : ""}${currency} ${formatUsageCost(amount)}`}</span>) : "无数据"}</dd></div>
       <div className={styles.ratio}>
         <dt>每请求 Tokens</dt>
         <dd>{perRequest.value === null ? "无有效配对" : ratioLabel(perRequest.value)}

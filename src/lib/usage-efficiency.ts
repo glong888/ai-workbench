@@ -42,7 +42,7 @@ function summarizeCosts(rows: ModelDay[]) {
       currencies.set(currency, group);
     }
     group.reportedDays++;
-    if (actualCost === null || tokens === null) group.missingDays++;
+    if (usage.costIncomplete || actualCost === null || tokens === null) group.missingDays++;
     else if (tokens === 0) group.zeroDenominatorDays++;
     else {
       group.net += BigInt(actualCost);
@@ -94,6 +94,7 @@ export function summarizeModelEfficiency(days: AnalyticsDay[]) {
       reportedDays: rows.length,
       requests: requests.reported === rows.length ? requests.value : null,
       tokens: tokens.reported === rows.length ? tokens.value : null,
+      ...(rows.some(({ usage }) => usage.costIncomplete) ? { costIncomplete: true } : {}),
       costs: groupCosts(rows.map(({ usage }) => usage)),
       tokenBreakdown: (Object.keys(tokenFields) as TokenField[]).map((field) => ({ field, ...sum(field) })),
       perRequest: summarizeRequests(rows),

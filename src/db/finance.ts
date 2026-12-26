@@ -138,7 +138,9 @@ export function readMonthBill(month: string, today: string): MonthBill {
     .map((row) => ({ currency: String(row.currency), limitMinor: Number(row.limitMinor), fromMonth: String(row.fromMonth) }))
     .filter((row) => !explicitCurrencies.has(row.currency));
   const rows = readCosts(start, end);
+  const rate = Number(db.prepare("SELECT value FROM settings WHERE key = 'usdRate'").get()?.value);
   return {
+    ...(rate >= 4 && rate <= 12 ? { usdRate: rate } : {}),
     month, today, start, end, rows,
     currencies: summarizeBill(rows, cash, budgets),
     cash,

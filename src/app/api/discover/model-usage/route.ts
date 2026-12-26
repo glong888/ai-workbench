@@ -1,3 +1,4 @@
+import { getBoardProfiles } from "@/db/identity";
 import { NextResponse } from "next/server";
 import { isCurrentSession, withWorkspace } from "@/lib/auth";
 import { readSiteModelUsage, siteModelAudience, type SiteModelUsageReport } from "@/db/site-model-usage";
@@ -34,7 +35,13 @@ export const GET = withWorkspace((request) => {
   const now = Date.now();
   const cached = cache.get(key);
   let report = cached && now - cached.at < CACHE_TTL_MS ? cached.report : null;
-  if (!report) {
+  if (report) {
+    const profiles = getBoardProfiles();
+    const labels = new Map(audience.users.map(user => [user.id, user.teamAlias]));
+    report = { ...report, users: report.users.map(({ id }) => ({
+      id, label: labels.get(id)?.trim() || `成员 ${String(id).padStart(2, "0")}`, ...profiles.get(id),
+    })) };
+  } else {
     report = readSiteModelUsage(period as UsagePeriod, date, today, audience, comparison);
     if (cache.size >= CACHE_LIMIT) {
       const oldest = [...cache].sort(([, a], [, b]) => a.at - b.at)[0];

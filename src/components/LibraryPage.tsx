@@ -1,17 +1,29 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Link2, Plus, Search, X } from "lucide-react";
 import { apiRequest, useApi } from "@/components/ClientPage";
 import { LibraryEditor } from "@/components/LibraryEditor";
-import type { SkillDemoDetail } from "@/components/SkillDemoPreview";
 import { WorkspaceHeader } from "@/components/WorkspaceHeader";
-import { EntryByline, EntryCopyAction, EntrySource, LibraryEntryContent } from "@/components/LibraryEntryContent";
-import { entryMatches, informationKinds, isChannelExperience, libraryFilter, librarySharePath, resourceKinds, searchFields, type LibraryEntry, type LibraryFields, type LibraryFilter, type SearchField } from "@/lib/library";
+import { EntryByline, EntrySource, LibraryEntryContent } from "@/components/LibraryEntryContent";
+import { informationKinds, type LibrarySummary, libraryFilter, librarySharePath, resourceKinds, searchFields, type LibraryEntry, type LibraryFields, type LibraryFilter, type SearchField } from "@/lib/library";
 
 type Scope = "team" | "mine";
-interface LibraryResponse { scope: Scope; entries: LibraryEntry[]; }
+interface LibraryResponse { entries: { title: string }[] }
+
+interface LibraryPageResult { entries: LibrarySummary[]; page: number; total: number; pageSize: number }
+
+function EntryPreview({ entry }: { entry: LibrarySummary }) {
+  const [expanded, setExpanded] = useState(false);
+  const detail = useApi<LibraryEntry | null>(expanded ? `/api/library/${entry.id}` : null, null, 0);
+  return <details className="library-body" onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary>{entry.kind === "skill" ? "预览 Skill" : "查看内容"}</summary>
+    {detail.loading && <p role="status">正在读取…</p>}
+    {detail.error ? <p role="alert">{detail.error} <button className="button small" onClick={() => void detail.refresh()}>重试</button></p>
+      : detail.data && <LibraryEntryContent entry={detail.data} />}
+  </details>;
+}
 
 export function LibraryPage() {
   const params = useSearchParams();
@@ -19,9 +31,24 @@ export function LibraryPage() {
   const filter = libraryFilter(params.get("kind"));
   const channel = params.get("channel") ?? "";
   const selection = filter === "updates" ? "mode=information" : filter ? `mode=all&kind=${filter}` : "mode=all";
-  const query = useApi<LibraryResponse>(`/api/library?${selection}&scope=${scope}`, { scope, entries: [] });
   const [search, setSearch] = useState("");
+  const [term, setTerm] = useState("");
   const [field, setField] = useState<SearchField>("all");
+  useEffect(() => {
+    const timer = window.setTimeout(() => setTerm(search.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+  const criteria = `${selection}&${new URLSearchParams({ scope, q: term, field, channel })}`;
+  const [position, setPosition] = useState({ criteria, page: 1 });
+  const page = criteria === position.criteria ? position.page : 1;
+  const query = useApi<LibraryPageResult>(`/api/library?${criteria}&page=${page}`,
+    { entries: [], total: 0, page, pageSize: 20 }, 0);
+  const { entries: matches, total, page: current, pageSize } = query.data;
+  const pages = Math.ceil(total / pageSize);
+  function goTo(next: number) {
+    setPosition({ criteria, page: next });
+    document.querySelector(".library-toolbar")?.scrollIntoView({ block: "start" });
+  }
   const [editor, setEditor] = useState<LibraryEntry | "new" | null>(null);
   const [loadingEditId, setLoadingEditId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -29,11 +56,9 @@ export function LibraryPage() {
   const [message, setMessage] = useState("");
   const editSeqRef = useRef(0);
   const editing = editor === "new" ? null : editor;
-  const matches = query.data.entries.filter((entry) => (!channel || isChannelExperience(entry, channel)) && entryMatches(entry, filter, search, field));
-  const needsChannels = Boolean(editor && filter && filter !== "channel");
-  const suggestions = useApi<LibraryResponse>(needsChannels ? `/api/library?mode=resources&kind=channel&scope=${scope}` : null, { scope, entries: [] }, 0);
-  const channelEntries = needsChannels ? suggestions.data.entries : query.data.entries.filter(entry => entry.kind === "channel");
-  const channels = [...new Set(channelEntries.map(entry => entry.title))].sort();
+  const needsChannels = Boolean(editor);
+  const suggestions = useApi<LibraryResponse>(needsChannels ? `/api/library?mode=resources&kind=channel&scope=${scope}&titles=1` : null, { entries: [] }, 0);
+  const channels = suggestions.data.entries.map(entry => entry.title);
   const filtered = Boolean(search.trim() || filter || channel);
 
   function navigate(nextFilter: LibraryFilter, nextScope: Scope, nextChannel = "") {
@@ -47,45 +72,23 @@ export function LibraryPage() {
 
   function clearFilters() { setSearch(""); setField("all"); navigate("", scope); }
 
-  async function open(entry: LibraryEntry | "new") {
+  async function open(entry: LibrarySummary | "new") {
     const seq = ++editSeqRef.current;
     setError("");
-    if (entry === "new" || entry.kind !== "skill") {
+    if (entry === "new") {
       setLoadingEditId(null);
       setEditor(entry);
       return;
     }
     setLoadingEditId(entry.id);
     try {
-      const detail = await apiRequest<SkillDemoDetail>(`/api/library/${entry.id}/demo`);
+      const detail = await apiRequest<LibraryEntry>(`/api/library/${entry.id}`);
       if (editSeqRef.current !== seq) return;
-      setEditor({
-        ...entry,
-        title: detail.title,
-        task: detail.task,
-        tool: detail.tool,
-        model: detail.model ?? entry.model,
-        channel: detail.channel ?? entry.channel,
-        tags: detail.tags,
-        url: detail.url,
-        version: detail.version,
-        license: detail.license,
-        body: detail.body ?? entry.body,
-        promptExample: detail.promptExample,
-        outcome: detail.outcome,
-        category: detail.rawCategory ?? detail.category,
-        distribution: detail.distribution,
-        installCmd: detail.installCmd,
-        prerequisites: detail.prerequisites,
-        demoBaseline: detail.demoBaseline,
-        demoOutcome: detail.demoOutcome,
-        demoRenderMode: detail.demoRenderMode,
-        demoLive: detail.demoLive,
-        updatedAt: detail.updatedAt,
-      });
+      if (!detail.editable) throw new Error("无法编辑此条目");
+      setEditor(detail);
     } catch (cause) {
       if (editSeqRef.current !== seq) return;
-      setError(cause instanceof Error ? `载入 Skill 完整演示数据失败，请重试：${cause.message}` : "载入 Skill 完整演示数据失败，请重试");
+      setError(cause instanceof Error ? cause.message : "载入条目失败，请重试");
     } finally {
       if (editSeqRef.current === seq) setLoadingEditId(null);
     }
@@ -99,7 +102,7 @@ export function LibraryPage() {
       await apiRequest("/api/library", { method: "POST", body: JSON.stringify(body) });
       setEditor(null);
       setMessage(success);
-      if (moveToMine) { setSearch(""); setField("all"); navigate("", "mine"); }
+      if (moveToMine) { setPosition({ criteria: "", page: 1 }); setSearch(""); setField("all"); navigate("", "mine"); }
       if (!moveToMine || scope === "mine") await query.refresh();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "操作失败"); }
     finally { setSaving(false); }
@@ -107,6 +110,18 @@ export function LibraryPage() {
 
   function submit(fields: LibraryFields) {
     void write({ action: "save", id: editing?.id, ...fields }, editing ? "已保存" : "已存为私有", !editing);
+  }
+
+  async function copyEntry(id: string) {
+    setError("");
+    setMessage("");
+    try {
+      const entry = await apiRequest<LibraryEntry>(`/api/library/${id}`);
+      await navigator.clipboard.writeText(entry.body);
+      setMessage("已复制内容");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "复制失败，请展开原文复制");
+    }
   }
 
   async function copyShareLink(path: string) {
@@ -127,19 +142,19 @@ export function LibraryPage() {
         <optgroup label="资料与经验">{Object.entries(resourceKinds).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</optgroup>
         <optgroup label="团队动态"><option value="updates">全部动态</option>{Object.entries(informationKinds).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</optgroup>
       </select></div>
-      <div className="library-search"><Search size={15} aria-hidden="true" /><input type="search" value={search} aria-label="搜索条目" placeholder={field === "all" ? "搜索资料与动态" : `搜索${searchFields[field]}`} onChange={(event) => setSearch(event.target.value)} />
+      <div className="library-search"><Search size={15} aria-hidden="true" /><input type="search" maxLength={256} value={search} aria-label="搜索条目" placeholder={field === "all" ? "搜索资料与动态" : `搜索${searchFields[field]}`} onChange={(event) => setSearch(event.target.value)} />
         <select aria-label="搜索范围" value={field} onChange={(event) => setField(event.target.value as SearchField)}>{Object.entries(searchFields).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></div>
       {(filtered || field !== "all") && <button className="button small" onClick={clearFilters}>清除筛选</button>}
     </div>
     {channel && <button className="button small channel-filter" onClick={() => navigate(filter, scope)} aria-label={`清除渠道筛选 ${channel}`}>{channel} · 案例与指南 <X size={14} aria-hidden="true" /></button>}
     {(query.error || (!editor && error)) && <p className="notice page-error" role="alert">{query.error || error}</p>}
     {message && <p className="library-feedback secondary" role="status">{message}</p>}
-    {!query.loading && !query.error && filtered && <p className="library-feedback secondary" role="status">找到 {matches.length} 个条目</p>}
+    {!query.loading && !query.error && filtered && <p className="library-feedback secondary" role="status">找到 {total} 个条目</p>}
     {!matches.length && !query.error && (query.loading || !filtered) && <p className="empty">{query.loading ? "正在读取…" : scope === "team" ? "暂无团队发布。可先新建条目，再发布给同事。" : "你还没有条目"}</p>}
     <div className="library-list">
       {matches.map((entry) => {
         const sharePath = entry.publishedAt && librarySharePath(entry.id);
-        return <article key={entry.id} className="library-entry" aria-label={entry.title} data-ag-spotlight="">
+        return <article key={entry.id + entry.updatedAt} className="library-entry" aria-label={entry.title} data-ag-spotlight="">
         <div className="entry-overview">
         <h2>{sharePath ? <a className="entry-title" href={sharePath} title="打开团队分享">{entry.title}</a> : entry.title}</h2>
         <EntryByline entry={entry} mine={scope === "mine"} compact />
@@ -148,7 +163,8 @@ export function LibraryPage() {
         </div>
         <div className="library-actions">
           <EntrySource entry={entry} />
-          <EntryCopyAction entry={entry} />
+          {entry.hasBody && ["prompt", "template", "skill"].includes(entry.kind) &&
+            <button className="button small" onClick={() => void copyEntry(entry.id)}>复制内容</button>}
           {entry.kind === "channel" && <button type="button" className="button small" onClick={() => { setSearch(""); setField("all"); navigate("", scope, entry.title); }}>相关案例与指南</button>}
           {sharePath && <button type="button" className="button small" onClick={() => void copyShareLink(sharePath)}><Link2 size={14} aria-hidden="true" />复制团队链接</button>}
           {entry.editable && <>
@@ -164,9 +180,15 @@ export function LibraryPage() {
             </div></details>
           </>}
         </div>
-        {(entry.body || entry.task || entry.tool || entry.model || entry.channel || entry.version || entry.license) && <details className="library-body" open={Object.hasOwn(informationKinds, entry.kind) || undefined}><summary>{entry.kind === "skill" ? "预览 Skill" : "查看内容"}</summary><LibraryEntryContent entry={entry} /></details>}
+        <EntryPreview entry={entry} />
       </article>; })}
-    </div></section>
+    </div>
+    {pages > 1 && <nav className="library-actions" aria-label="资料分页">
+      <button className="button small" disabled={current <= 1} onClick={() => goTo(current - 1)}>上一页</button>
+      <span role="status">第 {current} / {pages} 页 · 共 {total} 条</span>
+      <button className="button small" disabled={current >= pages} onClick={() => goTo(current + 1)}>下一页</button>
+    </nav>}
+    </section>
     {editor && <LibraryEditor key={editing?.id ?? "new-entry"} entry={editing} initialKind={filter === "updates" ? "notice" : filter || (channel ? "case" : "link")} initialChannel={channel} channels={channels} busy={saving} error={error}
       onClose={() => { if (!saving) { editSeqRef.current += 1; setEditor(null); } }} onSave={submit} />}
   </>;

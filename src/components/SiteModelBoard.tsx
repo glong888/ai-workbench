@@ -638,7 +638,7 @@ function MemberList({
             <span className={styles.memberBar} aria-hidden="true">
               <span style={{ width: `${barPct}%` }} />
             </span>
-            <span className={styles.memberValue}>{formatMetric(value, metric, currency)}</span>
+            <span className={styles.memberValue}>{metric === "estimatedCost" && currency === "USD" && member.costIncomplete && "至少 "}{formatMetric(value, metric, currency)}</span>
             <span className={styles.memberShare}>{formatShare(value, total)}</span>
           </div>
         );
@@ -693,7 +693,9 @@ export function SiteModelBoard({ compactHeader = false }: { compactHeader?: bool
   const hasMultiDay = data.dates.length >= 2;
   const maxValue = rankedAll.length ? siteMetricValue(rankedAll[0]!, activeMetric, activeCurrency) : 0;
   const totalValue = rankedAll.reduce((sum, row) => sum + siteMetricValue(row, activeMetric, activeCurrency), 0);
-  const previousTotal = !data.previousTotals ? null : isSiteCostMetric(activeMetric)
+  const piEstimate = activeMetric === "estimatedCost" && activeCurrency === "USD";
+  const incomplete = piEstimate && data.rows.some(row => row.costIncomplete);
+  const previousTotal = !data.previousTotals || incomplete || (piEstimate && data.previousTotals.costIncomplete) ? null : isSiteCostMetric(activeMetric)
     ? siteMetricCosts(data.previousTotals, activeMetric)[activeCurrency] ?? null
     : siteMetricValue(data.previousTotals, activeMetric);
 
@@ -854,7 +856,7 @@ export function SiteModelBoard({ compactHeader = false }: { compactHeader?: bool
               </span>
               <strong className={styles.kpiValue}>{topModel?.model ?? "—"}</strong>
               <div className={styles.kpiSub}>
-                <span>{formatMetric(topModelValue, activeMetric, activeCurrency)}</span>
+                <span>{piEstimate && topModel?.costIncomplete && "至少 "}{formatMetric(topModelValue, activeMetric, activeCurrency)}</span>
                 {topModel && <span>· {topModel.userCount} 位成员在用</span>}
               </div>
             </div>
@@ -864,7 +866,7 @@ export function SiteModelBoard({ compactHeader = false }: { compactHeader?: bool
                 <span>{usagePeriods[period]}全站总用量</span>
                 <DeltaBadge current={totalValue} previous={previousTotal} />
               </span>
-              <strong className={styles.kpiValue}>{formatMetric(totalValue, activeMetric, activeCurrency)}</strong>
+              <strong className={styles.kpiValue}>{incomplete && "至少 "}{formatMetric(totalValue, activeMetric, activeCurrency)}</strong>
               <div className={styles.kpiSub}>
                 <span>
                   {activeMetric === "requests"
@@ -998,7 +1000,7 @@ export function SiteModelBoard({ compactHeader = false }: { compactHeader?: bool
                           <DeltaBadge current={value} previous={siteMetricPrevious(row, activeMetric, activeCurrency)} />
 
                           <span className={styles.valueWrap}>
-                            <span className={styles.valueText}>{formatMetric(value, activeMetric, activeCurrency)}</span>
+                            <span className={styles.valueText}>{piEstimate && row.costIncomplete && "至少 "}{formatMetric(value, activeMetric, activeCurrency)}</span>
                             <span className={styles.valueBar} style={seriesColor ? ({ "--bar-color": seriesColor } as CSSProperties) : undefined}>
                               <span style={{ width: `${maxValue > 0 ? Math.max(2, (value / maxValue) * 100) : 0}%` }} />
                             </span>
@@ -1060,6 +1062,9 @@ export function SiteModelBoard({ compactHeader = false }: { compactHeader?: bool
         </>
       )}
 
+      {!hidden && data.rows.some(row => row.costIncomplete) && (
+        <p className="notice">部分 Pi Agent 记录缺少定价。美元估算、趋势与合计仅含已知金额，完全未知的模型不参与费用排行。</p>
+      )}
       {data.partialModelDays > 0 && (
         <p className="secondary-text" style={{ margin: 0 }}>
           有 {data.partialModelDays} 天的中转站模型明细尚未同步，相关模型的实际用量可能偏低。

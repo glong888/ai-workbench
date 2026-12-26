@@ -12,6 +12,7 @@ export interface SiteModelUsageRecord {
   tokens: number | null;
   source: SiteModelSource;
   costCurrency?: string | null;
+  costIncomplete?: boolean;
   costAmount?: number | null;
 }
 
@@ -19,6 +20,7 @@ export interface SiteModelTotals {
   requests: number;
   tokens: number;
   costs: Record<string, number>;
+  costIncomplete?: boolean;
   estimatedCosts: Record<string, number>;
 }
 
@@ -128,7 +130,7 @@ export function compareSiteModelMembers(
 }
 
 export function siteMetricPrevious(row: SiteModelRow, metric: SiteModelMetric, currency?: string): number | null {
-  if (!row.previous) return null;
+  if (!row.previous || (metric === "estimatedCost" && currency === "USD" && (row.costIncomplete || row.previous.costIncomplete))) return null;
   if (!isSiteCostMetric(metric)) return siteMetricValue(row.previous, metric);
   if (!currency) return null;
   return siteMetricCosts(row.previous, metric)[currency] ?? null;
@@ -144,6 +146,7 @@ interface TotalsState {
   requests: number;
   tokens: number;
   costs: Map<string, number>;
+  costIncomplete?: boolean;
   estimatedCosts: Map<string, number>;
 }
 
@@ -169,12 +172,13 @@ function costsToRecord(costs: Map<string, number>): Record<string, number> {
 }
 
 function serializeTotals(state: TotalsState): SiteModelTotals {
-  return { requests: state.requests, tokens: state.tokens, costs: costsToRecord(state.costs), estimatedCosts: costsToRecord(state.estimatedCosts) };
+  return { ...(state.costIncomplete ? { costIncomplete: true } : {}), requests: state.requests, tokens: state.tokens, costs: costsToRecord(state.costs), estimatedCosts: costsToRecord(state.estimatedCosts) };
 }
 
 function addTotals(state: TotalsState, record: SiteModelUsageRecord, showSpend: boolean) {
   state.requests += record.requests ?? 0;
   state.tokens += record.tokens ?? 0;
+  if (showSpend && record.costIncomplete) state.costIncomplete = true;
   if (showSpend) addCost(record.source === "sub2api" ? state.costs : state.estimatedCosts, record.costCurrency, record.costAmount);
 }
 

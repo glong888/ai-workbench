@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDb, hasWorkspaceDb } from "@/db/client";
-import { getIdentityDb, listWorkspaceUsers, sessionUser, getBoardProfile } from "@/db/identity";
+import { getIdentityDb, listWorkspaceUsers, sessionUser, getBoardProfiles } from "@/db/identity";
 import { createUsageCache } from "@/db/usage-cache";
 import { readTeamCodexUsageByUser } from "@/db/codex-usage";
 import { readTeamWorkbuddyUsageByUser } from "@/db/workbuddy-usage";
@@ -63,6 +63,7 @@ export async function GET(request: Request) {
   const { geminiByUser, codexByUser, workbuddyByUser, dshByUser, piByUser } = cachedConnectors(
     getIdentityDb(), `${range}:${piEnabled}`, () => readConnectors(start, end, piEnabled),
   );
+  const profiles = getBoardProfiles(end < today ? end : undefined);
   const users = listWorkspaceUsers().map(({ id, teamAlias, hideTeamSpend }) => inWorkspace(id, () => {
     const { requestDates, tokenDates, ...base } = hasWorkspaceDb()
       ? cachedWorkspace(getDb(), range, () => readTeamUsage(start, end)) : emptySummary;
@@ -91,7 +92,8 @@ export async function GET(request: Request) {
       ? {
           requests: piUsage.requests,
           tokens: piUsage.tokens,
-          costUsd: hideSpendForViewer ? 0 : piUsage.costUsd,
+          costUsd: hideSpendForViewer ? null : piUsage.costUsd,
+          ...(!hideSpendForViewer && piUsage.costIncomplete ? { costIncomplete: true } : {}),
           activeDays: piDates.length,
         }
       : null;
@@ -112,7 +114,7 @@ export async function GET(request: Request) {
     return {
       label: teamAlias || `成员 ${String(id).padStart(2, "0")}`,
       userId: id,
-      ...getBoardProfile(id, end < today ? end : undefined),
+      ...profiles.get(id),
       ...visibleBase,
       ...(hideSpendForViewer ? { spendHidden: true } : {}),
       ...(gem ? { apiRequests: base.requests, apiTokens: base.tokens, gemini: gem } : {}),

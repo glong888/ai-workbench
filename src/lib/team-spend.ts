@@ -42,7 +42,8 @@ export interface TeamDshSummary {
 export interface TeamPiSummary {
   requests: number;
   tokens: number;
-  costUsd: number;
+  costUsd: number | null;
+  costIncomplete?: boolean;
   activeDays: number;
 }
 

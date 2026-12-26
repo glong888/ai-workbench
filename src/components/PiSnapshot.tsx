@@ -7,7 +7,7 @@ import { ANALYTICS_TIMEZONE } from "@/lib/usage-analytics";
 import { formatUsageCount } from "@/lib/usage-format";
 
 function formatUsd(value: number | null) {
-  if (value === null || !Number.isFinite(value)) return "—";
+  if (value === null || !Number.isFinite(value)) return "未知";
   if (value >= 1) return `$${value.toFixed(2)}`;
   if (value > 0) return `$${value.toFixed(4)}`;
   return "$0.00";
@@ -34,15 +34,16 @@ export function PiSnapshot({ report, now, compact = false }: { report: PiReport;
     { requests: 0, tokens: 0, uncached: 0, cached: 0, output: 0, costUsd: 0, hasCost: false },
   );
 
-  const byModel = new Map<string, { requests: number; tokens: number; costUsd: number; hasCost: boolean }>();
+  const byModel = new Map<string, { requests: number; tokens: number; costUsd: number; hasCost: boolean; incomplete: boolean }>();
   for (const row of rows) {
-    const entry = byModel.get(row.model) ?? { requests: 0, tokens: 0, costUsd: 0, hasCost: false };
+    const entry = byModel.get(row.model) ?? { requests: 0, tokens: 0, costUsd: 0, hasCost: false, incomplete: false };
     entry.requests += row.requests;
     entry.tokens += row.totalTokens;
     if (row.estimatedCostUsd !== null) {
       entry.costUsd += row.estimatedCostUsd;
       entry.hasCost = true;
     }
+    if (row.estimatedCostUsd === null) entry.incomplete = true;
     byModel.set(row.model, entry);
   }
   const topModels = [...byModel].sort((a, b) => b[1].tokens - a[1].tokens).slice(0, compact ? 2 : 5);
@@ -61,6 +62,8 @@ export function PiSnapshot({ report, now, compact = false }: { report: PiReport;
     ? (todayStats.hasCost ? todayStats.costUsd : null)
     : (report.mode === "mock" ? report.summary.estimatedCostTodayUsd : null);
   const windowCost = totals.hasCost ? totals.costUsd : (report.mode === "mock" ? report.summary.estimatedCostWindowUsd : null);
+  const windowText = (windowCost !== null && rows.some(row => row.estimatedCostUsd === null) ? "至少 " : "") + formatUsd(windowCost);
+  const todayText = (todayCost !== null && rows.some(row => row.date === todayStr && row.estimatedCostUsd === null) ? "至少 " : "") + formatUsd(todayCost);
   const stale = piReportIsStale(report.sampledAt, now);
   const allProviders = report.summary.allowedProviders.length === 0;
 
@@ -74,7 +77,7 @@ export function PiSnapshot({ report, now, compact = false }: { report: PiReport;
           </div>
           <div>
             <dt>本地定价估算花费</dt>
-            <dd>{hidden ? amountMask : <>{formatUsd(windowCost)}{todayCost != null ? `（今日 ${formatUsd(todayCost)}）` : ""}</>}</dd>
+            <dd>{hidden ? amountMask : <>{windowText}{todayCost != null ? `（今日 ${todayText}）` : ""}</>}</dd>
           </div>
         </dl>
         <div className="resource-footer">
@@ -112,11 +115,11 @@ export function PiSnapshot({ report, now, compact = false }: { report: PiReport;
       <div className="form-row" style={{ gap: 10, flexWrap: "wrap" }}>
         <div>
           <span className="secondary-text">近 {report.summary.windowDays} 天估算花费</span>
-          <div><strong>{hidden ? amountMask : formatUsd(windowCost)}</strong><span className="secondary-text">（pi 本地定价 · USD）</span></div>
+          <div><strong>{hidden ? amountMask : windowText}</strong><span className="secondary-text">（pi 本地定价 · USD）</span></div>
         </div>
         <div>
           <span className="secondary-text">今日估算</span>
-          <div><strong>{hidden ? amountMask : formatUsd(todayCost)}</strong></div>
+          <div><strong>{hidden ? amountMask : todayText}</strong></div>
         </div>
         <div>
           <span className="secondary-text">请求 / Tokens</span>
@@ -139,7 +142,7 @@ export function PiSnapshot({ report, now, compact = false }: { report: PiReport;
             <li key={model} style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: "2px 12px" }}>
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{model}</span>
               <span className="secondary-text" style={{ overflowWrap: "anywhere" }}>
-                {formatUsageCount(stats.requests)} 次 · {formatUsageCount(stats.tokens)}{stats.hasCost ? hidden ? ` · 约 ${amountMask}` : ` · 约 ${formatUsd(stats.costUsd)}` : ""}
+                {formatUsageCount(stats.requests)} 次 · {formatUsageCount(stats.tokens)}{stats.hasCost ? hidden ? ` · 约 ${amountMask}` : ` · ${stats.incomplete ? "至少" : "约"} ${formatUsd(stats.costUsd)}` : hidden ? "" : " · 定价未知"}
               </span>
             </li>
           ))}

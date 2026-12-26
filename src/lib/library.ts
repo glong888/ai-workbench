@@ -57,6 +57,10 @@ export interface LibraryEntry extends LibraryFields {
   hasComparisonDemo?: boolean;
 }
 
+export type LibrarySummary = Pick<LibraryEntry,
+  "id" | "kind" | "title" | "url" | "tags" | "task" | "publishedAt" | "updatedAt" | "author" | "editable"
+> & { hasBody: boolean };
+
 export function isSkillCategory(value: unknown): value is SkillCategory {
   return typeof value === "string" && Object.hasOwn(SKILL_CATEGORIES, value);
 }
