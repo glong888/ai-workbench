@@ -1,6 +1,6 @@
 import { getDb, hasWorkspaceDb } from "@/db/client";
 import { geminiBuckets } from "@/db/gemini-buckets";
-import { getIdentityDb, getBoardProfile, listWorkspaceUsers } from "@/db/identity";
+import { getIdentityDb, getBoardProfiles, listWorkspaceUsers } from "@/db/identity";
 import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
 import { piConnectorEnabled } from "@/lib/pi-connector";
 import {
@@ -158,6 +158,7 @@ function readDshRecords(start: string, end: string) {
 }
 
 interface PiRow extends CodexRow {
+  incomplete: number;
   cost_usd: number | null;
 }
 
@@ -166,7 +167,8 @@ function readPiRecords(start: string, end: string) {
     SELECT p.user_id, p.model, p.usage_date,
       SUM(p.requests) AS requests,
       SUM(p.total_tokens) AS tokens,
-      SUM(p.estimated_cost_usd) AS cost_usd
+      SUM(p.estimated_cost_usd) AS cost_usd,
+      COUNT(*) > COUNT(p.estimated_cost_usd) AS incomplete
     FROM pi_usage_daily p
     JOIN users u ON u.id = p.user_id
     WHERE u.disabled_at IS NULL
@@ -180,6 +182,7 @@ function readPiRecords(start: string, end: string) {
     requests: row.requests === null ? null : Number(row.requests),
     tokens: row.tokens === null ? null : Number(row.tokens),
     source: "pi",
+    costIncomplete: Boolean(row.incomplete),
     costCurrency: "USD",
     costAmount: row.cost_usd === null ? null : Math.round(Number(row.cost_usd) * SUB2API_MONEY_SCALE),
   }));
@@ -228,6 +231,7 @@ export function readSiteModelUsage(period: UsagePeriod, date: string, today: str
   ];
   const { rows, previousTotals } = aggregateSiteModelReport(records, { ...ranges, hiddenSpendIds: audience.hiddenSpendIds });
 
+  const profiles = getBoardProfiles();
   const aliases = new Map(audience.users.map(({ id, teamAlias }) => [id, teamAlias]));
   const referenced = new Set<number>();
   for (const row of rows) for (const member of row.members) referenced.add(member.userId);
@@ -235,7 +239,7 @@ export function readSiteModelUsage(period: UsagePeriod, date: string, today: str
     return {
       id,
       label: aliases.get(id)?.trim() || `成员 ${String(id).padStart(2, "0")}`,
-      ...getBoardProfile(id),
+      ...profiles.get(id),
     };
   });
 

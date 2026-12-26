@@ -85,7 +85,7 @@ function rankCosts(rows: { key: string; name: string; currency: string | null; a
 
 export type OverviewGeminiDay = AnalyticsDay & { equivalentCostUsd?: number };
 export type OverviewDshDay = AnalyticsDay & { estimatedCostCny?: number };
-export type OverviewPiDay = AnalyticsDay & { estimatedCostUsd?: number };
+export type OverviewPiDay = AnalyticsDay & { estimatedCostUsd?: number | null };
 
 function sumUsage(rows: AnalyticsDay[]) {
   return {
@@ -168,9 +168,9 @@ export function summarizeUsage(
     const piPeriodDays = dates.map((date) => piByDate.get(date)).filter((d): d is OverviewPiDay => Boolean(d));
     const piRequests = piPeriodDays.reduce((sum, d) => sum + (d.requests ?? 0), 0);
     const piTokens = piPeriodDays.reduce((sum, d) => sum + (d.tokens ?? 0), 0);
-    const piCostUsd = Math.round(piPeriodDays.reduce((sum, d) => sum + (d.estimatedCostUsd ?? 0), 0) * 1_000_000) / 1_000_000;
+    const piCostUsd = !piPeriodDays.some(day => day.estimatedCostUsd != null) ? null : Math.round(piPeriodDays.reduce((sum, d) => sum + (d.estimatedCostUsd ?? 0), 0) * 1_000_000) / 1_000_000;
     const pi = piPeriodDays.length > 0 && (piRequests > 0 || piTokens > 0)
-      ? { requests: piRequests, tokens: piTokens, costUsd: piCostUsd }
+      ? { requests: piRequests, tokens: piTokens, costUsd: piCostUsd, ...(piPeriodDays.some(day => day.costIncomplete) ? { costIncomplete: true } : {}) }
       : null;
 
     const glmDays = dates.flatMap((date) => glmByDate.get(date) ?? []);

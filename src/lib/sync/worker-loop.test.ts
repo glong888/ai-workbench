@@ -243,6 +243,7 @@ describe("Worker loop reliability, ordering, recovery, and pruning", () => {
   });
 
   it("triggers daily champion check once per day within the 23:50-23:59 window, retries transient mail errors, and uses fresh post-radar time", async () => {
+    vi.stubEnv("AIW_TIMEZONE", "America/Los_Angeles");
     // 1. If radar sync runs across midnight (23:59 -> 00:01), champion check must use post-radar clock and skip.
     let clock = Date.parse("2026-12-09T15:59:30Z"); // 23:59:30 Asia/Shanghai
     const checkDailyChampion = vi.fn().mockResolvedValue(true);

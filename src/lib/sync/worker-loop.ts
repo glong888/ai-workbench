@@ -1,3 +1,4 @@
+import { ANALYTICS_TIMEZONE } from "@/lib/usage-analytics";
 import { hasWorkspaceDb } from "@/db/client";
 import { findPendingChampionNotificationDate, workspaceIds } from "@/db/identity";
 import { pruneNewsItems } from "@/db/news";
@@ -288,7 +289,7 @@ export function createWorkerLoop(options: WorkerLoopOptions = {}) {
         let championTargetDate = "";
         let championCurrentDate = "";
         try {
-          const timezone = process.env.AIW_TIMEZONE || "Asia/Shanghai";
+          const timezone = ANALYTICS_TIMEZONE;
           const championNow = now();
           championCurrentDate = dateInTimezone(new Date(championNow), timezone);
           const timeParts = new Intl.DateTimeFormat("en-CA", {

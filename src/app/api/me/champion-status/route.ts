@@ -3,7 +3,7 @@ import { getTodayChampion, getPreviousChampionQuote, latestChampionDate, type Da
 import { withWorkspace } from "@/lib/auth";
 import type { ChampionStatus } from "@/lib/champion";
 import { todayInTimezone } from "@/lib/time";
-import { shiftUsageDate } from "@/lib/usage-analytics";
+import { ANALYTICS_TIMEZONE, shiftUsageDate } from "@/lib/usage-analytics";
 import { isCalendarDate } from "@/lib/validation";
 import { workspaceId } from "@/lib/workspace";
 
@@ -16,7 +16,7 @@ function describeChampion(winner: DailyChampion | null, userId: number): Champio
 
 export const GET = withWorkspace((request) => {
   const userId = workspaceId();
-  const today = todayInTimezone();
+  const today = todayInTimezone(ANALYTICS_TIMEZONE);
   const yesterday = shiftUsageDate(today, -1);
   const date = new URL(request.url).searchParams.get("date");
   if (date !== null && (!isCalendarDate(date) || date > today)) {

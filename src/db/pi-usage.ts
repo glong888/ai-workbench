@@ -15,11 +15,12 @@ export interface PiAnalyticsMeta {
 export interface TeamPiUsage {
   requests: number;
   tokens: number;
-  costUsd: number;
+  costUsd: number | null;
+  costIncomplete?: boolean;
   dates: string[];
 }
 
-export type OverviewPiDay = AnalyticsDay & { estimatedCostUsd?: number };
+export type OverviewPiDay = AnalyticsDay & { estimatedCostUsd?: number | null };
 
 export function upsertPiUsageRows(
   db: DatabaseSync,
@@ -195,7 +196,7 @@ export function readPiSnapshotRows(userId: number, windowDays = 31, now: Date = 
     FROM pi_usage_daily
     WHERE user_id = ?
       AND usage_date BETWEEN ? AND ?
-    GROUP BY usage_date, provider, model
+    GROUP BY usage_date, provider, model, estimated_cost_usd IS NULL
     ORDER BY usage_date ASC, provider ASC, model ASC
   `).all(userId, start, today);
 
@@ -226,6 +227,7 @@ export function readUserPiAnalyticsDays(userId: number, start: string, end: stri
       SUM(output_tokens) AS output_tokens,
       SUM(total_tokens) AS total_tokens,
       SUM(estimated_cost_usd) AS estimated_cost_usd,
+      COUNT(*) > COUNT(estimated_cost_usd) AS incomplete,
       MAX(updated_at) AS updated_at
     FROM pi_usage_daily
     WHERE user_id = ?
@@ -257,7 +259,7 @@ export function readUserPiAnalyticsDays(userId: number, start: string, end: stri
         requests: 0,
         tokens: 0,
         actualCost: null,
-        estimatedCostUsd: 0,
+        estimatedCostUsd: null,
         sampledAt,
         modelsCurrent: true,
         modelsCheckedOn: date,
@@ -266,6 +268,7 @@ export function readUserPiAnalyticsDays(userId: number, start: string, end: stri
       byDate.set(date, day);
     }
 
+    if (row.incomplete) day.costIncomplete = true;
     day.requests = (day.requests ?? 0) + requests;
     day.tokens = (day.tokens ?? 0) + total;
     if (costScaled !== null && costUsd !== null) {
@@ -276,6 +279,7 @@ export function readUserPiAnalyticsDays(userId: number, start: string, end: stri
     if (sampledAt > day.sampledAt) day.sampledAt = sampledAt;
     day.models.push({
       model,
+      ...(row.incomplete ? { costIncomplete: true } : {}),
       currency: costScaled !== null ? "USD" : null,
       requests,
       tokens: total,
@@ -296,7 +300,8 @@ export function readTeamPiUsageByUser(start: string, end: string): Map<number, T
     SELECT p.user_id, p.usage_date,
       SUM(p.requests) AS requests,
       SUM(p.total_tokens) AS total_tokens,
-      SUM(COALESCE(p.estimated_cost_usd, 0)) AS cost_usd
+      SUM(p.estimated_cost_usd) AS cost_usd,
+      COUNT(*) > COUNT(p.estimated_cost_usd) AS incomplete
     FROM pi_usage_daily p
     JOIN users u ON u.id = p.user_id
     WHERE u.disabled_at IS NULL
@@ -309,12 +314,13 @@ export function readTeamPiUsageByUser(start: string, end: string): Map<number, T
     const userId = Number(row.user_id);
     const requests = Number(row.requests ?? 0);
     const tokens = Number(row.total_tokens ?? 0);
-    const costUsd = Number(row.cost_usd ?? 0);
+    const costUsd = row.cost_usd == null ? null : Number(row.cost_usd);
     if (requests <= 0 && tokens <= 0) continue;
-    const entry = byUser.get(userId) ?? { requests: 0, tokens: 0, costUsd: 0, dates: [] };
+    const entry: TeamPiUsage = byUser.get(userId) ?? { requests: 0, tokens: 0, costUsd: null, dates: [] };
     entry.requests += requests;
     entry.tokens += tokens;
-    entry.costUsd = Math.round((entry.costUsd + costUsd) * 1_000_000) / 1_000_000;
+    if (row.incomplete) entry.costIncomplete = true;
+    if (costUsd !== null) entry.costUsd = Math.round(((entry.costUsd ?? 0) + costUsd) * 1_000_000) / 1_000_000;
     entry.dates.push(String(row.usage_date));
     byUser.set(userId, entry);
   }

@@ -23,6 +23,7 @@ import { piReportSchema, piTokenPattern, type PiReport } from "@/lib/pi-connecto
 import { SUB2API_MONEY_SCALE } from "@/lib/sub2api";
 import { dateInTimezone } from "@/lib/time";
 import { ANALYTICS_TIMEZONE, shiftUsageDate } from "@/lib/usage-analytics";
+import { summarizeModelEfficiency } from "@/lib/usage-efficiency";
 import { summarizeUsage } from "@/lib/usage-overview";
 
 let dataDir = "";
@@ -189,6 +190,24 @@ describe("Pi Agent connector storage and site analytics", () => {
     const days = readUserPiAnalyticsDays(userId, today, today);
     expect(days[0].requests).toBe(35);
     expect(days[0].tokens).toBe(31_000_000);
+    const model = summarizeModelEfficiency(days).models[0];
+    expect(model.costIncomplete).toBe(true);
+    expect(model.perMillion[0].pairedDays).toBe(0);
+    expect(readSiteModelUsage("day", today, today).rows[0]).toMatchObject({ costIncomplete: true });
+    expect(days[0]).toMatchObject({ estimatedCostUsd: 0.42, costIncomplete: true });
+    expect(readTeamPiUsageByUser(today, today).get(userId)).toMatchObject({ costUsd: 0.42, costIncomplete: true });
+  });
+
+  it.each([0, null, 0.42])("keeps reported cost %s distinct from missing prices", async cost => {
+    const id = await setLogin("pizero", "StrongPass123!", false);
+    const { token } = issuePiConnector(id, "local");
+    const now = Date.now();
+    const today = dateInTimezone(new Date(now), ANALYTICS_TIMEZONE);
+    const report = sampleReport(new Date(now).toISOString(), "33333333-3333-4333-8333-333333333333", today);
+    report.usage![0].estimatedCostUsd = cost;
+    expect(recordPiReport(token, report, now)).toBe("stored");
+    expect(readTeamPiUsageByUser(today, today).get(id)?.costUsd).toBe(cost);
+    expect(readUserPiAnalyticsDays(id, today, today)[0].estimatedCostUsd).toBe(cost);
   });
 
   it("replaces full window atomically when allowlist narrows or clears, preserving older history", async () => {

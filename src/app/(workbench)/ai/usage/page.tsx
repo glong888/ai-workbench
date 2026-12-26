@@ -106,7 +106,7 @@ export default function UsageAnalyticsPage() {
         ? { tokens: "Tokens", requests: "请求数", actualCost: "本地估算" }
         : metrics;
   const selectedCost = selectedDay?.actualCost != null && selectedDay.currency
-    ? hidden ? amountMask : costLabel(selectedDay.actualCost, selectedDay.currency)
+    ? hidden ? amountMask : (selectedDay.costIncomplete ? "至少 " : "") + costLabel(selectedDay.actualCost, selectedDay.currency)
     : `${metricLabels.actualCost}无数据`;
   const syncing = account && refreshing.has(account.id);
 
@@ -152,6 +152,7 @@ export default function UsageAnalyticsPage() {
         )}
         <div className="analytics-context">
           <span>{data.start}{data.end !== data.start && ` 至 ${data.end}`} · 北京时间{isGeminiSource ? " · 来自你的 Gemini 共享/独享同步（等效官方价仅供参考，不计入 API 实扣）" : isCodexSource ? " · 来自你的 Codex 本机定时同步（仅统计请求数与 Tokens，不计入 API 实扣）" : isWorkbuddySource ? " · 来自你的 WorkBuddy 本机定时同步（仅统计请求数与 Tokens，不计入 API 实扣）" : isDshSource ? " · 来自你的 DeepSeek Harness 本机定时同步（默认仅统计 deepseek-official 官方渠道，按官方峰谷单价估算 CNY 花费，不计入中转站 API 实扣）" : isPiSource ? " · 来自你的 Pi Agent 本机定时同步（默认统计全部 provider，按 pi 本地定价估算 USD 花费，不计入中转站 API 实扣）" : ""}</span>
+          {!hidden && isPiSource && data.days.some(day => day.costIncomplete) && <span>部分 Pi 记录缺少定价，金额只统计已知部分，缺价样本不计入单位费用。</span>}
           {data.days.some(day => day.provisional) && <span>含站点当日快照，待历史同步后核对，暂无对应模型明细。</span>}
           <span>有记录：{data.days.length} / {dates.length} 天</span>
         </div>
@@ -159,7 +160,7 @@ export default function UsageAnalyticsPage() {
           {entries(metricLabels).map(([key, label]) => {
             const Icon = metricIcons[key];
             const total = sumReported(data.days.map((day) => day[key]));
-            return <div key={key}><dt><Icon size={17} aria-hidden="true" />{label}</dt><dd>{key === "actualCost" ? (costs.length ? costs.map(([unit, value]) => <span className="analytics-cost" key={unit}>{hidden ? amountMask : costLabel(value, unit)}</span>) : "无数据") : countLabel(total.value)}</dd>
+            return <div key={key}><dt><Icon size={17} aria-hidden="true" />{label}</dt><dd>{key === "actualCost" ? (costs.length ? costs.map(([unit, value]) => <span className="analytics-cost" key={unit}>{hidden ? amountMask : (data.days.some(day => day.costIncomplete) ? "至少 " : "") + costLabel(value, unit)}</span>) : "无数据") : countLabel(total.value)}</dd>
               <small>已报告 {total.reported} / {dates.length} 天</small></div>;
           })}
         </dl>

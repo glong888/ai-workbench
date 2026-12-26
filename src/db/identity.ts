@@ -1,3 +1,4 @@
+import { createUsageCache } from "./usage-cache";
 import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync } from "node:fs";
@@ -1096,12 +1097,25 @@ export function boardAvatarUrl(userId: number, avatarData: string) {
   return `/api/users/${userId}/avatar?v=${version}`;
 }
 
-export function getBoardProfile(userId: number, asOf?: string) {
-  const { avatarData, currentQuote } = getUserProfile(userId);
-  return {
-    avatarUrl: avatarData ? boardAvatarUrl(userId, avatarData) : undefined,
-    currentQuote: asOf ? getChampionQuoteThrough(userId, asOf) ?? undefined : currentQuote,
-  };
+type BoardProfile = { avatarUrl?: string; currentQuote?: string };
+const cachedProfiles = createUsageCache<Map<number, BoardProfile>>(300_000);
+
+export function getBoardProfiles(asOf?: string) {
+  const db = identity();
+  const profiles = cachedProfiles(db, "profiles", () => {
+    const result = new Map<number, BoardProfile>();
+    for (const row of db.prepare("SELECT id, avatar_data, current_quote FROM users WHERE disabled_at IS NULL").iterate()) {
+      const id = Number(row.id);
+      result.set(id, {
+        avatarUrl: row.avatar_data ? boardAvatarUrl(id, String(row.avatar_data)) : undefined,
+        currentQuote: row.current_quote == null ? undefined : String(row.current_quote),
+      });
+    }
+    return result;
+  });
+  if (!asOf) return profiles;
+  return cachedProfiles(db, asOf, () => new Map(Array.from(profiles, ([id, profile]) =>
+    [id, { avatarUrl: profile.avatarUrl, currentQuote: getChampionQuoteThrough(id, asOf) ?? undefined }])));
 }
 
 export function setUserAvatar(userId: number, avatarData: string | null): void {
